@@ -291,7 +291,7 @@ fn apply_rtl_directionality(
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(DocumentError::Zip)?;
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(DocumentError::Zip)?.into_owned();
         if name == "mimetype" {
             continue;
         }
