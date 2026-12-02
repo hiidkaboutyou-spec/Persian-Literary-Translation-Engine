@@ -48,7 +48,7 @@ jobs:
 
   phase33-macos-arm64:
     name: Phase 33 / macOS arm64
-    runs-on: macos-14
+    runs-on: macos-15
     defaults:
       run:
         working-directory: engine

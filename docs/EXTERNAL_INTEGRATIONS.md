@@ -18,7 +18,7 @@ Upstream: `JunjoSick/bookforge`
 Approved revision:
 
 ```text
-23f8c9d3c97a06f48e13424698441bfb4b037844
+16c424b24ef218449c7df6b58744dcfe2dcbe59b
 ```
 
 License: MIT.
@@ -275,10 +275,10 @@ Approved boundary:
 
 Research/provenance: `docs/PHASE_23_RESEARCH.md` and `tools/agent-skills/ip-as-logo/SOURCE.md`.
 
-## rbook 0.7.10 — Phase 24 independent EPUB validation
+## rbook 0.7.12 — Phase 24 independent EPUB validation
 
 Upstream: `DevinSterling/rbook`.
-Selected exact crate: `rbook = 0.7.10`.
+Selected exact crate: `rbook = 0.7.12`.
 License: Apache-2.0.
 
 Approved boundary:
