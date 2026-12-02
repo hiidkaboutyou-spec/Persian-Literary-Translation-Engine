@@ -20,7 +20,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact: literary-engine-linux-x86_64
             binary: literary-engine
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             artifact: literary-engine-macos-arm64
             binary: literary-engine
