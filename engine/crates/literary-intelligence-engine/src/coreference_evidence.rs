@@ -871,22 +871,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sidecar_timeout_is_bounded() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
-        let script = std::env::temp_dir().join(format!(
-            "literary-coreference-timeout-{}",
-            std::process::id()
-        ));
-        fs::write(&script, "#!/bin/sh\nsleep 5\n").unwrap();
-        let mut permissions = fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&script, permissions).unwrap();
-
+        // Use a checked-in executable rather than writing one while other
+        // tests are concurrently spawning subprocesses.
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/slow-coreference-sidecar.sh");
         let request = CoreferenceRequest::new("u1", "Mina left.");
-        let sidecar = CoreferenceSidecar::new(&script).with_timeout(Duration::from_millis(50));
+        let sidecar = CoreferenceSidecar::new(script).with_timeout(Duration::from_millis(50));
+        let started = Instant::now();
         let result = sidecar.resolve(&request);
-        let _ = fs::remove_file(&script);
-        assert!(matches!(result, Err(CoreferenceError::Timeout { .. })));
+        assert!(
+            matches!(result, Err(CoreferenceError::Timeout { .. })),
+            "{result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }
