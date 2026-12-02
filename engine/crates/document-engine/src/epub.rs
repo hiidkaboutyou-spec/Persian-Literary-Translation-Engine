@@ -18,7 +18,7 @@ use crate::parser::{
 };
 use crate::{load_document, Document, DocumentError};
 
-const BOOKFORGE_REVISION: &str = "23f8c9d3c97a06f48e13424698441bfb4b037844";
+const BOOKFORGE_REVISION: &str = "16c424b24ef218449c7df6b58744dcfe2dcbe59b";
 
 pub fn load_epub_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
     let path = path.as_ref();
