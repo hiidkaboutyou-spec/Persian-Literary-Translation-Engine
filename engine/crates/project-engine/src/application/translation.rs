@@ -1260,6 +1260,22 @@ pub fn export_translation_as(
     format: &str,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
+    export_publication(layout, format, false, sink)
+}
+
+pub(crate) fn export_translation_with_word_contents(
+    layout: &ProjectLayout,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::models::ExportRecord, ApplicationError> {
+    export_publication(layout, "docx", true, sink)
+}
+
+fn export_publication(
+    layout: &ProjectLayout,
+    format: &str,
+    with_word_contents: bool,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::models::ExportRecord, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let project_id = manifest.project_id.clone();
     let manuscript = load_publication_manuscript(layout, &manifest)?;
@@ -1276,7 +1292,7 @@ pub fn export_translation_as(
 
     let normalized = format.trim().to_ascii_lowercase();
     let record = match normalized.as_str() {
-        "docx" => export_docx(layout, &manifest, &manuscript)?,
+        "docx" => export_docx(layout, &manifest, &manuscript, with_word_contents)?,
         "epub" => export_epub(layout, &manifest, &manuscript)?,
         other => {
             return Err(ApplicationError::ExportUnavailable(format!(
@@ -1329,15 +1345,26 @@ fn export_docx(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    with_contents: bool,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, &manifest.name)?;
-    let path = layout.export_dir.join("manuscript.docx");
-    document_engine::export_book_ir_persian_docx(&path, &book).map_err(|error| {
+    let relative_path = if with_contents {
+        "manuscript-with-contents.docx"
+    } else {
+        "manuscript.docx"
+    };
+    let path = layout.export_dir.join(relative_path);
+    let result = if with_contents {
+        document_engine::export_book_ir_persian_docx_with_contents(&path, &book)
+    } else {
+        document_engine::export_book_ir_persian_docx(&path, &book)
+    };
+    result.map_err(|error| {
         ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
     })?;
     Ok(super::models::ExportRecord {
         format: "docx".to_string(),
-        relative_path: "manuscript.docx".to_string(),
+        relative_path: relative_path.to_string(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
     })

@@ -7,6 +7,8 @@ use crate::models::DocumentFormat;
 use crate::parser::{base_source, file_stem_title, BlockKind, ParsedBlock, ParsedDocument};
 use crate::{load_document, Document, DocumentError};
 
+pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
+
 pub fn load_docx_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
     let path = path.as_ref();
     let file = File::open(path)?;
@@ -18,7 +20,7 @@ pub fn load_docx_file(path: impl AsRef<Path>) -> Result<Document, DocumentError>
         .map_err(DocumentError::Zip)?
         .read_to_string(&mut document_xml)?;
 
-    let text = extract_docx_text(&document_xml);
+    let text = extract_docx_text(&without_generated_contents(&document_xml));
     if text.trim().is_empty() {
         return Err(DocumentError::EmptyDocument(path.to_path_buf()));
     }
@@ -47,6 +49,7 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
             DocumentError::CorruptedFile(format!("DOCX is missing word/document.xml: {error}"))
         })?
         .read_to_string(&mut xml)?;
+    let xml = without_generated_contents(&xml);
     let core = archive
         .by_name("docProps/core.xml")
         .ok()
@@ -119,6 +122,74 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source: base,
         blocks,
     })
+}
+
+/// A live automatic contents control holds derived front matter, not new prose.
+/// Word-compatible editors can remove our tag on save, so also identify a
+/// standard TOC gallery control containing a real TOC instruction. Ordinary
+/// content controls and TOC-styled text are not sufficient evidence.
+fn without_generated_contents(xml: &str) -> std::borrow::Cow<'_, str> {
+    let mut cleaned = String::new();
+    let mut retained_from = 0;
+    for (start, tag) in xml.match_indices("<w:sdt>") {
+        if start < retained_from {
+            continue;
+        }
+        let remainder = &xml[start + tag.len()..];
+        let Some(properties) = remainder.trim_start().strip_prefix("<w:sdtPr>") else {
+            continue;
+        };
+        let Some((properties, body)) = properties.split_once("</w:sdtPr>") else {
+            continue;
+        };
+        if properties.contains("<w:sdt>") || properties.contains("</w:sdt>") {
+            continue;
+        }
+        let engine_tag = find_attribute_value(properties, "w:tag", "w:val")
+            .is_some_and(|tag| tag == GENERATED_CONTENTS_TAG);
+        let standard_gallery = find_attribute_value(properties, "w:docPartGallery", "w:val")
+            .is_some_and(|gallery| gallery.eq_ignore_ascii_case("Table of Contents"));
+        if !engine_tag && !standard_gallery {
+            continue;
+        }
+        let Some(end_in_body) = end_of_content_control(body) else {
+            continue;
+        };
+        if !collect_elements(&body[..end_in_body], "w:instrText")
+            .into_iter()
+            .filter_map(|instruction| extract_element(instruction, "w:instrText"))
+            .any(|instruction| instruction.split_whitespace().next() == Some("TOC"))
+        {
+            continue;
+        }
+        cleaned.push_str(&xml[retained_from..start]);
+        retained_from = xml.len() - body.len() + end_in_body;
+    }
+    if retained_from == 0 {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    cleaned.push_str(&xml[retained_from..]);
+    std::borrow::Cow::Owned(cleaned)
+}
+
+/// Check that the generated block is balanced before it can hide any text.
+fn end_of_content_control(body: &str) -> Option<usize> {
+    let mut depth = 1;
+    let mut offset = 0;
+    for token in body.split_inclusive('>') {
+        offset += token.len();
+        match token.rsplit('<').next() {
+            Some("w:sdt>") => depth += 1,
+            Some("/w:sdt>") => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn collect_elements<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
@@ -209,6 +280,17 @@ fn decode_xml_entities(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::extract_docx_text;
+
+    #[test]
+    fn only_a_balanced_control_with_a_toc_field_is_removed_from_word_reimport() {
+        use super::without_generated_contents;
+        let xml = r#"<w:body><w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:instrText xml:space="preserve"> TOC \o &quot;1-9&quot; \h </w:instrText><w:t>derived chapter index</w:t></w:r></w:p><w:sdt><w:sdtPr><w:id w:val="5"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>derived nested cache</w:t></w:r></w:p></w:sdtContent></w:sdt></w:sdtContent></w:sdt><w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val="TOC1"/></w:pPr><w:r><w:t>ordinary user text</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>actual book text</w:t></w:r></w:p></w:body>"#;
+        let filtered = without_generated_contents(xml);
+        assert!(!filtered.contains("derived"));
+        assert!(filtered.contains("ordinary user text") && filtered.contains("actual book text"));
+        let malformed = r#"<w:sdt><w:sdtPr><w:tag w:val="PLTEBookContentsV1"/></w:sdtPr><w:sdtContent><w:p><w:r><w:instrText>TOC</w:instrText><w:t>tail remains visible</w:t></w:r></w:p>"#;
+        assert_eq!(without_generated_contents(malformed), malformed);
+    }
 
     #[test]
     fn extracts_paragraphs_and_inline_runs() {

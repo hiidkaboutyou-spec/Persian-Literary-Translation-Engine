@@ -671,6 +671,25 @@ impl ApplicationService {
         format: &str,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<super::models::ExportRecord, ApplicationError> {
+        self.export_publication(project, format, false, sink)
+    }
+
+    /// The optional Word contents export does not replace the plain DOCX.
+    pub fn export_project_with_word_contents(
+        &self,
+        project: &Project,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::models::ExportRecord, ApplicationError> {
+        self.export_publication(project, "docx", true, sink)
+    }
+
+    fn export_publication(
+        &self,
+        project: &Project,
+        format: &str,
+        with_word_contents: bool,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::models::ExportRecord, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "export")?;
         let manifest = load_manifest(&project.layout)?;
         let project_id = manifest.project_id.clone();
@@ -678,7 +697,11 @@ impl ApplicationService {
             history: HistorySink::new(&project.layout, &project_id),
             inner: sink,
         };
-        translation_ops::export_translation_as(&project.layout, format, &mut sink)
+        if with_word_contents {
+            translation_ops::export_translation_with_word_contents(&project.layout, &mut sink)
+        } else {
+            translation_ops::export_translation_as(&project.layout, format, &mut sink)
+        }
     }
 
     // ------------------------------------------------------------------
