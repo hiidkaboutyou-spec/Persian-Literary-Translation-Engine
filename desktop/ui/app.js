@@ -14,6 +14,7 @@ const state = {
   pilotChapter: null,
   pilotSelectionEpoch: 0,
   editorLoadEpoch: 0,
+  previewSaving: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -87,6 +88,8 @@ function setProjectEnabled(enabled) {
   ].forEach((id) => {
     $(id).disabled = !enabled;
   });
+  $("save-book-preview").disabled = !enabled || state.previewSaving;
+  $("preview-print-profile").disabled = !enabled || state.previewSaving;
   $("import-source").disabled = !enabled || !state.sourcePath;
   $("record-pilot-review").disabled = !enabled || !state.pilotTarget;
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
@@ -823,6 +826,27 @@ $("resume-translation").addEventListener("click", () => runTranslation("resume_t
 $("pause-translation").addEventListener("click", async () => {
   await call("request_pause", { projectRoot: state.projectRoot });
   showNotice("Pause requested. The runtime will stop at a safe checkpoint.");
+});
+
+$("save-book-preview").addEventListener("click", async () => {
+  const projectRoot = state.projectRoot;
+  if (!projectRoot || state.previewSaving) return;
+  const profile = $("preview-print-profile").value;
+  state.previewSaving = true;
+  $("save-book-preview").disabled = true;
+  $("preview-print-profile").disabled = true;
+  try {
+    const saved = await invoke("save_local_book_preview", { projectRoot, profile });
+    if (saved && state.projectRoot === projectRoot) {
+      showNotice("Private HTML preview saved. Open the file locally to view it.");
+    }
+  } catch (error) {
+    if (state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+  } finally {
+    state.previewSaving = false;
+    $("save-book-preview").disabled = !state.projectRoot;
+    $("preview-print-profile").disabled = !state.projectRoot;
+  }
 });
 
 $("export-project").addEventListener("click", async () => {

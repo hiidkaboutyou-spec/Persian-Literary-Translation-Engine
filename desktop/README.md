@@ -45,6 +45,15 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
 - Application errors cross IPC through the existing typed `ApplicationErrorPayload`.
 - Human review decisions remain explicit and automated evidence never becomes approval.
 
+## Private local book preview
+
+In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
+large reading, then **Save local HTML preview**. Choose a new `.html` file in the
+native save dialog and open it locally in a browser. The preview contains the
+last saved translated manuscript, not unsaved editor text. It needs a complete
+translation, does not overwrite existing files, and does not upload content or
+record a publication. The two profiles affect print styling only.
+
 ## Development
 
 From `desktop/src-tauri`:

@@ -2,10 +2,10 @@ use character_engine::CharacterProfile;
 use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
-    ApplicationService, ArtifactState, BookPilotAudit, CheckedManualEdit, DecisionAction,
-    HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
-    PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot,
-    ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
+    ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedManualEdit,
+    DecisionAction, HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary,
+    LiteraryReviewSettings, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
+    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
     TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
@@ -130,6 +130,62 @@ pub async fn pick_project_folder(app: AppHandle) -> CommandResult<Option<String>
             .map_err(|error| internal(format!("selected folder is not a local path: {error}"))),
         None => Ok(None),
     }
+}
+
+/// Preview layouts chosen by the local desktop workflow.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewProfile {
+    BrowserDefault,
+    CompactPaperback,
+    LargeReading,
+}
+
+#[tauri::command]
+pub async fn save_local_book_preview(
+    app: AppHandle,
+    project_root: String,
+    profile: LocalPreviewProfile,
+) -> CommandResult<bool> {
+    let renderer_profile = match profile {
+        LocalPreviewProfile::BrowserDefault => None,
+        LocalPreviewProfile::CompactPaperback => Some(BookPrintProfile::CompactPaperback),
+        LocalPreviewProfile::LargeReading => Some(BookPrintProfile::LargeReading),
+    };
+    let html = blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.render_book_preview_html_with_profile(&project, renderer_profile)
+    })
+    .await?;
+
+    // No disk path is supplied by the frontend, and no project lock is held
+    // while the user is making a choice in the native dialog.
+    let Some(destination) = app
+        .dialog()
+        .file()
+        .set_title("Save a private local book preview")
+        .set_file_name("book-preview.html")
+        .add_filter("HTML preview", &["html"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = destination
+        .into_path()
+        .map_err(|_| internal("The selected destination must be a local file."))?;
+    blocking(move || {
+        crate::local_preview::write_new(&path, html.as_bytes()).map_err(|error| {
+            let message = match error.kind() {
+                std::io::ErrorKind::AlreadyExists => "Choose a new file name; the previous file was not overwritten.",
+                std::io::ErrorKind::PermissionDenied => "Choose a folder where the app can write a new file.",
+                std::io::ErrorKind::InvalidInput => "Choose a file name ending in .html.",
+                _ => "The preview was not fully saved. Check available disk space and choose a new file name.",
+            };
+            ApplicationError::PersistenceFailure(message.to_string())
+        })
+    })
+    .await?;
+    Ok(true)
 }
 
 #[tauri::command]
