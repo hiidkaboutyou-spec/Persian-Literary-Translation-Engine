@@ -54,11 +54,11 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
             let mut value = String::new();
             entry.read_to_string(&mut value).ok().map(|_| value)
         });
-    let title = core
+    let core_title = core
         .as_deref()
         .and_then(|value| extract_element(value, "dc:title"))
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| file_stem_title(path));
+        .filter(|v| !v.trim().is_empty());
+    let title = core_title.clone().unwrap_or_else(|| file_stem_title(path));
     let author = core
         .as_deref()
         .and_then(|value| extract_element(value, "dc:creator"));
@@ -67,18 +67,26 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .and_then(|value| extract_element(value, "dc:language"));
     let base = base_source(path, DocumentFormat::Docx);
     let mut blocks = Vec::new();
+    let mut duplicate_cover = false;
     for (index, paragraph_xml) in collect_elements(&xml, "w:p").into_iter().enumerate() {
         let text = extract_docx_text(paragraph_xml);
         if text.trim().is_empty() {
             continue;
         }
-        let style = find_attribute_value(paragraph_xml, "w:pStyle", "w:val");
-        let kind = if style
-            .as_deref()
-            .is_some_and(|value| value.to_ascii_lowercase().starts_with("heading"))
+        let style = find_attribute_value(paragraph_xml, "w:pStyle", "w:val")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if blocks.is_empty()
+            && style == "title"
+            && core_title
+                .as_deref()
+                .is_some_and(|title| text.trim() == title.trim())
         {
-            BlockKind::Heading(1)
-        } else if matches!(text.trim(), "***" | "---" | "* * *") {
+            duplicate_cover = true;
+        }
+        let kind = if let Some(level) = style.strip_prefix("heading") {
+            BlockKind::Heading(level.trim().parse::<u8>().unwrap_or(1).clamp(1, 9))
+        } else if style == "scenebreak" || matches!(text.trim(), "***" | "---" | "* * *") {
             BlockKind::SceneBreak
         } else {
             BlockKind::Paragraph
@@ -87,6 +95,11 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.resource = Some("word/document.xml".into());
         source.paragraph = Some(index + 1);
         blocks.push(ParsedBlock { kind, text, source });
+    }
+    // A standard cover that repeats core metadata is not an extra chapter.
+    // Keep a title-only file readable, and never discard a mismatched title.
+    if duplicate_cover && blocks.len() > 1 {
+        blocks.remove(0);
     }
     if blocks.is_empty() {
         return Err(DocumentError::EmptyDocument(path.to_path_buf()));

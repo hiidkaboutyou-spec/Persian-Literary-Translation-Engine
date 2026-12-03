@@ -43,6 +43,12 @@ pub struct SourceLocation {
     /// EPUB/BookForge uses this to rebuild translated XHTML without guessing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    /// Nested DOCX heading level retained on a paragraph, not a chapter boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_level: Option<u8>,
+    /// Explicit DOCX scene ornament immediately preceding this scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_break_marker: Option<String>,
 }
 
 impl SourceLocation {
@@ -56,6 +62,8 @@ impl SourceLocation {
             scene: None,
             paragraph: None,
             block_id: None,
+            heading_level: None,
+            scene_break_marker: None,
         }
     }
 }
