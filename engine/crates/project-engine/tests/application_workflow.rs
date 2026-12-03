@@ -366,6 +366,90 @@ fn application_docx_export_reopens_mixed_script_text_without_loss() {
     assert!(reopened.text.contains("رفت\u{200c}وآمد"));
 }
 
+#[test]
+fn application_manual_edit_survives_docx_and_epub_round_trips() {
+    const EDITED: &str = "شیرین به https://example.com می‌رود و برای editor@example.org می‌نویسد.";
+    const ORIGINAL: &str = "Shirin watched from the garden. Shirin remembered the promise.";
+    const UNTOUCHED: &str = "Farhad walked from the garden. Farhad remembered the scene.";
+
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let source = fixture_dir.path().join("cycle14-edit-roundtrip.epub");
+    std::fs::write(
+        &source,
+        include_bytes!("fixtures/cycle14-edit-roundtrip.epub"),
+    )
+    .unwrap();
+    let root = fixture_dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Cycle 14 Edit", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    let approved = approve_all_pending(&project);
+    promote(&project, &approved);
+    start_echo_translation(&project, None);
+
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let paragraph = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source == ORIGINAL)
+        .unwrap();
+    let paragraph_id = paragraph.paragraph_id.clone();
+    let previous = paragraph.translated.clone();
+    service
+        .apply_manual_translation_edit(&project, 0, &paragraph_id, EDITED, None, &mut sink)
+        .unwrap();
+    drop(project);
+
+    let project = ApplicationService::open_project(&root).unwrap();
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let paragraph = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.paragraph_id == paragraph_id)
+        .unwrap();
+    assert_eq!(paragraph.source, ORIGINAL);
+    assert_eq!(paragraph.translated, EDITED);
+    assert_eq!(paragraph.revisions.len(), 1);
+    assert_eq!(paragraph.revisions[0].previous, previous);
+
+    let docx = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let docx = document_engine::load_docx_file(project.layout.export_dir.join(docx.relative_path))
+        .unwrap();
+    assert!(docx.text.contains(EDITED), "DOCX omitted the manual edit");
+    assert!(
+        docx.text.contains(UNTOUCHED),
+        "DOCX omitted the untouched paragraph"
+    );
+    assert!(
+        !docx.text.contains(ORIGINAL),
+        "DOCX kept the superseded text"
+    );
+
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let epub =
+        document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
+    let paragraphs: Vec<_> = epub
+        .translation_units()
+        .map(|p| p.original_text.as_str())
+        .collect();
+    assert!(paragraphs.contains(&EDITED), "EPUB omitted the manual edit");
+    assert!(
+        paragraphs.contains(&UNTOUCHED),
+        "EPUB omitted the untouched paragraph"
+    );
+    assert!(
+        !paragraphs.contains(&ORIGINAL),
+        "EPUB kept the superseded text"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Snapshot accuracy across stages
 // ---------------------------------------------------------------------------
