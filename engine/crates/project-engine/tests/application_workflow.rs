@@ -415,6 +415,23 @@ fn application_manual_edit_survives_docx_and_epub_round_trips() {
     assert_eq!(paragraph.revisions.len(), 1);
     assert_eq!(paragraph.revisions[0].previous, previous);
 
+    let manifest_before = std::fs::read(root.join("project.json")).unwrap();
+    let history_before = service.history(&project).unwrap().len();
+    let html = service.render_book_preview_html(&project).unwrap();
+    assert!(html.contains("<html lang=\"fa\" dir=\"rtl\">"));
+    assert!(html.contains(&format!("data-block-id=\"{paragraph_id}\"")));
+    assert!(html.contains("می‌رود"));
+    assert!(html.contains("https://example.com"));
+    assert!(html.contains("editor@example.org"));
+    assert!(html.contains(UNTOUCHED));
+    assert!(!html.contains(ORIGINAL));
+    assert_eq!(
+        std::fs::read(root.join("project.json")).unwrap(),
+        manifest_before
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history_before);
+    assert!(!project.layout.export_dir.join("manuscript.html").exists());
+
     let docx = service
         .export_project_as(&project, "docx", &mut sink)
         .unwrap();
@@ -728,6 +745,8 @@ fn translation_progress_pause_resume_and_manual_edit() {
     assert!(progress.completed_paragraphs > 0);
     assert_eq!(progress.completed_paragraphs, progress.total_paragraphs / 3);
     assert!(!progress.run_id.is_empty());
+
+    assert!(service.render_book_preview_html(&project).is_err());
 
     // Pause request while already paused is a no-op success.
     service.request_pause(&project).unwrap();
