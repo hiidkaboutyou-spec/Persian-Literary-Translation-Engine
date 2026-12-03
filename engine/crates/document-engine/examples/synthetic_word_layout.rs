@@ -1,13 +1,15 @@
 //! Rights-safe synthetic Word pagination fixture; no manuscript files are read.
 use document_engine::{
-    export_book_ir_persian_docx, BookBlock, BookIr, HeadingBlock, InlineRun, ParagraphBlock,
-    ProtectedKind, SceneBreakBlock,
+    export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents, BookBlock, BookIr,
+    HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
 };
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [path] = args.as_slice() else {
-        return Err("expected one output DOCX path".into());
+    let (path, contents) = match args.as_slice() {
+        [path] => (path, false),
+        [path, flag] if flag == "--word-contents" => (path, true),
+        _ => return Err("expected an output DOCX path and optional --word-contents".into()),
     };
     let mut book = BookIr::new("print-proof", "باغ روشن");
     for (id, level, title) in [
@@ -37,5 +39,10 @@ fn main() -> Result<(), String> {
             ],
         }));
     }
-    export_book_ir_persian_docx(path, &book).map_err(|error| error.to_string())
+    let result = if contents {
+        export_book_ir_persian_docx_with_contents(path, &book)
+    } else {
+        export_book_ir_persian_docx(path, &book)
+    };
+    result.map_err(|error| error.to_string())
 }

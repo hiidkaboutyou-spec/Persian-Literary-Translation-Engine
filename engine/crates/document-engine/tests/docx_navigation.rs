@@ -112,3 +112,75 @@ fn legacy_flat_word_keeps_urls_as_text_and_has_no_chapter_bookmarks() {
     assert!(!body.contains("w:bookmarkStart") && !body.contains("w:hyperlink"));
     assert!(!rels.contains("TargetMode=\"External\""));
 }
+
+#[test]
+fn optional_word_contents_has_live_field_internal_anchors_and_no_round_trip_pollution() {
+    use document_engine::{
+        export_book_ir_persian_docx_with_contents, ingest_file, SceneBreakBlock,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain.docx");
+    let outlined = dir.path().join("contents.docx");
+    let mut book = BookIr::new("novel", "داستان");
+    for (id, level, title) in [
+        ("ch-1", 1, "فصل نخست"),
+        ("sub-1", 2, "بخش نخست"),
+        ("ch-2", 1, "فصل دوم"),
+    ] {
+        book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+            id: id.into(),
+            level,
+            runs: vec![InlineRun::persian(title)],
+        }));
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: format!("{id}-p"),
+            runs: vec![InlineRun::persian(format!("متن {title} ادامه می‌یابد."))],
+        }));
+    }
+    book.blocks.push(BookBlock::SceneBreak(SceneBreakBlock {
+        id: "separator".into(),
+        marker: None,
+    }));
+    export_book_ir_persian_docx(&plain, &book).unwrap();
+    export_book_ir_persian_docx_with_contents(&outlined, &book).unwrap();
+    let xml = part(&outlined, "word/document.xml");
+    let contents = xml
+        .split_once("<w:sdtContent>")
+        .unwrap()
+        .1
+        .split_once("</w:sdtContent>")
+        .unwrap()
+        .0;
+    assert!(!part(&plain, "word/document.xml").contains("<w:sdt>"));
+    assert!(contents.contains(r#" TOC \o "1-9" \h "#));
+    assert_eq!(contents.matches(r#"w:fldCharType="begin""#).count(), 1);
+    assert_eq!(contents.matches(r#"w:fldCharType="separate""#).count(), 1);
+    assert_eq!(contents.matches(r#"w:fldCharType="end""#).count(), 1);
+    assert_eq!(contents.matches(r#"w:pStyle w:val="TOC1""#).count(), 2);
+    assert_eq!(contents.matches(r#"w:pStyle w:val="TOC2""#).count(), 1);
+    let links: Vec<_> = contents
+        .match_indices(r#"w:anchor=""#)
+        .map(|(i, m)| contents[i + m.len()..].split('"').next().unwrap())
+        .collect();
+    assert_eq!(links.len(), 3);
+    for target in links {
+        assert_eq!(xml.matches(&format!(r#"w:name="{target}""#)).count(), 1);
+    }
+    assert!(contents.find("فصل نخست").unwrap() < contents.find("بخش نخست").unwrap());
+    assert!(contents.find("بخش نخست").unwrap() < contents.find("فصل دوم").unwrap());
+    assert!(!contents.contains("ادامه می‌یابد"));
+    assert!(!part(&outlined, "word/_rels/document.xml.rels").contains("TargetMode=\"External\""));
+    assert_eq!(
+        load_docx_file(&plain).unwrap().text,
+        load_docx_file(&outlined).unwrap().text
+    );
+    let semantic = |path| {
+        ingest_file(path)
+            .unwrap()
+            .chapters
+            .into_iter()
+            .map(|chapter| (chapter.title, chapter.content))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(semantic(&plain), semantic(&outlined));
+}
