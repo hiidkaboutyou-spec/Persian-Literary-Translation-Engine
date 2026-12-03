@@ -102,10 +102,10 @@ fn render_html(book: &BookIr, profile: Option<BookPrintProfile>) -> Result<Strin
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
-                    0..=2 => "h2",
-                    3 => "h3",
-                    4 => "h4",
-                    5 => "h5",
+                    0..=1 => "h2",
+                    2 => "h3",
+                    3 => "h4",
+                    4 => "h5",
                     _ => "h6",
                 };
                 (tag, heading.runs.as_slice())

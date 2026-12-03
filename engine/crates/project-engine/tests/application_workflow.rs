@@ -367,6 +367,86 @@ fn application_docx_export_reopens_mixed_script_text_without_loss() {
 }
 
 #[test]
+fn application_word_subheading_edit_keeps_structure_in_preview_and_reimport() {
+    use document_engine::{
+        export_book_ir_persian_docx, BookBlock, BookIr, DocumentIngestor, HeadingBlock, InlineRun,
+        ParagraphBlock, SceneBreakBlock,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("synthetic-layout.docx");
+    let mut book = BookIr::new("source", "Garden");
+    book.blocks = vec![
+        BookBlock::ChapterHeading(HeadingBlock {
+            id: "c1".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("The First Chapter")],
+        }),
+        BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![InlineRun::persian("Mina walked through the garden.")],
+        }),
+        BookBlock::SceneBreak(SceneBreakBlock {
+            id: "scene".into(),
+            marker: Some("⁂".into()),
+        }),
+        BookBlock::ChapterHeading(HeadingBlock {
+            id: "h2".into(),
+            level: 2,
+            runs: vec![InlineRun::persian("The Second Scene")],
+        }),
+        BookBlock::Paragraph(ParagraphBlock {
+            id: "p2".into(),
+            runs: vec![InlineRun::persian("Mina wrote to editor@example.org.")],
+        }),
+    ];
+    export_book_ir_persian_docx(&source, &book).unwrap();
+
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "باغ روشن", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    let approved = approve_all_pending(&project);
+    promote(&project, &approved);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let heading = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source == "The Second Scene")
+        .unwrap();
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &heading.paragraph_id,
+            "صحنهٔ دوم",
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let preview = service.render_book_preview_html(&project).unwrap();
+    assert!(preview.contains(&format!("<h3 data-block-id=\"{}\"", heading.paragraph_id)));
+    assert!(preview.contains("صحنهٔ دوم"));
+    assert!(preview.contains("⁂"));
+    let published = service.export_project(&project, &mut sink).unwrap();
+    let reimported = DocumentIngestor::default()
+        .ingest(project.layout.export_dir.join(published.relative_path))
+        .unwrap();
+    assert_eq!(reimported.chapters.len(), 1);
+    let second = &reimported.chapters[0].scenes[1];
+    assert_eq!(second.source.scene_break_marker.as_deref(), Some("⁂"));
+    assert_eq!(second.paragraphs[0].original_text, "صحنهٔ دوم");
+    assert_eq!(second.paragraphs[0].source.heading_level, Some(2));
+    assert!(second.paragraphs[1]
+        .original_text
+        .contains("editor@example.org"));
+}
+
+#[test]
 fn application_manual_edit_survives_docx_and_epub_round_trips() {
     const EDITED: &str = "شیرین به https://example.com می‌رود و برای editor@example.org می‌نویسد.";
     const ORIGINAL: &str = "Shirin watched from the garden. Shirin remembered the promise.";
