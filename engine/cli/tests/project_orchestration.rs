@@ -389,3 +389,130 @@ fn editor_snapshot(html: &str) -> serde_json::Value {
         .0;
     serde_json::from_str(encoded).unwrap()
 }
+
+#[test]
+fn offline_browser_chapter_bundle_rejects_stale_entries_before_saving_any() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = dir.path().join("book.md");
+    write_book(&book);
+    let project = dir.path().join("project");
+    let patch = dir.path().join("edits.json");
+    let p = project.to_str().unwrap();
+    let e = patch.to_str().unwrap();
+    for args in [
+        vec!["project", "create", p],
+        vec!["project", "import", p, book.to_str().unwrap()],
+        vec!["project", "analyze", p],
+        vec!["project", "translate", p, "--provider", "echo"],
+    ] {
+        let (ok, out) = run(&args);
+        assert!(ok, "{out}");
+    }
+    let fresh = |name| {
+        let path = dir.path().join(name);
+        let (ok, out) = run(&["project", "editor-html", p, "1", path.to_str().unwrap()]);
+        assert!(ok, "{out}");
+        editor_snapshot(&std::fs::read_to_string(path).unwrap())
+    };
+    let old = fresh("old.html");
+    let item = |version: &serde_json::Value, index: usize, text: &str| {
+        let para = &version["paragraphs"][index];
+        serde_json::json!({"paragraph_id":para["paragraph_id"],"basis":para["basis"],"new_text":text})
+    };
+    let bundle = |version: &serde_json::Value, edits| {
+        serde_json::json!({
+            "version":2,"project_id":version["project_id"],"chapter_index":version["chapter_index"],"edits":edits
+        })
+    };
+    let changes = |snapshot: &serde_json::Value| {
+        vec![
+            item(snapshot, 0, "شیرین به دیدن باغ می‌رود."),
+            item(snapshot, 1, "فرهاد نامه‌ای می‌فرستد."),
+        ]
+    };
+    let apply = |value: &serde_json::Value| {
+        std::fs::write(&patch, value.to_string()).unwrap();
+        run(&["project", "editor-apply", p, e])
+    };
+    let old_change = item(&old, 1, "تغییر هم‌زمان در بند دوم.");
+    let (ok, out) = apply(&serde_json::json!({
+        "version":1,"project_id":old["project_id"],"chapter_index":old["chapter_index"],
+        "paragraph_id":old_change["paragraph_id"],"basis":old_change["basis"],"new_text":old_change["new_text"]
+    }));
+    assert!(ok, "old single-paragraph packet must remain usable: {out}");
+    let history_path = project.join("history/history.json");
+    let before = std::fs::read(&history_path).unwrap();
+    let (ok, _) = apply(&bundle(&old, changes(&old)));
+    assert!(!ok, "stale bundle must fail");
+    assert_eq!(std::fs::read(&history_path).unwrap(), before);
+    let current = fresh("current.html");
+    assert_eq!(
+        current["paragraphs"][0]["translated"],
+        old["paragraphs"][0]["translated"]
+    );
+    assert_eq!(
+        current["paragraphs"][1]["translated"],
+        "تغییر هم‌زمان در بند دوم."
+    );
+
+    let repeated = item(&current, 0, "این بند نباید دوبار ذخیره شود.");
+    let (ok, _) = apply(&bundle(&current, vec![repeated.clone(), repeated]));
+    assert!(!ok);
+    assert_eq!(std::fs::read(&history_path).unwrap(), before);
+
+    let corrected = bundle(&current, changes(&current));
+    let (ok, out) = apply(&corrected);
+    assert!(
+        ok && out.contains("2 paragraphs saved"),
+        "chapter bundle should apply: {out}"
+    );
+    let after = std::fs::read(&history_path).unwrap();
+    assert_ne!(before, after);
+    let final_snapshot = fresh("finished.html");
+    assert_eq!(
+        final_snapshot["paragraphs"][0]["translated"],
+        "شیرین به دیدن باغ می‌رود."
+    );
+    assert_eq!(
+        final_snapshot["paragraphs"][1]["translated"],
+        "فرهاد نامه‌ای می‌فرستد."
+    );
+    assert_eq!(
+        final_snapshot["paragraphs"][2]["basis"],
+        old["paragraphs"][2]["basis"]
+    );
+    assert!(!apply(&corrected).0, "replay must be rejected");
+    assert_eq!(std::fs::read(&history_path).unwrap(), after);
+
+    let previous_mirror = std::fs::read_dir(project.join("translation/chapters"))
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|file| file.path()))
+        .find(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("txt")
+                && std::fs::read_to_string(path).is_ok_and(|text| text.contains("دیدن باغ"))
+        })
+        .expect("first chapter must have a derived text mirror");
+    std::fs::create_dir(previous_mirror.with_extension("tmp")).unwrap();
+    let mirror_blocked = bundle(
+        &final_snapshot,
+        vec![
+            item(&final_snapshot, 0, "این دو تغییر با هم ذخیره می‌شوند."),
+            item(&final_snapshot, 1, "نسخهٔ اصلی هر دو را دارد."),
+        ],
+    );
+    let (ok, out) = apply(&mirror_blocked);
+    assert!(
+        ok && out.contains("2 paragraphs saved") && out.contains("derived plain-text copy"),
+        "{out}"
+    );
+    let authoritative = fresh("authoritative.html");
+    assert_eq!(
+        authoritative["paragraphs"][0]["translated"],
+        "این دو تغییر با هم ذخیره می‌شوند."
+    );
+    assert_eq!(
+        authoritative["paragraphs"][1]["translated"],
+        "نسخهٔ اصلی هر دو را دارد."
+    );
+    assert!(!apply(&mirror_blocked).0);
+}

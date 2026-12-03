@@ -20,20 +20,37 @@ snapshot.paragraphs.forEach((entry, index) => {
   picker.append(option);
 });
 
+function bundle() {
+  const edits = snapshot.paragraphs.filter(entry => drafts.has(entry.paragraph_id)).map(entry => ({
+    paragraph_id: entry.paragraph_id,
+    basis: entry.basis,
+    new_text: drafts.get(entry.paragraph_id).text,
+  }));
+  return {
+    version: 2,
+    project_id: snapshot.project_id,
+    chapter_index: snapshot.chapter_index,
+    edits,
+  };
+}
+
 function refreshControls() {
-  const dirty = drafts.has(current().paragraph_id);
-  const bytes = encoder.encode(draft.value).length;
-  save.disabled = !dirty || !draft.value.trim() || bytes > limit;
-  discard.disabled = !dirty;
-  status.textContent = bytes > limit
-    ? "این بند از حد مجاز ۲۵۶ کیبی‌بایت طولانی‌تر است."
-    : dirty ? "این ویرایش هنوز در پروژه ذخیره نشده است." : "";
+  discard.disabled = !drafts.has(current().paragraph_id);
+  const pending = Array.from(drafts.values());
+  const invalid = pending.some(x => !x.text.trim() || x.bytes > limit);
+  const tooLarge = drafts.size > 64 ||
+    pending.reduce((total,x) => total + x.bytes, 0) > 2 * 1024 * 1024;
+  save.disabled = !drafts.size || invalid || tooLarge;
+  status.textContent = invalid
+    ? "یکی از بندهای ویرایش‌شده خالی یا از حد مجاز ۲۵۶ کیبی‌بایت طولانی‌تر است."
+    : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
+    : drafts.size ? `${format.format(drafts.size)} بند هنوز در پروژه ذخیره نشده.` : "";
 }
 
 function show() {
   const paragraph = current();
   byId("source").textContent = paragraph.source;
-  draft.value = drafts.get(paragraph.paragraph_id) ?? paragraph.translated;
+  draft.value = drafts.get(paragraph.paragraph_id)?.text ?? paragraph.translated;
   refreshControls();
 }
 
@@ -51,7 +68,7 @@ draft.addEventListener("input", () => {
   if (draft.value === normalizeNewlines(paragraph.translated)) {
     drafts.delete(paragraph.paragraph_id);
   } else {
-    drafts.set(paragraph.paragraph_id, draft.value);
+    drafts.set(paragraph.paragraph_id, {text:draft.value, bytes:encoder.encode(draft.value).length});
   }
   refreshControls();
 });
@@ -62,26 +79,22 @@ discard.addEventListener("click", () => {
 });
 
 save.addEventListener("click", () => {
-  const paragraph = current();
-  const patch = {
-    version: snapshot.version,
-    project_id: snapshot.project_id,
-    chapter_index: snapshot.chapter_index,
-    paragraph_id: paragraph.paragraph_id,
-    basis: paragraph.basis,
-    new_text: draft.value,
-  };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(patch)], {
+  const packet = JSON.stringify(bundle());
+  if (encoder.encode(packet).length > 2 * 1024 * 1024) {
+    status.textContent = "فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.";
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([packet], {
     type: "application/json",
   }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `book-edit-c${snapshot.chapter_index + 1}-p${picker.selectedIndex + 1}.json`;
+  link.download = `book-edits-c${snapshot.chapter_index + 1}.json`;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  status.textContent = "فایل ویرایش درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.";
+  status.textContent = "فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.";
 });
 
 window.addEventListener("beforeunload", (event) => {

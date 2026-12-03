@@ -46,4 +46,7 @@ pub use pilot_review::{
 pub use service::{silent_sink, ApplicationService, CheckedManualEdit, Project};
 pub use translation::TranslationConfig;
 
-pub use book_editor::{BookEditorChapter, BookEditorParagraph, OfflineBookEdit};
+pub use book_editor::{
+    BookEditorChapter, BookEditorParagraph, OfflineBookEdit, OfflineBookEditBundle,
+    OfflineBookEditCommit, OfflineParagraphEdit,
+};

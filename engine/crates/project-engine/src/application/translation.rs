@@ -1066,6 +1066,45 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     expected_baseline: Option<(&str, usize)>,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<TranslationRevision, ApplicationError> {
+    let drafts = [ManualTranslationDraft {
+        paragraph_id,
+        new_text,
+        reviewer,
+        expected_baseline,
+    }];
+    let mut commit =
+        apply_manual_translation_edits_with_expected(layout, chapter_index, &drafts, sink)?;
+    if !commit.plain_text_refreshed {
+        return Err(ApplicationError::PersistenceFailure(
+            "the project saved the chapter revision, but could not refresh its plain-text copy; reopen the chapter before retrying".into(),
+        ));
+    }
+    commit
+        .revisions
+        .pop()
+        .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
+}
+
+pub(super) struct ManualTranslationDraft<'a> {
+    pub paragraph_id: &'a str,
+    pub new_text: &'a str,
+    pub reviewer: Option<&'a str>,
+    pub expected_baseline: Option<(&'a str, usize)>,
+}
+
+/// Simulate the edits in memory; no chapter write or history event is emitted
+/// unless every paragraph passes the existing stale-text and structure checks.
+pub(super) fn apply_manual_translation_edits_with_expected(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    drafts: &[ManualTranslationDraft<'_>],
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::book_editor::OfflineBookEditCommit, ApplicationError> {
+    if drafts.is_empty() {
+        return Err(ApplicationError::Internal(
+            "no manual edits requested".into(),
+        ));
+    }
     let manifest = super::project::load_manifest(layout)?;
     let project_id = manifest.project_id.clone();
     let manuscript = load_manuscript(layout)?;
@@ -1077,6 +1116,53 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
 
+    let mut revisions = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        revisions.push(prepare_manual_revision(
+            chapter,
+            &mut artifact,
+            chapter_index,
+            draft,
+        )?);
+    }
+    artifact.quality_stale = true;
+    write_chapter_artifact(layout, &artifact, &stem)?;
+    let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
+    let mirror_result = super::project::atomic_write_bytes(
+        &txt_path,
+        join_translated(&artifact.paragraphs).as_bytes(),
+    );
+    for revision in &revisions {
+        emit_and_history(
+            layout,
+            &project_id,
+            sink,
+            None,
+            ProjectEvent::ManualEdit {
+                project_id: project_id.clone(),
+                chapter_index,
+                revision_id: revision.revision_id.clone(),
+            },
+        );
+    }
+    Ok(super::book_editor::OfflineBookEditCommit {
+        revisions,
+        plain_text_refreshed: mirror_result.is_ok(),
+    })
+}
+
+fn prepare_manual_revision(
+    chapter: &ManuscriptChapter,
+    artifact: &mut TranslatedChapter,
+    chapter_index: usize,
+    draft: &ManualTranslationDraft<'_>,
+) -> Result<TranslationRevision, ApplicationError> {
+    let ManualTranslationDraft {
+        paragraph_id,
+        new_text,
+        reviewer,
+        expected_baseline,
+    } = *draft;
     let index = artifact
         .paragraphs
         .iter()
@@ -1128,26 +1214,6 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     paragraph.translated = new_text.to_string();
     paragraph.origin = "manual".to_string();
     paragraph.revisions.push(revision.clone());
-    artifact.quality_stale = true;
-
-    write_chapter_artifact(layout, &artifact, &stem)?;
-    let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
-    super::project::atomic_write_bytes(
-        &txt_path,
-        join_translated(&artifact.paragraphs).as_bytes(),
-    )?;
-
-    emit_and_history(
-        layout,
-        &project_id,
-        sink,
-        None,
-        ProjectEvent::ManualEdit {
-            project_id: project_id.clone(),
-            chapter_index,
-            revision_id: revision.revision_id.clone(),
-        },
-    );
     Ok(revision)
 }
 
