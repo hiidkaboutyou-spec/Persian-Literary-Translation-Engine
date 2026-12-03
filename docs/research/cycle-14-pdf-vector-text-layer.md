@@ -67,3 +67,40 @@ readers. Prefer proper logical text mappings and native accessible export;
 consider separate visual/text layers only if the independent reader,
 layout, size and accessibility gates can all be met. No production PDF
 capability or release approval follows from this control.
+
+## Canonical multi-page preview check
+
+The [optional synthetic diagnostic](../../tools/pdf-quality-gate/README.md)
+builds a real persisted project with EchoProvider, edits 29 paragraphs
+through the application interface, and prints its canonical HTML with
+the two proposed paper profiles and pinned Vazirmatn. It exercises a
+true clipboard event on each page, actual Find page counts, and
+independent Poppler extraction. The local test composed the pending
+print profile, font, outline and offline editor changes; it is not
+evidence that those changes are already released.
+
+| Chromium 158 tagged print from saved Book IR | Rendered pages | Structural checks | Exact mixed and Persian text gates |
+| --- | ---: | --- | --- |
+| A5 Compact Paperback | 4 | Pass | Blocked |
+| B5 Large Reading | 5 | Pass | Blocked |
+
+The visible pages were inspected. Both sizes had language metadata, a
+title and two chapter bookmarks, regular/bold Vazirmatn and Latin
+fallback embedded, and no obvious clipping in the synthetic books.
+English, URL/email tokens, ISBN and the Persian year remained exact in
+both profiles. Both failed clipboard and Find on the half-space word,
+two marked words, the complete mixed line, and an edited sentence in
+chapter two. Poppler likewise failed those controls on the reproduced
+PDFs. The deliberate negative control passed. The outlines and the presence of tagging alone did not repair
+text; native Chromium content already contains ActualText and
+ReversedChars entries.
+
+Separately, on the one-page vector control from above, adding logical
+ActualText to each invisible run kept PDF.js exact and made the three
+Persian anchors and the full mixed line extract correctly in PyMuPDF.
+The same variant lost the exact Persian words in Poppler. Adding a
+ReversedChars marker (alone or alongside ActualText) did not resolve
+this reader disagreement. The [PDF Association's ActualText guidance](https://pdfa.org/understanding-pdf-accessibility-techniques/)
+explains the use of Span for extractable replacement text, but does not
+guarantee identical reader behavior. This is a useful candidate for
+controlled layer research, not a basis for shipping a browser-specific PDF.
