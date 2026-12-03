@@ -450,6 +450,67 @@ fn application_manual_edit_survives_docx_and_epub_round_trips() {
     );
 }
 
+#[test]
+fn application_rejects_stale_manual_edit_without_writing() {
+    use project_engine::application::{ApplicationError, CheckedManualEdit};
+
+    let service = ApplicationService;
+    let (project, root) = fresh_project("manual-edit-conflict");
+    import_manuscript(&project, 3);
+    run_analysis(&project);
+    let approved = approve_all_pending(&project);
+    promote(&project, &approved);
+    start_echo_translation(&project, None);
+
+    let mut sink = silent_sink();
+    let old = service.get_translated_chapter(&project, 0).unwrap();
+    let paragraph = &old.paragraphs[0];
+    let newer = "متنِ بازبین اول";
+    service
+        .apply_manual_translation_edit(&project, 0, &paragraph.paragraph_id, newer, None, &mut sink)
+        .unwrap();
+    let current = service.get_translated_chapter(&project, 0).unwrap();
+    let history_count = service.history(&project).unwrap().len();
+
+    let other_handle = ApplicationService::open_project(&root).unwrap();
+    let rejected = service.apply_manual_translation_edit_checked(
+        &other_handle,
+        CheckedManualEdit {
+            chapter_index: 0,
+            paragraph_id: &paragraph.paragraph_id,
+            expected_text: &paragraph.translated,
+            new_text: "متنِ بازبین دوم",
+            reviewer: None,
+        },
+        &mut sink,
+    );
+    let error = rejected.expect_err("an edit from a stale snapshot must be rejected");
+    assert!(matches!(error, ApplicationError::EditConflict));
+    assert_eq!(error.code(), "edit_conflict");
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        current
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history_count);
+
+    let accepted = service
+        .apply_manual_translation_edit_checked(
+            &other_handle,
+            CheckedManualEdit {
+                chapter_index: 0,
+                paragraph_id: &paragraph.paragraph_id,
+                expected_text: newer,
+                new_text: "متنِ نهایی",
+                reviewer: Some("reviewer"),
+            },
+            &mut sink,
+        )
+        .unwrap();
+    assert_eq!(accepted.previous, newer);
+    assert_eq!(accepted.new, "متنِ نهایی");
+    assert_eq!(service.history(&project).unwrap().len(), history_count + 1);
+}
+
 // ---------------------------------------------------------------------------
 // Snapshot accuracy across stages
 // ---------------------------------------------------------------------------

@@ -56,6 +56,10 @@ cargo test
 cargo tauri dev
 ```
 
+From the repository root, run `node --test desktop/tests/editor-snapshot.test.cjs`
+for the dependency-free editor save regression tests. Node is not bundled
+with the desktop product.
+
 The permanent Phase 22 workflow validates the desktop backend and an Apple Silicon application bundle.
 
 ## Distribution status

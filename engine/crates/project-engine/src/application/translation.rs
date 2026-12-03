@@ -1045,6 +1045,27 @@ pub fn apply_manual_translation_edit(
     reviewer: Option<&str>,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<TranslationRevision, ApplicationError> {
+    apply_manual_translation_edit_with_expected(
+        layout,
+        chapter_index,
+        paragraph_id,
+        new_text,
+        reviewer,
+        None,
+        sink,
+    )
+}
+
+// Caller holds the project lock when saving a checked manual edit.
+pub(super) fn apply_manual_translation_edit_with_expected(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    paragraph_id: &str,
+    new_text: &str,
+    reviewer: Option<&str>,
+    expected_text: Option<&str>,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<TranslationRevision, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let project_id = manifest.project_id.clone();
     let manuscript = load_manuscript(layout)?;
@@ -1067,6 +1088,9 @@ pub fn apply_manual_translation_edit(
             ))
         })?;
     let paragraph = &mut artifact.paragraphs[index];
+    if expected_text.is_some_and(|expected| paragraph.translated != expected) {
+        return Err(ApplicationError::EditConflict);
+    }
     let previous = paragraph.translated.clone();
     if previous == new_text {
         return Err(ApplicationError::Internal(

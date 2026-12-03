@@ -35,6 +35,15 @@ pub struct Project {
     pub layout: ProjectLayout,
 }
 
+/// A manual edit based on the exact text rendered by an editor.
+pub struct CheckedManualEdit<'a> {
+    pub chapter_index: usize,
+    pub paragraph_id: &'a str,
+    pub expected_text: &'a str,
+    pub new_text: &'a str,
+    pub reviewer: Option<&'a str>,
+}
+
 /// Sink that writes every event to project history and forwards to the
 /// caller's sink (CLI prints, tests collect).
 struct HistoryForwardingSink<'a> {
@@ -535,21 +544,52 @@ impl ApplicationService {
         reviewer: Option<&str>,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<TranslationRevision, ApplicationError> {
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::apply_manual_translation_edit(
+                &project.layout,
+                chapter_index,
+                paragraph_id,
+                new_text,
+                reviewer,
+                sink,
+            )
+        })
+    }
+
+    /// Reject a stale editor save without changing the manuscript or history.
+    pub fn apply_manual_translation_edit_checked(
+        &self,
+        project: &Project,
+        edit: CheckedManualEdit<'_>,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<TranslationRevision, ApplicationError> {
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::apply_manual_translation_edit_with_expected(
+                &project.layout,
+                edit.chapter_index,
+                edit.paragraph_id,
+                edit.new_text,
+                edit.reviewer,
+                Some(edit.expected_text),
+                sink,
+            )
+        })
+    }
+
+    fn with_manual_edit_lock(
+        project: &Project,
+        sink: &mut dyn ProjectEventSink,
+        operation: impl FnOnce(
+            &mut dyn ProjectEventSink,
+        ) -> Result<TranslationRevision, ApplicationError>,
+    ) -> Result<TranslationRevision, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "manual-edit")?;
         let manifest = load_manifest(&project.layout)?;
-        let project_id = manifest.project_id.clone();
         let mut sink = HistoryForwardingSink {
-            history: HistorySink::new(&project.layout, &project_id),
+            history: HistorySink::new(&project.layout, &manifest.project_id),
             inner: sink,
         };
-        translation_ops::apply_manual_translation_edit(
-            &project.layout,
-            chapter_index,
-            paragraph_id,
-            new_text,
-            reviewer,
-            &mut sink,
-        )
+        operation(&mut sink)
     }
 
     pub fn export_project(

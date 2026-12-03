@@ -51,6 +51,8 @@ pub enum ApplicationError {
     ProviderNotConfigured(String),
     #[error("provider authentication failed: {0}")]
     ProviderAuthenticationFailed(String),
+    #[error("This paragraph changed since you loaded it. Copy your draft if needed, then reload the chapter before saving.")]
+    EditConflict,
     #[error("review conflict: {0}")]
     ReviewConflict(String),
     #[error("review revision unavailable: {0}")]
@@ -89,6 +91,7 @@ impl ApplicationError {
             Self::AdvancedAnalysisFailed(_) => "advanced_analysis_failed",
             Self::ProviderNotConfigured(_) => "provider_not_configured",
             Self::ProviderAuthenticationFailed(_) => "provider_authentication_failed",
+            Self::EditConflict => "edit_conflict",
             Self::ReviewConflict(_) => "review_conflict",
             Self::ReviewRevisionUnavailable(_) => "review_revision_unavailable",
             Self::PilotReviewUnavailable(_) => "pilot_review_unavailable",
@@ -117,7 +120,7 @@ impl ApplicationError {
             Self::ReviewConflict(_)
             | Self::ReviewRevisionUnavailable(_)
             | Self::PromotionBlocked(_) => RecoveryHint::ResolveReviewConflict,
-            Self::PilotReviewUnavailable(_) => RecoveryHint::None,
+            Self::EditConflict | Self::PilotReviewUnavailable(_) => RecoveryHint::None,
             Self::NoCheckpoint | Self::ResumeIncompatible(_) => RecoveryHint::ResumeExistingRun,
             Self::ProjectLocked => RecoveryHint::UnlockProject,
             Self::ProjectNotFound(_) => RecoveryHint::None,
