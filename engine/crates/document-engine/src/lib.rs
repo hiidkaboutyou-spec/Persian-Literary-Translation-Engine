@@ -8,6 +8,8 @@ pub mod chapter;
 pub mod docx;
 pub mod epub;
 pub mod epub_export;
+#[cfg(feature = "bookforge-epub")]
+mod epub_markers;
 pub mod export;
 pub mod models;
 pub mod parser;
@@ -31,6 +33,8 @@ pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;
 pub use epub::load_epub_file;
 pub use epub_export::{export_translated_epub, EpubBlockTranslation, EpubExportReport};
+#[cfg(feature = "bookforge-epub")]
+pub use epub_markers::preserves_epub_paragraph_markers;
 pub use export::{export_book_ir_persian_docx, export_persian_docx};
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,

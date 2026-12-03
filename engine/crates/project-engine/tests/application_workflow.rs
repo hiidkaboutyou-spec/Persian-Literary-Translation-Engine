@@ -1854,3 +1854,73 @@ fn next_action_is_deterministic_per_state() {
     let snap = service.snapshot(&project).unwrap();
     assert_eq!(snap.next_action, NextAction::StartTranslation);
 }
+
+#[test]
+fn epub_manual_edit_keeps_original_links_and_emphasis_before_persisting() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("source.epub");
+    std::fs::write(&epub, include_bytes!("fixtures/cycle14-inline-edit.epub")).unwrap();
+
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        dir.path().join("project"),
+        "Inline Edit",
+        None,
+        &mut sink,
+    )
+    .unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+
+    let original = service.get_translated_chapter(&project, 0).unwrap();
+    let paragraph = &original.paragraphs[0];
+    assert!(paragraph.source.contains("<m1>old promise</m1>"));
+    assert!(paragraph.source.contains("<m2>the note</m2>"));
+    let history = service.history(&project).unwrap().len();
+
+    for edited in [
+        "شیرین قولش را نگه می‌دارد.",
+        "شیرین به <m1>قول قدیمی و <m2>یادداشت</m2> فکر می‌کند.",
+        "شیرین به <m2>یادداشت</m2> و <m1/> نگاه می‌کند.",
+        "شیرین به <m2>یادداشت</m2> و <m1>قول قدیمی</m1> نگاه می‌کند. <m9/>",
+        "شیرین به <m2>یادداشت <m1>قول قدیمی</m1></m2> نگاه می‌کند.",
+    ] {
+        let result = service.apply_manual_translation_edit(
+            &project,
+            0,
+            &paragraph.paragraph_id,
+            edited,
+            None,
+            &mut sink,
+        );
+        assert!(result.is_err(), "edit must not break EPUB structure");
+        assert_eq!(
+            service.get_translated_chapter(&project, 0).unwrap(),
+            original
+        );
+        assert_eq!(service.history(&project).unwrap().len(), history);
+    }
+
+    let edited = "شیرین به <m2>یادداشت</m2> و <m1>قول قدیمی</m1> فکر می‌کند.";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &paragraph.paragraph_id,
+            edited,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let output = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let imported =
+        document_engine::ingest_file(project.layout.export_dir.join(output.relative_path)).unwrap();
+    let paragraph = &imported.chapters[0].scenes[0].paragraphs[0];
+    assert!(paragraph.original_text.contains("یادداشت"));
+    assert!(paragraph.original_text.contains("قول قدیمی"));
+    assert!(paragraph.original_text.contains("می‌کند"));
+}

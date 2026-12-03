@@ -22,6 +22,13 @@ A DOCX exported by the product should be re-importable without losing the canoni
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
 
+Manual prose edits to an imported EPUB keep the source inline structure.
+Move an independent marker pair with its words when Persian syntax requires
+it, but do not delete, duplicate, or re-nest source link, formatting, and note
+markers. The application rejects such edits before writing a revision or
+recording history. Rich structural editing is a separate capability; this
+guard does not replace EPUBCheck or qualify any new EPUB source format.
+
 ### PDF
 
 PDF is a publication/final-render format, not a reliable rich-editing source format. The product must therefore make PDF **regenerable from the editable web project**, with immediate preview after edits. We should not misrepresent arbitrary PDF reverse-editing as lossless.
