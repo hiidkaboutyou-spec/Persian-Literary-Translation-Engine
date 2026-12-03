@@ -1093,6 +1093,21 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     }) {
         return Err(ApplicationError::EditConflict);
     }
+    if chapter.source.format == DocumentFormat::Epub {
+        let source = chapter
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.paragraphs)
+            .find(|source| source.id == paragraph_id)
+            .filter(|source| {
+                source.source.block_id.is_some()
+                    && source.source.block_id == paragraph.source_block_id
+            })
+            .ok_or(ApplicationError::EditStructureConflict)?;
+        if !document_engine::preserves_epub_paragraph_markers(&source.original_text, new_text) {
+            return Err(ApplicationError::EditStructureConflict);
+        }
+    }
     let previous = paragraph.translated.clone();
     if previous == new_text {
         return Err(ApplicationError::Internal(
