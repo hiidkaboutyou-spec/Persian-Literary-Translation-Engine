@@ -496,6 +496,7 @@ fn application_rejects_stale_manual_edit_without_writing() {
             chapter_index: 0,
             paragraph_id: &paragraph.paragraph_id,
             expected_text: &paragraph.translated,
+            expected_revision_count: paragraph.revisions.len(),
             new_text: "متنِ بازبین دوم",
             reviewer: None,
         },
@@ -517,6 +518,7 @@ fn application_rejects_stale_manual_edit_without_writing() {
                 chapter_index: 0,
                 paragraph_id: &paragraph.paragraph_id,
                 expected_text: newer,
+                expected_revision_count: current.paragraphs[0].revisions.len(),
                 new_text: "متنِ نهایی",
                 reviewer: Some("reviewer"),
             },
@@ -526,6 +528,34 @@ fn application_rejects_stale_manual_edit_without_writing() {
     assert_eq!(accepted.previous, newer);
     assert_eq!(accepted.new, "متنِ نهایی");
     assert_eq!(service.history(&project).unwrap().len(), history_count + 1);
+
+    // Another editor explicitly reverted to the same spelling the old editor
+    // rendered. Matching text alone does not make that old snapshot current.
+    service
+        .apply_manual_translation_edit(&project, 0, &paragraph.paragraph_id, newer, None, &mut sink)
+        .unwrap();
+    let reverted = service.get_translated_chapter(&project, 0).unwrap();
+    let history_count = service.history(&project).unwrap().len();
+    assert_eq!(reverted.paragraphs[0].translated, newer);
+    assert_eq!(reverted.paragraphs[0].revisions.len(), 3);
+    let stale = service.apply_manual_translation_edit_checked(
+        &other_handle,
+        CheckedManualEdit {
+            chapter_index: 0,
+            paragraph_id: &paragraph.paragraph_id,
+            expected_text: newer,
+            expected_revision_count: current.paragraphs[0].revisions.len(),
+            new_text: "ویرایشِ قدیمی",
+            reviewer: None,
+        },
+        &mut sink,
+    );
+    assert!(matches!(stale, Err(ApplicationError::EditConflict)));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        reverted
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history_count);
 }
 
 // ---------------------------------------------------------------------------

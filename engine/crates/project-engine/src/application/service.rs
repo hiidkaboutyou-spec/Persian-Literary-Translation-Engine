@@ -35,11 +35,12 @@ pub struct Project {
     pub layout: ProjectLayout,
 }
 
-/// A manual edit based on the exact text rendered by an editor.
+/// A manual edit based on the text and revision history rendered by an editor.
 pub struct CheckedManualEdit<'a> {
     pub chapter_index: usize,
     pub paragraph_id: &'a str,
     pub expected_text: &'a str,
+    pub expected_revision_count: usize,
     pub new_text: &'a str,
     pub reviewer: Option<&'a str>,
 }
@@ -570,7 +571,7 @@ impl ApplicationService {
                 edit.paragraph_id,
                 edit.new_text,
                 edit.reviewer,
-                Some(edit.expected_text),
+                Some((edit.expected_text, edit.expected_revision_count)),
                 sink,
             )
         })
