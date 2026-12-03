@@ -1,9 +1,16 @@
-//! Rights-safe synthetic fixture for experimental print QA; no inputs are read.
+//! Rights-safe synthetic fixture for experimental print QA; no files are read.
 use document_engine::{
-    render_persian_book_html, BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun,
-    ParagraphBlock, ProtectedKind, SceneBreakBlock,
+    render_persian_book_html, render_persian_book_html_with_print_profile, BookBlock, BookIr,
+    BookPrintProfile, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
 };
-fn main() -> Result<(), BookIrError> {
+fn main() -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let profile = match args.as_slice() {
+        [] => None,
+        [name] if name == "compact-paperback" => Some(BookPrintProfile::CompactPaperback),
+        [name] if name == "large-reading" => Some(BookPrintProfile::LargeReading),
+        _ => return Err("expected no arguments, compact-paperback, or large-reading".into()),
+    };
     let mut book = BookIr::new("probe-1", "باغ روشن");
     book.author = Some("نمونهٔ ساختگی".into());
     for chapter in 1..=3 {
@@ -39,6 +46,12 @@ fn main() -> Result<(), BookIrError> {
         id: "last-sentinel".into(),
         runs: vec![InlineRun::persian("پایانِ باغ روشن")],
     }));
-    print!("{}", render_persian_book_html(&book)?);
+    let html = if let Some(profile) = profile {
+        render_persian_book_html_with_print_profile(&book, profile)
+    } else {
+        render_persian_book_html(&book)
+    }
+    .map_err(|error| format!("invalid synthetic book: {error:?}"))?;
+    print!("{html}");
     Ok(())
 }
