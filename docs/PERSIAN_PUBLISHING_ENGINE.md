@@ -215,6 +215,16 @@ Required:
 - round-trip import test;
 - deterministic OOXML structural QA.
 
+The canonical Word writer emits heading bookmarks based on stable Book IR
+block identity, not mutable heading wording. Explicit protected HTTPS
+tokens with a simple DNS hostname become named-style, clickable links
+while keeping their exact text and LTR runs. Other tokens (including
+email, unqualified hosts, local paths and URLs with credentials or
+ports) remain text. This does not fetch or certify any remote site,
+embed remote media or macros, add an automatic TOC, or change the legacy
+flattened DOCX path. Imported display text remains editable and
+re-importable.
+
 ## EPUB requirements
 
 Build on the existing Phase 20 round-trip implementation:

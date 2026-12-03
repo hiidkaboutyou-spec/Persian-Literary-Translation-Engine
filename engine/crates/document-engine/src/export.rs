@@ -8,10 +8,14 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection, TextDirection};
 
+mod navigation;
+
+use navigation::{Bookmark, DocxNavigation};
+
 #[derive(Clone, Copy)]
-enum WordLayout {
+enum WordLayout<'a> {
     Legacy,
-    CanonicalBook,
+    CanonicalBook(&'a DocxNavigation<'a>),
 }
 
 pub fn export_persian_docx(
@@ -51,11 +55,12 @@ pub fn export_book_ir_persian_docx(
         ));
     }
 
+    let navigation = DocxNavigation::from_book(book)?;
     write_docx_package(
         path,
         &book.title,
-        &book_ir_document_xml(book),
-        WordLayout::CanonicalBook,
+        &book_ir_document_xml(book, &navigation),
+        WordLayout::CanonicalBook(&navigation),
     )
 }
 
@@ -63,7 +68,7 @@ fn write_docx_package(
     path: impl AsRef<Path>,
     title: &str,
     document: &str,
-    layout: WordLayout,
+    layout: WordLayout<'_>,
 ) -> Result<(), DocumentError> {
     let file = File::create(path)?;
     let mut archive = ZipWriter::new(file);
@@ -76,15 +81,18 @@ fn write_docx_package(
             std::borrow::Cow::Borrowed(styles_xml()),
             std::borrow::Cow::Borrowed(document_relationships()),
         ),
-        WordLayout::CanonicalBook => (
+        WordLayout::CanonicalBook(navigation) => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml()),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links())),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
-                "  <Relationship Id=\"rIdPageFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>\n</Relationships>",
+                &format!(
+                    "  <Relationship Id=\"rIdPageFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>\n{}</Relationships>",
+                    navigation.relationships()
+                ),
             )),
         ),
     };
@@ -109,7 +117,7 @@ fn write_docx_package(
         deflated,
     )?;
     write_part(&mut archive, "word/document.xml", document, deflated)?;
-    if matches!(layout, WordLayout::CanonicalBook) {
+    if matches!(layout, WordLayout::CanonicalBook(_)) {
         write_part(
             &mut archive,
             "word/footer1.xml",
@@ -198,7 +206,7 @@ fn styles_xml() -> &'static str {
 </w:styles>"#
 }
 
-fn book_styles_xml() -> String {
+fn book_styles_xml(has_links: bool) -> String {
     // Word's heading levels are one-based; OOXML outline levels are zero-based.
     // Only top-level chapters have a page break. Nested headings stay in flow.
     let mut additional = String::new();
@@ -233,6 +241,12 @@ fn book_styles_xml() -> String {
   </w:style>
 </w:styles>"#,
     );
+    if has_links {
+        additional = additional.replace(
+            "</w:styles>",
+            r#"<w:style w:type="character" w:styleId="BookLink"><w:name w:val="Book link"/><w:rPr><w:color w:val="245889"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#,
+        );
+    }
     styles_xml()
         .replace(
             r#"<w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>"#,
@@ -269,7 +283,7 @@ fn document_xml(title: &str, chapters: &[Chapter]) -> String {
     )
 }
 
-fn book_ir_document_xml(book: &BookIr) -> String {
+fn book_ir_document_xml(book: &BookIr, navigation: &DocxNavigation<'_>) -> String {
     let mut body = String::new();
     body.push_str(&paragraph_xml(&book.title, "Title"));
 
@@ -277,10 +291,20 @@ fn book_ir_document_xml(book: &BookIr) -> String {
         match block {
             BookBlock::ChapterHeading(heading) => {
                 let style = format!("Heading{}", heading.level.clamp(1, 9));
-                body.push_str(&inline_paragraph_xml(&heading.runs, &style));
+                body.push_str(&navigation_paragraph_xml(
+                    &heading.runs,
+                    &style,
+                    navigation.bookmark(&heading.id),
+                    Some(navigation),
+                ));
             }
             BookBlock::Paragraph(paragraph) => {
-                body.push_str(&inline_paragraph_xml(&paragraph.runs, "Normal"));
+                body.push_str(&navigation_paragraph_xml(
+                    &paragraph.runs,
+                    "Normal",
+                    None,
+                    Some(navigation),
+                ));
             }
             BookBlock::SceneBreak(scene_break) => {
                 body.push_str(&paragraph_xml(
@@ -344,11 +368,31 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
 }
 
 fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
+    navigation_paragraph_xml(runs, style, None, None)
+}
+
+fn navigation_paragraph_xml(
+    runs: &[InlineRun],
+    style: &str,
+    bookmark: Option<&Bookmark>,
+    navigation: Option<&DocxNavigation<'_>>,
+) -> String {
     let mut xml = format!(
         "<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:bidi/></w:pPr>",
         escape_xml(style)
     );
+    if let Some(mark) = bookmark {
+        let _ = write!(
+            xml,
+            "<w:bookmarkStart w:id=\"{}\" w:name=\"{}\"/>",
+            mark.id, mark.name
+        );
+    }
     for run in runs {
+        let relationship = navigation.and_then(|nav| nav.relationship_id(run));
+        if let Some(id) = relationship {
+            let _ = write!(xml, "<w:hyperlink r:id=\"{id}\">");
+        }
         let ltr = run.direction == TextDirection::Ltr
             || matches!(&run.protection, RunProtection::Protected(_));
         let language = run
@@ -366,10 +410,21 @@ fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
                 escape_xml(language)
             )
         };
+        let link_style = if relationship.is_some() {
+            "<w:rStyle w:val=\"BookLink\"/>"
+        } else {
+            ""
+        };
         xml.push_str(&format!(
-            "<w:r><w:rPr>{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            "<w:r><w:rPr>{link_style}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
             escape_xml(&run.text)
         ));
+        if relationship.is_some() {
+            xml.push_str("</w:hyperlink>");
+        }
+    }
+    if let Some(mark) = bookmark {
+        let _ = write!(xml, "<w:bookmarkEnd w:id=\"{}\"/>", mark.id);
     }
     xml.push_str("</w:p>");
     xml
