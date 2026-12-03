@@ -33,4 +33,17 @@ bash tools/epubcheck-validator/validate.sh path/to/book.epub
 
 Additional EPUBCheck CLI options can be passed after the EPUB path.
 
-Phase 20 should use this validator as one publication-conformance gate after the engine gains deterministic EPUB round-trip export.
+Phase 20 validates both the untouched translation flow and a saved editor
+revision. To run the saved-editor gate locally with only a checked-in synthetic
+EPUB and the offline echo provider:
+
+```bash
+cargo build --locked --manifest-path engine/Cargo.toml -p literary-engine
+python3 tools/epubcheck-validator/check_saved_editor_epub.py engine/target/debug/literary-engine
+```
+
+The check tests rejected destructive/stale drafts, applies a valid Persian
+revision, then checks deterministic export, zero EPUBCheck warnings/errors,
+RTL metadata, navigation, inline formatting and note links, unmodified assets,
+and re-import. This covers source-preserving EPUB edits, not general generation
+from Word or conformance across all reading apps.
