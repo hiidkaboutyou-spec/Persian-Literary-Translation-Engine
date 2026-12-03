@@ -8,6 +8,7 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection, TextDirection};
 
+mod contents;
 mod navigation;
 
 use navigation::{Bookmark, DocxNavigation};
@@ -15,7 +16,10 @@ use navigation::{Bookmark, DocxNavigation};
 #[derive(Clone, Copy)]
 enum WordLayout<'a> {
     Legacy,
-    CanonicalBook(&'a DocxNavigation<'a>),
+    CanonicalBook {
+        navigation: &'a DocxNavigation<'a>,
+        with_contents: bool,
+    },
 }
 
 pub fn export_persian_docx(
@@ -47,6 +51,22 @@ pub fn export_book_ir_persian_docx(
     path: impl AsRef<Path>,
     book: &BookIr,
 ) -> Result<(), DocumentError> {
+    export_canonical_book(path, book, false)
+}
+
+/// Export an optional, updateable Word table of contents from the Book IR.
+pub fn export_book_ir_persian_docx_with_contents(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+) -> Result<(), DocumentError> {
+    export_canonical_book(path, book, true)
+}
+
+fn export_canonical_book(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+) -> Result<(), DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
     if book.blocks.is_empty() {
@@ -56,11 +76,19 @@ pub fn export_book_ir_persian_docx(
     }
 
     let navigation = DocxNavigation::from_book(book)?;
+    let contents = if with_contents {
+        Some(contents::document_xml(book, &navigation)?)
+    } else {
+        None
+    };
     write_docx_package(
         path,
         &book.title,
-        &book_ir_document_xml(book, &navigation),
-        WordLayout::CanonicalBook(&navigation),
+        &book_ir_document_xml(book, &navigation, contents.as_deref()),
+        WordLayout::CanonicalBook {
+            navigation: &navigation,
+            with_contents,
+        },
     )
 }
 
@@ -81,12 +109,15 @@ fn write_docx_package(
             std::borrow::Cow::Borrowed(styles_xml()),
             std::borrow::Cow::Borrowed(document_relationships()),
         ),
-        WordLayout::CanonicalBook(navigation) => (
+        WordLayout::CanonicalBook {
+            navigation,
+            with_contents,
+        } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links())),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents)),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
                 &format!(
@@ -117,7 +148,7 @@ fn write_docx_package(
         deflated,
     )?;
     write_part(&mut archive, "word/document.xml", document, deflated)?;
-    if matches!(layout, WordLayout::CanonicalBook(_)) {
+    if matches!(layout, WordLayout::CanonicalBook { .. }) {
         write_part(
             &mut archive,
             "word/footer1.xml",
@@ -206,7 +237,7 @@ fn styles_xml() -> &'static str {
 </w:styles>"#
 }
 
-fn book_styles_xml(has_links: bool) -> String {
+fn book_styles_xml(has_links: bool, with_contents: bool) -> String {
     // Word's heading levels are one-based; OOXML outline levels are zero-based.
     // Only top-level chapters have a page break. Nested headings stay in flow.
     let mut additional = String::new();
@@ -247,6 +278,12 @@ fn book_styles_xml(has_links: bool) -> String {
             r#"<w:style w:type="character" w:styleId="BookLink"><w:name w:val="Book link"/><w:rPr><w:color w:val="245889"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#,
         );
     }
+    if with_contents {
+        additional.insert_str(
+            additional.len() - "</w:styles>".len(),
+            &contents::styles_xml(),
+        );
+    }
     styles_xml()
         .replace(
             r#"<w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>"#,
@@ -283,9 +320,16 @@ fn document_xml(title: &str, chapters: &[Chapter]) -> String {
     )
 }
 
-fn book_ir_document_xml(book: &BookIr, navigation: &DocxNavigation<'_>) -> String {
+fn book_ir_document_xml(
+    book: &BookIr,
+    navigation: &DocxNavigation<'_>,
+    contents: Option<&str>,
+) -> String {
     let mut body = String::new();
     body.push_str(&paragraph_xml(&book.title, "Title"));
+    if let Some(contents) = contents {
+        body.push_str(contents);
+    }
 
     for block in &book.blocks {
         match block {
@@ -393,32 +437,7 @@ fn navigation_paragraph_xml(
         if let Some(id) = relationship {
             let _ = write!(xml, "<w:hyperlink r:id=\"{id}\">");
         }
-        let ltr = run.direction == TextDirection::Ltr
-            || matches!(&run.protection, RunProtection::Protected(_));
-        let language = run
-            .lang
-            .as_deref()
-            .unwrap_or(if ltr { "en-US" } else { "fa-IR" });
-        let properties = if ltr {
-            format!(
-                "<w:rtl w:val=\"0\"/><w:lang w:val=\"{}\"/>",
-                escape_xml(language)
-            )
-        } else {
-            format!(
-                "<w:rtl/><w:lang w:val=\"{}\" w:bidi=\"fa-IR\"/>",
-                escape_xml(language)
-            )
-        };
-        let link_style = if relationship.is_some() {
-            "<w:rStyle w:val=\"BookLink\"/>"
-        } else {
-            ""
-        };
-        xml.push_str(&format!(
-            "<w:r><w:rPr>{link_style}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            escape_xml(&run.text)
-        ));
+        xml.push_str(&directional_run_xml(run, relationship.is_some()));
         if relationship.is_some() {
             xml.push_str("</w:hyperlink>");
         }
@@ -428,6 +447,35 @@ fn navigation_paragraph_xml(
     }
     xml.push_str("</w:p>");
     xml
+}
+
+fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
+    let ltr = run.direction == TextDirection::Ltr
+        || matches!(&run.protection, RunProtection::Protected(_));
+    let language = run
+        .lang
+        .as_deref()
+        .unwrap_or(if ltr { "en-US" } else { "fa-IR" });
+    let properties = if ltr {
+        format!(
+            "<w:rtl w:val=\"0\"/><w:lang w:val=\"{}\"/>",
+            escape_xml(language)
+        )
+    } else {
+        format!(
+            "<w:rtl/><w:lang w:val=\"{}\" w:bidi=\"fa-IR\"/>",
+            escape_xml(language)
+        )
+    };
+    let link_style = if as_link {
+        "<w:rStyle w:val=\"BookLink\"/>"
+    } else {
+        ""
+    };
+    format!(
+        "<w:r><w:rPr>{link_style}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+        escape_xml(&run.text)
+    )
 }
 
 fn split_paragraphs(text: &str) -> Vec<&str> {

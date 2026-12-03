@@ -70,7 +70,7 @@ fn project_help() -> &'static str {
        translate <dir> [--provider echo|auto|openai] [--style-profile literary|adult-intimacy] [--confirm-adult-characters] [--max-chapters <n>]\n\
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
-       export <dir> [--export-format docx|epub]         export translated publication\n\
+       export <dir> [--export-format docx|epub] [--word-contents]\n\
        preview-html <dir> [--print-profile compact-paperback|large-reading]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
@@ -688,17 +688,28 @@ fn preview_html(
 
 fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
     let dir = project_path(args, true)?;
-    let project = open(service, &dir)?;
     let export_format = flag_value(args, "--export-format").unwrap_or("docx");
+    let with_contents = args.iter().any(|arg| arg == "--word-contents");
+    if with_contents && !export_format.trim().eq_ignore_ascii_case("docx") {
+        return Err("--word-contents can be used only with DOCX".into());
+    }
+    let project = open(service, &dir)?;
     let mut sink = VecEventSink::new();
-    let record = service
-        .export_project_as(&project, export_format, &mut sink)
-        .map_err(|error| format!("export failed: {error}"))?;
+    let result = if with_contents {
+        service.export_project_with_word_contents(&project, &mut sink)
+    } else {
+        service.export_project_as(&project, export_format, &mut sink)
+    };
+    let record = result.map_err(|error| format!("export failed: {error}"))?;
     println!(
         "exported {} ({} chapters) to {}",
         record.format,
         record.chapters,
-        dir.join("export").join(&record.relative_path).display()
+        project
+            .layout
+            .export_dir
+            .join(&record.relative_path)
+            .display()
     );
     Ok(())
 }

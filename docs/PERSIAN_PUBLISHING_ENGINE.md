@@ -41,6 +41,17 @@ DOCX is the primary externally editable office format. The exporter must create 
 
 A DOCX exported by the product should be re-importable without losing the canonical chapter/paragraph identity that the application can reasonably preserve.
 
+To include a navigable contents page in the editable Word file, use
+`literary-engine project export ./my-book --word-contents`. This creates
+`exports/manuscript-with-contents.docx` without replacing the plain DOCX.
+The entries link to real chapter and section headings on open. The cached
+contents deliberately do not guess page numbers. In Word, choose
+[Update entire table](https://support.microsoft.com/en-us/word/update-a-table-of-contents)
+after editing the chapter titles or pagination. The contents are derived;
+recognized automatic TOC controls are not imported as story text. The
+plain DOCX remains the default. Native Word update/link behavior still
+requires application-level verification.
+
 ### EPUB
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
