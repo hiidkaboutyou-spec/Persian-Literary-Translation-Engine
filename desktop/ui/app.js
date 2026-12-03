@@ -374,6 +374,7 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     textarea.className = "translation-text";
     textarea.dir = "rtl";
     textarea.value = paragraph.translated;
+    let revisionCount = paragraph.revisions.length;
     const save = textNode("button", "Save revision");
     save.addEventListener("click", async () => {
       if (save.disabled || !block.isConnected || state.projectRoot !== projectRoot) return;
@@ -391,10 +392,12 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
           chapterIndex: chapter.chapter_index,
           paragraphId: paragraph.paragraph_id,
           expectedText,
+          expectedRevisionCount: revisionCount,
           newText,
           reviewer: $("reviewer-name").value.trim() || "desktop-user",
         });
         paragraph.translated = newText;
+        revisionCount++;
         if (state.projectRoot === projectRoot) {
           invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
           if (block.isConnected) showNotice("Manual revision saved; quality evidence is now stale until reviewed again.");

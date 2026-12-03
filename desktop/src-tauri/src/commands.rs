@@ -392,6 +392,7 @@ pub fn apply_manual_edit(
     chapter_index: usize,
     paragraph_id: String,
     expected_text: String,
+    expected_revision_count: usize,
     new_text: String,
     reviewer: Option<String>,
 ) -> CommandResult<TranslationRevision> {
@@ -404,6 +405,7 @@ pub fn apply_manual_edit(
                 chapter_index,
                 paragraph_id: &paragraph_id,
                 expected_text: &expected_text,
+                expected_revision_count,
                 new_text: &new_text,
                 reviewer: reviewer.as_deref(),
             },

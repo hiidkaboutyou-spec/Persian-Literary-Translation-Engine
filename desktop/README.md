@@ -43,6 +43,8 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
 - Manuscript text is inserted with DOM `textContent` / textarea values, never `innerHTML`.
 - OpenAI credentials are session-only process environment state. The key is not written to project files or frontend storage.
 - Application errors cross IPC through the existing typed `ApplicationErrorPayload`.
+- A manual save checks the rendered text and the revision count under the project lock.
+  A changed-and-restored paragraph still makes an older editor stale.
 - Human review decisions remain explicit and automated evidence never becomes approval.
 
 ## Development

@@ -1063,7 +1063,7 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     paragraph_id: &str,
     new_text: &str,
     reviewer: Option<&str>,
-    expected_text: Option<&str>,
+    expected_baseline: Option<(&str, usize)>,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<TranslationRevision, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
@@ -1088,7 +1088,9 @@ pub(super) fn apply_manual_translation_edit_with_expected(
             ))
         })?;
     let paragraph = &mut artifact.paragraphs[index];
-    if expected_text.is_some_and(|expected| paragraph.translated != expected) {
+    if expected_baseline.is_some_and(|(text, count)| {
+        paragraph.translated != text || paragraph.revisions.len() != count
+    }) {
         return Err(ApplicationError::EditConflict);
     }
     let previous = paragraph.translated.clone();

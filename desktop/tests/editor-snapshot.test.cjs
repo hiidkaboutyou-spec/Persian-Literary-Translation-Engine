@@ -28,7 +28,7 @@ function harness(invoke) {
     window: { __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {} },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8"), context);
-  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی"}] }, null, "/project/a");', context);
+  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix"}]}] }, null, "/project/a");', context);
   vm.runInContext("$('editor-chapter-index').value = '9'", context);
   const [, input, save] = nodes.get("paragraph-editor").children[0].children;
   return { context, nodes, input, save };
@@ -52,10 +52,12 @@ test("a save is bound to the rendered chapter and the submitted text", async () 
   assert.equal(calls[0].projectRoot, "/project/a");
   assert.equal(calls[0].paragraphId, "stable-id");
   assert.equal(calls[0].expectedText, "بازبینی");
+  assert.equal(calls[0].expectedRevisionCount, 1);
   assert.equal(calls[0].newText, "ویرایش اول");
   assert.equal(disabledWhileSaving, true);
   await save.events.click();
   assert.equal(calls[1].expectedText, "ویرایش اول");
+  assert.equal(calls[1].expectedRevisionCount, 2);
   assert.equal(calls[1].newText, "ویرایش دوم");
 });
 
