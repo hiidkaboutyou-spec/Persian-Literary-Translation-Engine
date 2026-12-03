@@ -596,8 +596,17 @@ impl ApplicationService {
     /// Render a plan-validated local preview from persisted translated chapters.
     /// This does not publish an artifact or append to project export history.
     pub fn render_book_preview_html(&self, project: &Project) -> Result<String, ApplicationError> {
+        self.render_book_preview_html_with_profile(project, None)
+    }
+
+    /// The optional paper profile changes only print CSS in the local preview.
+    pub fn render_book_preview_html_with_profile(
+        &self,
+        project: &Project,
+        profile: Option<super::BookPrintProfile>,
+    ) -> Result<String, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "preview-html")?;
-        translation_ops::render_book_preview_html(&project.layout)
+        translation_ops::render_book_preview_html(&project.layout, profile)
     }
 
     pub fn export_project(
