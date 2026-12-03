@@ -75,3 +75,42 @@ own PDF extension, Word, Preview on macOS, or all PDF viewers.
   control does not validate the Persian text. Try additional representative
   viewers before any release decision. Never feed an unpublished book into
   a third-party hosted diagnostic.
+
+## Independent XeTeX control
+
+Plain XeTeX 0.999996 (TeX Live 2025/dev, xdvipdfmx 20240305) was tested with
+the same five synthetic lines, embedded Noto Naskh Arabic for Persian,
+embedded DejaVu Sans for the English control and protected LTR spans, and
+an A4 page. This is a separate shaping/PDF producer, not XePersian, the shared
+HTML renderer, or a proposed dependency. Both PDF pages were inspected:
+right alignment, marked words and the two Latin tokens were visually legible,
+and the driver reported Unicode font maps. Neither PDF was tagged.
+
+| XeTeX variant | Exact Latin clipboard anchors | Exact Persian clipboard anchors | Latin finds | Persian finds |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 3/3 | 0/3 | 3/3 | 1/3 |
+| `\XeTeXgenerateactualtext=1` | 3/3 | 0/3 | 3/3 | 1/3 |
+
+The verified PDF.js 6.5.438/Chromium 158 viewer received only a local
+distribution and local PDF through the DevTools pipe. A trusted Copy event
+replaced a clipboard sentinel. With diacritics matching enabled, the find
+controller gave one page hit for `مُحَمَّد` in each file, none for `می‌رود`,
+`پایانِ` or the negative control. A search hit is reported as viewer behavior,
+not proof of the copied Unicode. Both clipboards substituted Arabic
+presentation forms, split or moved the kasra on `پایانِ`, and lost U+200C
+in `می‌رود`. Poppler 25.03.0 layout extraction likewise found none of the
+three exact Persian anchors: default used presentation forms, and the
+ActualText variant retained U+200C but returned some text in reversed order.
+The different reader behaviors reinforce the requirement to check both
+clipboard and find on the delivered PDF, not font embedding or PDF text maps
+alone.
+
+For reproduction, use plain XeTeX in e-TeX mode (for an environment without a
+format file, initialize with `xetex --ini --etex` and load `plain`). Use
+`-no-shell-escape -halt-on-error`, no network egress, and a disposable home.
+Set `\TeXXeTstate=1`, apply an RTL box with `\beginR` / `\endR` to each
+Persian line, and isolate the Latin anchors with `\beginL` / `\endL`.
+Compile once at default and once with the ActualText primitive enabled
+before rendering. The source must be synthetic and controlled; never send
+user-supplied TeX or unpublished manuscript text into this diagnostic.
+No PDF feature or publication gate changes as a result.
