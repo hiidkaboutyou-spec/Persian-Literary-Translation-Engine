@@ -15,13 +15,14 @@ use super::models::{
 use super::project::{emit_and_history, ProjectLayout};
 use super::review::load_canon;
 use chrono::Utc;
-use document_engine::{Chapter as ManuscriptChapter, DocumentFormat};
+use document_engine::{Chapter as ManuscriptChapter, DocumentFormat, SourceLocation};
 use human_review_workflow::ReviewKind;
 use literary_intelligence_engine::{
     build_chapter_context_packet_with_semantic, ChapterContextPacketInput, NeighborContext,
 };
 use memory_engine::{ContextPacketConfig, SemanticSidecar, TranslationMemory};
 use quality_engine::{evaluate_translation, TerminologyRule};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -441,6 +442,34 @@ fn join_translated(paragraphs: &[TranslatedParagraph]) -> String {
         .join("\n\n")
 }
 
+fn is_bookforge_block(location: &SourceLocation) -> bool {
+    location.format == DocumentFormat::Epub && location.block_id.is_some()
+}
+
+fn epub_book_ir_text<'a>(
+    location: &SourceLocation,
+    original: &str,
+    translated: &'a str,
+    chapter_index: usize,
+) -> Result<Cow<'a, str>, ApplicationError> {
+    if !is_bookforge_block(location) {
+        return Ok(Cow::Borrowed(translated));
+    }
+    document_engine::visible_epub_publication_text(original, translated).ok_or_else(|| {
+        ApplicationError::ExportUnavailable(format!(
+            "chapter {} has conflicting EPUB inline markers; restore the source markers before publishing",
+            chapter_index + 1
+        ))
+    })
+}
+
+fn missing_book_ir_epub_provenance(chapter_index: usize) -> ApplicationError {
+    ApplicationError::ExportUnavailable(format!(
+        "chapter {} lacks EPUB block provenance; resume or retranslate it before publishing",
+        chapter_index + 1
+    ))
+}
+
 /// Rebuild the imported manuscript with the persisted translated text while
 /// retaining parser-owned structure whenever the chapter artifact still has
 /// an exact paragraph-ID mapping.
@@ -474,10 +503,22 @@ fn translated_manuscript_for_book_ir(
             )));
         }
 
-        chapter.title = artifact
-            .translated_title
-            .clone()
-            .unwrap_or_else(|| chapter.title.clone());
+        let visible_title = epub_book_ir_text(
+            &chapter.source,
+            &chapter.title,
+            artifact
+                .translated_title
+                .as_deref()
+                .unwrap_or(&chapter.title),
+            chapter.index,
+        )?;
+        if matches!(visible_title, Cow::Owned(_))
+            && artifact.translated_title.is_some()
+            && artifact.title_source_block_id != chapter.source.block_id
+        {
+            return Err(missing_book_ir_epub_provenance(chapter.index));
+        }
+        chapter.title = visible_title.into_owned();
 
         let source_paragraph_count = chapter
             .scenes
@@ -496,12 +537,23 @@ fn translated_manuscript_for_book_ir(
                 .scenes
                 .iter()
                 .flat_map(|scene| &scene.paragraphs)
-                .all(|paragraph| by_id.contains_key(paragraph.id.as_str()));
+                .all(|paragraph| {
+                    by_id.get(paragraph.id.as_str()).is_some_and(|saved| {
+                        !is_bookforge_block(&paragraph.source)
+                            || saved.source_block_id == paragraph.source.block_id
+                    })
+                });
 
         if exact_mapping {
             for scene in &mut chapter.scenes {
                 for paragraph in &mut scene.paragraphs {
-                    paragraph.original_text = by_id[paragraph.id.as_str()].translated.clone();
+                    paragraph.original_text = epub_book_ir_text(
+                        &paragraph.source,
+                        &paragraph.original_text,
+                        &by_id[paragraph.id.as_str()].translated,
+                        chapter.index,
+                    )?
+                    .into_owned();
                 }
                 scene.text = scene
                     .paragraphs
@@ -517,7 +569,28 @@ fn translated_manuscript_for_book_ir(
                 .collect::<Vec<_>>()
                 .join("\n\n***\n\n");
         } else {
+            let paragraphs = chapter.scenes.iter().flat_map(|scene| &scene.paragraphs);
+            let mut epub_location = is_bookforge_block(&chapter.source).then_some(&chapter.source);
+            for paragraph in paragraphs {
+                if is_bookforge_block(&paragraph.source) {
+                    epub_location = Some(&paragraph.source);
+                }
+                if matches!(
+                    epub_book_ir_text(
+                        &paragraph.source,
+                        &paragraph.original_text,
+                        &paragraph.original_text,
+                        chapter.index,
+                    )?,
+                    Cow::Owned(_)
+                ) {
+                    return Err(missing_book_ir_epub_provenance(chapter.index));
+                }
+            }
             chapter.content = join_translated(&artifact.paragraphs);
+            if let Some(location) = epub_location {
+                epub_book_ir_text(location, "", &chapter.content, chapter.index)?;
+            }
             chapter.scenes.clear();
         }
     }
@@ -1656,6 +1729,42 @@ mod phase22_provider_tests {
             run.text == "https://OpenAI.com"
                 && run.protection == RunProtection::Protected(ProtectedKind::Url)
         }));
+    }
+
+    #[test]
+    fn marked_epub_cannot_publish_with_bad_tokens_or_lost_provenance() {
+        let mut manuscript = structured_manuscript();
+        let chapter = &mut manuscript.chapters[0];
+        let paragraph = &mut chapter.scenes[0].paragraphs[0];
+        paragraph.source.format = DocumentFormat::Epub;
+        paragraph.source.block_id = Some("epub-paragraph".to_owned());
+        paragraph.original_text = "A <m1>source emphasis</m1>.".to_owned();
+
+        let mut artifacts = vec![artifact(vec![TranslatedParagraph {
+            paragraph_id: paragraph.id.clone(),
+            source: paragraph.original_text.clone(),
+            source_block_id: paragraph.source.block_id.clone(),
+            translated: "متن بدون نشانگر.".to_owned(),
+            origin: "provider".to_owned(),
+            revisions: Vec::new(),
+        }])];
+        let project_book = |artifacts: &[TranslatedChapter]| {
+            translated_manuscript_for_book_ir(&manuscript, artifacts, "کتاب")
+        };
+        assert!(project_book(&artifacts)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting EPUB inline markers"));
+        artifacts[0].paragraphs[0].translated = "متن <m1>تأکیدی</m1>.".to_owned();
+        assert_eq!(
+            project_book(&artifacts).unwrap().chapters[0].content,
+            "متن تأکیدی."
+        );
+        artifacts[0].paragraphs[0].source_block_id = None;
+        assert!(project_book(&artifacts)
+            .unwrap_err()
+            .to_string()
+            .contains("lacks EPUB block provenance"));
     }
 
     #[test]

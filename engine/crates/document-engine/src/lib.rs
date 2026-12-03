@@ -34,7 +34,7 @@ pub use docx::load_docx_file;
 pub use epub::load_epub_file;
 pub use epub_export::{export_translated_epub, EpubBlockTranslation, EpubExportReport};
 #[cfg(feature = "bookforge-epub")]
-pub use epub_markers::preserves_epub_paragraph_markers;
+pub use epub_markers::{preserves_epub_paragraph_markers, visible_epub_publication_text};
 pub use export::{export_book_ir_persian_docx, export_persian_docx};
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,
