@@ -1,4 +1,5 @@
 mod commands;
+mod local_preview;
 
 pub fn run() {
     tauri::Builder::default()
@@ -35,6 +36,7 @@ pub fn run() {
             commands::get_literary_review,
             commands::accept_literary_review_revision,
             commands::export_project,
+            commands::save_local_book_preview,
             commands::project_history,
         ])
         .run(tauri::generate_context!())
