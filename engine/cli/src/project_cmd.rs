@@ -9,8 +9,8 @@
 use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
-    AdvancedAnalysisSettings, ApplicationService, DecisionAction, LiteraryReviewSettings, Project,
-    ReviewedValue, TranslationConfig, VecEventSink,
+    AdvancedAnalysisSettings, ApplicationService, BookPrintProfile, DecisionAction,
+    LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig, VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -65,7 +65,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub]         export translated publication\n\
-       preview-html <dir>                              write local read-only HTML to stdout\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -655,13 +655,24 @@ fn preview_html(
     args: &[String],
     format: &OutputFormat,
 ) -> Result<()> {
-    if args.len() != 1 || !matches!(format, OutputFormat::Text) {
-        return Err("usage: literary-engine project preview-html <dir> > preview.html".to_string());
+    const USAGE: &str =
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] > preview.html";
+    if !matches!(format, OutputFormat::Text) {
+        return Err(USAGE.to_string());
     }
+    let profile = match args {
+        [_] => None,
+        [_, flag, profile] if flag == "--print-profile" => Some(match profile.as_str() {
+            "compact-paperback" => BookPrintProfile::CompactPaperback,
+            "large-reading" => BookPrintProfile::LargeReading,
+            _ => return Err(format!("unknown print profile; {USAGE}")),
+        }),
+        _ => return Err(USAGE.to_string()),
+    };
     let dir = project_path(args, true)?;
     let project = open(service, &dir)?;
     let html = service
-        .render_book_preview_html(&project)
+        .render_book_preview_html_with_profile(&project, profile)
         .map_err(|error| format!("preview failed: {error}"))?;
     std::io::stdout()
         .lock()

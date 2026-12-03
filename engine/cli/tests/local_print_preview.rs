@@ -1,0 +1,116 @@
+use project_engine::application::{ApplicationService, VecEventSink};
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn preview(project: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_literary-engine"))
+        .args(["project", "preview-html"])
+        .arg(project)
+        .args(args)
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap()
+}
+
+fn run(project: &Path, operation: &str, args: &[&str]) {
+    let output = Command::new(env!("CARGO_BIN_EXE_literary-engine"))
+        .args(["project", operation])
+        .arg(project)
+        .args(args)
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{operation}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn as_html(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn print_options_preview_persisted_edits_without_changing_project_state() {
+    const ORIGINAL: &str = "Mina walked into the garden.";
+    const EDITED: &str = "مینا به باغ می‌رود و برای editor@example.org نامه می‌نویسد.";
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("short.md");
+    std::fs::write(&source, format!("# Chapter 1\n\n{ORIGINAL}\n")).unwrap();
+    let root = fixture.path().join("project");
+    run(&root, "create", &["--source", source.to_str().unwrap()]);
+    run(&root, "analyze", &[]);
+    run(&root, "translate", &["--provider", "echo"]);
+    let service = ApplicationService;
+    let project = ApplicationService::open_project(&root).unwrap();
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let line = chapter
+        .paragraphs
+        .iter()
+        .find(|line| line.source == ORIGINAL)
+        .unwrap();
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &line.paragraph_id,
+            EDITED,
+            None,
+            &mut VecEventSink::new(),
+        )
+        .unwrap();
+
+    let manifest = std::fs::read(root.join("project.json")).unwrap();
+    let history = service.history(&project).unwrap().len();
+    let default = as_html(preview(&root, &[]));
+    assert!(!default.contains("@page"));
+    let body = default.split_once("</head>").unwrap().1;
+    assert!(body.contains("به باغ می‌رود"));
+    assert!(body.contains("editor@example.org"));
+    assert!(!body.contains(ORIGINAL));
+    for (profile, size) in [
+        ("compact-paperback", "148mm 210mm"),
+        ("large-reading", "176mm 250mm"),
+    ] {
+        let html = as_html(preview(&root, &["--print-profile", profile]));
+        assert!(html.contains(&format!("@page {{ size: {size};")));
+        assert_eq!(html.split_once("</head>").unwrap().1, body);
+    }
+    assert_eq!(as_html(preview(&root, &[])), default);
+    assert_eq!(std::fs::read(root.join("project.json")).unwrap(), manifest);
+    assert_eq!(service.history(&project).unwrap().len(), history);
+}
+
+#[test]
+fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
+    let fixture = tempfile::tempdir().unwrap();
+    let missing = fixture.path().join("missing");
+    for options in [
+        &["--print-profile", "custom"][..],
+        &["--print-profile"][..],
+        &[
+            "--print-profile",
+            "large-reading",
+            "--print-profile",
+            "compact-paperback",
+        ][..],
+        &["--unknown-option"][..],
+    ] {
+        let output = preview(&missing, options);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("usage:") || stderr.contains("unknown print profile"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("no project found"), "{stderr}");
+    }
+}

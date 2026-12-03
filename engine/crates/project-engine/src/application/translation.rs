@@ -1222,13 +1222,20 @@ fn load_publication_manuscript(
     Ok(manuscript)
 }
 
-pub fn render_book_preview_html(layout: &ProjectLayout) -> Result<String, ApplicationError> {
+pub fn render_book_preview_html(
+    layout: &ProjectLayout,
+    profile: Option<document_engine::BookPrintProfile>,
+) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
-    document_engine::render_persian_book_html(&book).map_err(|error| {
-        ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
-    })
+    match profile {
+        Some(profile) => {
+            document_engine::render_persian_book_html_with_print_profile(&book, profile)
+        }
+        None => document_engine::render_persian_book_html(&book),
+    }
+    .map_err(|error| ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}")))
 }
 
 pub fn export_translation_as(
