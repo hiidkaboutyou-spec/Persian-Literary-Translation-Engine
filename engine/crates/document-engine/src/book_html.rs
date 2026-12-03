@@ -20,12 +20,59 @@ h2, h3, h4, h5, h6 { break-after: avoid; }
 }
 "#;
 
+/// Built-in paper layout for a local browser preview. These profiles do not
+/// select or bundle fonts and are not a PDF export or publishing approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookPrintProfile {
+    /// A5 trim with denser continuous prose.
+    CompactPaperback,
+    /// ISO B5 trim with a larger type size and more leading.
+    LargeReading,
+}
+
+impl BookPrintProfile {
+    fn css(self) -> &'static str {
+        match self {
+            Self::CompactPaperback => {
+                r#"
+@page { size: 148mm 210mm; margin: 18mm 17mm 19mm; }
+@media print {
+  body { font-size: 11pt; line-height: 1.7; }
+  p { widows: 3; orphans: 3; }
+}
+"#
+            }
+            Self::LargeReading => {
+                r#"
+@page { size: 176mm 250mm; margin: 20mm 20mm 21mm; }
+@media print {
+  body { font-size: 14pt; line-height: 1.8; }
+  p { widows: 3; orphans: 3; }
+}
+"#
+            }
+        }
+    }
+}
+
+/// Render the same validated Book IR with only print styles specialized.
+pub fn render_persian_book_html_with_print_profile(
+    book: &BookIr,
+    profile: BookPrintProfile,
+) -> Result<String, BookIrError> {
+    render_html(book, Some(profile))
+}
+
 /// Render a validated Book IR as a self-contained, read-only HTML document.
 ///
 /// Protected URLs, email addresses and other technical runs remain selectable
 /// text; they are not turned into active links. Layout here is an offline
 /// baseline, not a paginated PDF or a professional typography profile.
 pub fn render_persian_book_html(book: &BookIr) -> Result<String, BookIrError> {
+    render_html(book, None)
+}
+
+fn render_html(book: &BookIr, profile: Option<BookPrintProfile>) -> Result<String, BookIrError> {
     book.validate()?;
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
@@ -36,6 +83,9 @@ pub fn render_persian_book_html(book: &BookIr) -> Result<String, BookIrError> {
     escape(&mut html, &book.title);
     html.push_str("</title>\n<style>");
     html.push_str(STYLE);
+    if let Some(profile) = profile {
+        html.push_str(profile.css());
+    }
     html.push_str("</style>\n</head>\n<body>\n<main");
     attribute(&mut html, "data-book-id", &book.id);
     html.push_str(">\n<header><h1>");
@@ -154,6 +204,39 @@ mod tests {
     use crate::{
         BookBlock, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
     };
+
+    #[test]
+    fn print_profiles_change_only_styles_and_keep_content_offline() {
+        let mut book = BookIr::new("novel", "باغ روشن");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![
+                InlineRun::persian("او می‌رود به "),
+                InlineRun::protected_ltr("https://example.com", ProtectedKind::Url),
+            ],
+        }));
+        let baseline = render_persian_book_html(&book).unwrap();
+        let compact =
+            render_persian_book_html_with_print_profile(&book, BookPrintProfile::CompactPaperback)
+                .unwrap();
+        let large =
+            render_persian_book_html_with_print_profile(&book, BookPrintProfile::LargeReading)
+                .unwrap();
+        assert!(!baseline.contains("@page"));
+        assert!(compact.contains("size: 148mm 210mm; margin: 18mm 17mm 19mm;"));
+        assert!(compact.contains("font-size: 11pt; line-height: 1.7;"));
+        assert!(large.contains("size: 176mm 250mm; margin: 20mm 20mm 21mm;"));
+        assert!(large.contains("font-size: 14pt; line-height: 1.8;"));
+        for styled in [compact, large] {
+            let (before_css, after_css) = styled.split_once("<style>").unwrap();
+            assert_eq!(before_css, baseline.split_once("<style>").unwrap().0);
+            let (_, body) = after_css.split_once("</style>").unwrap();
+            assert_eq!(body, baseline.split_once("</style>").unwrap().1);
+            assert!(body.contains("می‌رود به "));
+            assert!(body.contains("data-block-id=\"p1\""));
+            assert!(body.contains("data-protected=\"url\">https://example.com"));
+        }
+    }
 
     #[test]
     fn print_keeps_scene_markers_with_surrounding_text() {
