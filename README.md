@@ -193,8 +193,11 @@ manual edits), so do not upload or commit it. To preview print layout in the
 browser, add `--print-profile compact-paperback` (A5) or
 `--print-profile large-reading` (ISO B5) after the project directory. This only
 changes print styling; the on-screen manuscript and default command are
-unchanged. The preview does not record a publication, load external assets,
-or produce a PDF.
+unchanged. Add `--font-profile vazirmatn` to embed the licensed Persian
+preview fonts offline, or leave the option out for system fonts. The typography
+option can be combined with either paper size; protected Latin text stays on
+the system font. The preview does not record a publication, load external
+assets, or produce a PDF.
 
 The project owns a copy of the imported source (never modified), all artifacts under predictable
 directories, and a `.lock` that prevents two writers. Terminology approvals need an explicit
