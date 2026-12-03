@@ -104,3 +104,19 @@ this reader disagreement. The [PDF Association's ActualText guidance](https://pd
 explains the use of Span for extractable replacement text, but does not
 guarantee identical reader behavior. This is a useful candidate for
 controlled layer research, not a basis for shipping a browser-specific PDF.
+
+### Reader disagreement at smaller text units
+
+Splitting the diagnostic text layer into word-sized Unicode mappings
+rather than whole-line mappings did not resolve the interoperability
+problem. All five layout/order variants passed the actual PDF.js
+clipboard and find fixture. Poppler's layout extraction recovered all
+three marked/half-space Persian anchors in the two separately positioned
+word variants, but not the complete mixed-direction sentence. Applying
+logical ActualText to the Persian words instead made those three
+anchors readable in PyMuPDF and lost them in Poppler layout extraction.
+Whole-line ActualText wrapped in embeddings, overrides, isolates or
+direction marks did not resolve the difference in Poppler's layout,
+default, or raw extraction modes. Keep these as renderer-comparison
+controls, not as evidence of a robust interchange or a product PDF
+feature.

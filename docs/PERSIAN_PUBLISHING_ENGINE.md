@@ -1,5 +1,28 @@
 # Persian Publishing Engine
 
+## Release-readiness checkpoint (2026-12-03)
+
+This is a checkpoint, not a release approval. The CLI and local preview
+are usable against a completed synthetic project. The full publishing
+studio and all-format launch contract below are not yet met.
+
+| User workflow | Available on main | Still required for launch |
+| --- | --- | --- |
+| Review and edit the saved translation | The local editor rejects a stale paragraph save, including a change-and-revert. A local browser chapter page can download a paragraph edit; the CLI applies it through the checked project save. ([#184](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/184), [#188](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/188)) | Direct browser persistence and structural editing, not just downloading and applying an edit file. Keep human review separate from deterministic checks. |
+| Read and choose paper size | Standalone offline HTML from the saved project, with optional A5 or B5 print layout. ([#182](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/182)) | The interactive book-design surface and finalized layout/type profiles. Print preview alone is not certified PDF export. |
+| Continue editing in Word | Editable DOCX from the project with structural headings, section/page setup, scene markers and dynamic page numbers. A synthetic chapter was re-imported with the revision and structure intact. ([#187](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/187)) | Rerun the latest package in native Microsoft Word. LibreOffice render and an earlier Word sample are not evidence for the latest package. Check additional publication features below. |
+| Read and re-import EPUB | Source-aware EPUB round-trip for imported EPUB projects, including a regression for saved Persian revisions. EPUBCheck remains the conformance gate. ([#174](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/174)) | Do not imply general EPUB generation from Word/Markdown or waive verification of links, navigation, typography and source structure. |
+| Search, select and copy from PDF | There is a repeatable [synthetic PDF diagnostic](../tools/pdf-quality-gate/README.md), not a supported PDF writer. | Exact Persian copy and find still fail on canonical multi-page browser prints despite legible rendering and an outline. Reader disagreement on experimental text layers is documented in the [PDF evidence](research/cycle-14-pdf-vector-text-layer.md). |
+
+Do not treat the CLI's [tagged release workflow](../.github/workflows/release.yml)
+or the desktop research bundle as certification of the full product. Before
+a public launch, confirm the applicable publication and human review gates,
+required checks on the final source, and provenance of the artifacts meant
+for that release. A public macOS desktop claim also requires signing and
+notarization; an unsigned smoke build is not sufficient. Run samples against
+synthetic or explicitly authorized material locally and keep unpublished
+book text out of repository workflows and issue attachments.
+
 ## Product goal
 
 The product must not stop at "translated text". It must turn a translated manuscript into a professional Persian book with correct RTL behavior, Persian orthography, reliable mixed Persian/Latin text, publication-grade layout, and editable outputs.
