@@ -846,6 +846,7 @@ dependencies = [
 name = "document-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bookforge-core",
  "bookforge-epub",
  "lopdf",

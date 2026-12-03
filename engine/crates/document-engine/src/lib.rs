@@ -20,7 +20,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use book_html::{
-    render_persian_book_html, render_persian_book_html_with_print_profile, BookPrintProfile,
+    render_persian_book_html, render_persian_book_html_with_options,
+    render_persian_book_html_with_print_profile, BookFontProfile, BookHtmlOptions,
+    BookPrintProfile,
 };
 pub use book_ir::{
     BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind,
