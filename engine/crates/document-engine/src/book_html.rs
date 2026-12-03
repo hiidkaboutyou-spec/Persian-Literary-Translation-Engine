@@ -14,7 +14,10 @@ main { margin-inline: auto; max-inline-size: 42rem; padding: 1.25rem; }
 h1, h2, h3, h4, h5, h6, p { white-space: pre-wrap; overflow-wrap: anywhere; }
 h2, h3, h4, h5, h6 { break-after: avoid; }
 .scene-break { margin-block: 1.5em; text-align: center; break-inside: avoid; }
-@media print { main { max-inline-size: none; padding: 0; } }
+@media print {
+  main { max-inline-size: none; padding: 0; }
+  .scene-break { break-before: avoid-page; break-after: avoid-page; }
+}
 "#;
 
 /// Render a validated Book IR as a self-contained, read-only HTML document.
@@ -151,6 +154,17 @@ mod tests {
     use crate::{
         BookBlock, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
     };
+
+    #[test]
+    fn print_keeps_scene_markers_with_surrounding_text() {
+        let html = render_persian_book_html(&BookIr::new("novel", "باغ روشن")).unwrap();
+        let (_, print_css) = html.split_once("@media print").unwrap();
+        assert!(
+            print_css
+                .contains(".scene-break { break-before: avoid-page; break-after: avoid-page; }"),
+            "the print profile should discourage a page break on either side of a scene marker"
+        );
+    }
 
     #[test]
     fn offline_html_preserves_book_order_and_mixed_script() {
