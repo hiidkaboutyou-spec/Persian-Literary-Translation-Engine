@@ -13,6 +13,7 @@ const state = {
   pilotTarget: null,
   pilotChapter: null,
   pilotSelectionEpoch: 0,
+  editorLoadEpoch: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -349,7 +350,15 @@ async function loadGlossary() {
   renderGlossary(await call("list_glossary_entries", { projectRoot: state.projectRoot }));
 }
 
-function renderChapter(chapter, focusParagraphId = null) {
+function clearChapterEditor() {
+  state.editorLoadEpoch++;
+  $("chapter-meta").replaceChildren();
+  const editor = $("paragraph-editor");
+  editor.className = "paragraph-editor empty-state";
+  editor.textContent = "Load a translated chapter.";
+}
+
+function renderChapter(chapter, focusParagraphId, projectRoot) {
   $("chapter-meta").replaceChildren(
     textNode("p", chapter.title + " · " + chapter.paragraphs.length + " paragraphs · style " + chapter.style_profile)
   );
@@ -367,21 +376,36 @@ function renderChapter(chapter, focusParagraphId = null) {
     textarea.value = paragraph.translated;
     const save = textNode("button", "Save revision");
     save.addEventListener("click", async () => {
-      if (textarea.value === paragraph.translated) {
+      if (save.disabled || !block.isConnected || state.projectRoot !== projectRoot) return;
+      const expectedText = paragraph.translated;
+      const newText = textarea.value;
+      if (newText === expectedText) {
         showNotice("No text change to save.", "error");
         return;
       }
-      const chapterIndex = Number($("editor-chapter-index").value) - 1;
-      await call("apply_manual_edit", {
-        projectRoot: state.projectRoot,
-        chapterIndex,
-        paragraphId: paragraph.paragraph_id,
-        newText: textarea.value,
-        reviewer: $("reviewer-name").value.trim() || "desktop-user",
-      });
-      paragraph.translated = textarea.value;
-      invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
-      showNotice("Manual revision saved; quality evidence is now stale until reviewed again.");
+      save.disabled = true;
+      let conflict = false;
+      try {
+        await invoke("apply_manual_edit", {
+          projectRoot,
+          chapterIndex: chapter.chapter_index,
+          paragraphId: paragraph.paragraph_id,
+          expectedText,
+          newText,
+          reviewer: $("reviewer-name").value.trim() || "desktop-user",
+        });
+        paragraph.translated = newText;
+        if (state.projectRoot === projectRoot) {
+          invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
+          if (block.isConnected) showNotice("Manual revision saved; quality evidence is now stale until reviewed again.");
+        }
+      } catch (error) {
+        conflict = error?.code === "edit_conflict";
+        if (conflict) save.textContent = "Reload chapter to save";
+        if (block.isConnected && state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+      } finally {
+        save.disabled = conflict;
+      }
     });
     block.append(textarea, save);
     editor.append(block);
@@ -723,6 +747,7 @@ $("pick-open-root").addEventListener("click", async () => {
   if (!root) return;
   const snapshot = await call("open_project", { projectRoot: root });
   state.projectRoot = root;
+  clearChapterEditor();
   state.sourcePath = null;
   invalidatePilotUi("Refresh the pilot review for this project.");
   $("source-path").textContent = "No file selected";
@@ -741,6 +766,7 @@ $("create-project").addEventListener("click", async () => {
     sourcePath: null,
   });
   state.projectRoot = root;
+  clearChapterEditor();
   invalidatePilotUi("Refresh the pilot review for this project.");
   setProjectEnabled(true);
   renderSnapshot(snapshot);
@@ -759,10 +785,10 @@ $("pick-import-source").addEventListener("click", async () => {
 
 $("import-source").addEventListener("click", async () => {
   if (!state.projectRoot || !state.sourcePath) return;
-  const snapshot = await call("import_book", {
-    projectRoot: state.projectRoot,
-    sourcePath: state.sourcePath,
-  });
+  const projectRoot = state.projectRoot;
+  const snapshot = await call("import_book", { projectRoot, sourcePath: state.sourcePath });
+  if (state.projectRoot !== projectRoot) return;
+  clearChapterEditor();
   renderSnapshot(snapshot);
   invalidatePilotUi("Source changed. Complete translation/review, then refresh the pilot workspace.");
   showNotice("Source imported.");
@@ -856,11 +882,13 @@ $("save-glossary").addEventListener("click", async () => {
 });
 
 $("load-chapter").addEventListener("click", async () => {
+  const projectRoot = state.projectRoot;
+  const epoch = ++state.editorLoadEpoch;
   const chapterIndex = Math.max(0, Number($("editor-chapter-index").value || 1) - 1);
-  renderChapter(await call("get_translated_chapter", {
-    projectRoot: state.projectRoot,
-    chapterIndex,
-  }));
+  const chapter = await call("get_translated_chapter", { projectRoot, chapterIndex });
+  if (state.projectRoot === projectRoot && state.editorLoadEpoch === epoch) {
+    renderChapter(chapter, null, projectRoot);
+  }
 });
 
 $("run-literary-review").addEventListener("click", async () => {
@@ -927,7 +955,8 @@ $("open-pilot-editor").addEventListener("click", () => {
   if (!state.pilotTarget || !state.pilotChapter) return;
   $("editor-chapter-index").value = state.pilotTarget.target.chapter_index + 1;
   setView("editor");
-  renderChapter(state.pilotChapter, state.pilotTarget.target.paragraph_id || null);
+  state.editorLoadEpoch++;
+  renderChapter(state.pilotChapter, state.pilotTarget.target.paragraph_id || null, state.projectRoot);
 });
 
 $("refresh-history").addEventListener("click", async () => {

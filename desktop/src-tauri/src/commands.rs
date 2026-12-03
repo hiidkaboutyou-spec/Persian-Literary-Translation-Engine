@@ -2,8 +2,8 @@ use character_engine::CharacterProfile;
 use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
-    ApplicationService, ArtifactState, BookPilotAudit, DecisionAction, HistoryEvent,
-    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
+    ApplicationService, ArtifactState, BookPilotAudit, CheckedManualEdit, DecisionAction,
+    HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
     PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot,
     ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
     TranslationRevision, VecEventSink,
@@ -391,18 +391,22 @@ pub fn apply_manual_edit(
     project_root: String,
     chapter_index: usize,
     paragraph_id: String,
+    expected_text: String,
     new_text: String,
     reviewer: Option<String>,
 ) -> CommandResult<TranslationRevision> {
     let project = load_project(project_root).map_err(payload)?;
     let mut sink = VecEventSink::new();
     ApplicationService
-        .apply_manual_translation_edit(
+        .apply_manual_translation_edit_checked(
             &project,
-            chapter_index,
-            &paragraph_id,
-            &new_text,
-            reviewer.as_deref(),
+            CheckedManualEdit {
+                chapter_index,
+                paragraph_id: &paragraph_id,
+                expected_text: &expected_text,
+                new_text: &new_text,
+                reviewer: reviewer.as_deref(),
+            },
             &mut sink,
         )
         .map_err(payload)
