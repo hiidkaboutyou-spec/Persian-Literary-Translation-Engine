@@ -15,6 +15,7 @@ const state = {
   pilotSelectionEpoch: 0,
   editorLoadEpoch: 0,
   previewSaving: false,
+  editorTransferBusy: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -90,9 +91,15 @@ function setProjectEnabled(enabled) {
   });
   $("save-book-preview").disabled = !enabled || state.previewSaving;
   $("preview-print-profile").disabled = !enabled || state.previewSaving;
+  updateEditorTransferButtons(enabled);
   $("import-source").disabled = !enabled || !state.sourcePath;
   $("record-pilot-review").disabled = !enabled || !state.pilotTarget;
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
+}
+
+function updateEditorTransferButtons(enabled) {
+  $("save-editor-file").disabled = !enabled || state.editorTransferBusy;
+  $("apply-editor-packet").disabled = !enabled || state.editorTransferBusy;
 }
 
 function snapshotItem(label, value) {
@@ -907,6 +914,48 @@ $("save-glossary").addEventListener("click", async () => {
   await refreshSnapshot();
   showNotice("Glossary canon saved.");
 });
+
+async function withEditorTransfer(action) {
+  const projectRoot = state.projectRoot;
+  if (!projectRoot || state.editorTransferBusy) return;
+  state.editorTransferBusy = true;
+  updateEditorTransferButtons(true);
+  try {
+    await action(projectRoot);
+  } catch (error) {
+    if (state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+  } finally {
+    state.editorTransferBusy = false;
+    updateEditorTransferButtons(Boolean(state.projectRoot));
+  }
+}
+
+$("save-editor-file").addEventListener("click", () => withEditorTransfer(async (projectRoot) => {
+  const chapter = Number($("editor-chapter-index").value);
+  if (!Number.isSafeInteger(chapter) || chapter < 1) {
+    showNotice("Choose a positive chapter number.", "error");
+    return;
+  }
+  const saved = await invoke("save_local_chapter_editor", { projectRoot, chapterIndex: chapter - 1 });
+  if (saved && state.projectRoot === projectRoot) {
+    showNotice("Private editor saved. Open it locally; edits must be applied back to this project.");
+  }
+}));
+
+$("apply-editor-packet").addEventListener("click", () => withEditorTransfer(async (projectRoot) => {
+  const saved = await invoke("apply_local_editor_packet", { projectRoot });
+  if (!saved || state.projectRoot !== projectRoot) return;
+  // Do not reload or erase a draft that is still in a desktop text box.
+  // Existing revision checks prevent saving against its now-stale baseline.
+  invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
+  const noun = saved.saved_paragraphs === 1 ? "paragraph" : "paragraphs";
+  const prefix = `${saved.saved_paragraphs} ${noun} saved in chapter ${saved.chapter_index + 1}.`;
+  if (saved.plain_text_refreshed) {
+    showNotice(prefix + " Copy any unsaved desktop drafts before reloading the chapter.");
+  } else {
+    showNotice(prefix + " The text copy could not refresh; do not apply the packet again.", "warning");
+  }
+}));
 
 $("load-chapter").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;

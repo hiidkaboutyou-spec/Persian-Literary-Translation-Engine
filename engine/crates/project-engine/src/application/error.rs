@@ -55,6 +55,8 @@ pub enum ApplicationError {
     EditConflict,
     #[error("This edit changes EPUB markers for links, notes, or formatting. Keep the markers and edit the prose around them.")]
     EditStructureConflict,
+    #[error("{0}")]
+    OfflineEditorFile(String),
     #[error("review conflict: {0}")]
     ReviewConflict(String),
     #[error("review revision unavailable: {0}")]
@@ -96,6 +98,7 @@ impl ApplicationError {
             Self::EditConflict => "edit_conflict",
             Self::EditStructureConflict => "edit_structure_conflict",
             Self::ReviewConflict(_) => "review_conflict",
+            Self::OfflineEditorFile(_) => "offline_editor_file",
             Self::ReviewRevisionUnavailable(_) => "review_revision_unavailable",
             Self::PilotReviewUnavailable(_) => "pilot_review_unavailable",
             Self::PromotionBlocked(_) => "promotion_blocked",
@@ -134,7 +137,7 @@ impl ApplicationError {
             Self::TranslationAlreadyRunning => RecoveryHint::ResumeExistingRun,
             Self::ExportUnavailable(_) => RecoveryHint::None,
             Self::PersistenceFailure(_) => RecoveryHint::None,
-            Self::Internal(_) => RecoveryHint::None,
+            Self::Internal(_) | Self::OfflineEditorFile(_) => RecoveryHint::None,
         }
     }
 

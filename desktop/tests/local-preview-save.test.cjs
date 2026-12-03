@@ -62,3 +62,54 @@ test("in-flight preview cannot open a second dialog or surface a stale success",
   assert.equal(element("notice").textContent, "");
   assert.equal(button.disabled, false);
 });
+
+test("editor file dialog only receives captured project and chapter, and cancel is silent", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  element("editor-chapter-index").value = "3";
+  const save = element("save-editor-file");
+  assert.equal(typeof save.events.click, "function");
+  await save.events.click();
+  assert.deepEqual(calls, [
+    ["save_local_chapter_editor", { projectRoot: "/project/book", chapterIndex: 2 }],
+  ]);
+  assert.equal(element("notice").textContent, "");
+  assert.equal(save.disabled, false);
+});
+
+test("applying a packet keeps visible unsaved drafts and suppresses duplicate dialogs", async () => {
+  let finish;
+  const calls = [];
+  const { element } = harness((command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  element("paragraph-editor").textContent = "unsaved draft";
+  const apply = element("apply-editor-packet");
+  assert.equal(typeof apply.events.click, "function");
+  const pending = apply.events.click();
+  assert.equal(element("save-editor-file").disabled, true);
+  await apply.events.click();
+  assert.deepEqual(calls, [["apply_local_editor_packet", { projectRoot: "/project/book" }]]);
+  finish({ chapter_index: 2, saved_paragraphs: 2, plain_text_refreshed: false });
+  await pending;
+  assert.equal(element("paragraph-editor").textContent, "unsaved draft");
+  assert.match(element("notice").textContent, /2 paragraphs saved/);
+  assert.match(element("notice").textContent, /do not apply the packet again/i);
+  assert.equal(apply.disabled, false);
+});
+
+test("a completed transfer for a previously selected project does not change the new view", async () => {
+  let finish;
+  const { ctx, element } = harness(() => new Promise((resolve) => { finish = resolve; }));
+  const apply = element("apply-editor-packet");
+  assert.equal(typeof apply.events.click, "function");
+  const pending = apply.events.click();
+  vm.runInContext('state.projectRoot = "/project/other";', ctx);
+  finish({ chapter_index: 0, saved_paragraphs: 1, plain_text_refreshed: true });
+  await pending;
+  assert.equal(element("notice").textContent, "");
+});

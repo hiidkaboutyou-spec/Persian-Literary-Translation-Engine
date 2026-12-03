@@ -10,6 +10,7 @@ mod book_editor;
 pub mod error;
 pub mod literary_review;
 pub mod models;
+mod offline_editor_html;
 pub mod pilot_audit;
 pub mod pilot_review;
 pub mod project;
@@ -34,6 +35,7 @@ pub use models::{
     TranslatedChapter, TranslatedParagraph, TranslationProgress, TranslationRevision,
     TranslationState, VecEventSink,
 };
+pub use offline_editor_html::OfflineEditorImport;
 pub use pilot_audit::{
     BookPilotAudit, PilotAuditIssue, PilotAuditIssueCode, PilotReviewTarget, PilotSampleReason,
     DEFAULT_MAX_REVIEW_TARGETS, PILOT_AUDIT_SCHEMA_VERSION,

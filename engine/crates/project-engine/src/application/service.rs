@@ -592,6 +592,49 @@ impl ApplicationService {
         book_editor::snapshot(&manifest, chapter)
     }
 
+    /// Return the same private standalone editor for desktop and CLI callers.
+    pub fn render_offline_book_editor_html(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<String, ApplicationError> {
+        let snapshot = self.offline_book_editor_chapter(project, chapter_index)?;
+        super::offline_editor_html::render(&snapshot)
+    }
+
+    /// Apply a locally selected file through the canonical checked save.
+    /// The receipt carries only counts and freshness, never manuscript text.
+    pub fn apply_offline_book_edit_file(
+        &self,
+        project: &Project,
+        path: &std::path::Path,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::OfflineEditorImport, ApplicationError> {
+        use super::offline_editor_html::{read_edit_packet, EditPacket};
+        let bundle = match read_edit_packet(path)? {
+            EditPacket::Paragraph(edit) => {
+                edit.validate()?;
+                OfflineBookEditBundle {
+                    version: 2,
+                    project_id: edit.project_id,
+                    chapter_index: edit.chapter_index,
+                    edits: vec![super::OfflineParagraphEdit {
+                        paragraph_id: edit.paragraph_id,
+                        basis: edit.basis,
+                        new_text: edit.new_text,
+                    }],
+                }
+            }
+            EditPacket::Chapter(bundle) => bundle,
+        };
+        let saved = self.apply_offline_book_edit_bundle(project, &bundle, sink)?;
+        Ok(super::OfflineEditorImport {
+            chapter_index: bundle.chapter_index,
+            saved_paragraphs: saved.revisions.len(),
+            plain_text_refreshed: saved.plain_text_refreshed,
+        })
+    }
+
     /// Apply one explicitly imported browser draft under the existing edit lock.
     pub fn apply_offline_book_edit(
         &self,

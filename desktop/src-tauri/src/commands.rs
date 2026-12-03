@@ -4,9 +4,9 @@ use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedManualEdit,
     DecisionAction, HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary,
-    LiteraryReviewSettings, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
-    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
-    TranslationRevision, VecEventSink,
+    LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission,
+    PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary, TranslatedChapter,
+    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -160,12 +160,77 @@ pub async fn save_local_book_preview(
 
     // No disk path is supplied by the frontend, and no project lock is held
     // while the user is making a choice in the native dialog.
+    save_private_html(
+        app,
+        "Save a private local book preview",
+        "book-preview.html",
+        html,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn save_local_chapter_editor(
+    app: AppHandle,
+    project_root: String,
+    chapter_index: usize,
+) -> CommandResult<bool> {
+    let html = blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.render_offline_book_editor_html(&project, chapter_index)
+    })
+    .await?;
+    save_private_html(
+        app,
+        "Save a private offline chapter editor",
+        "chapter-editor.html",
+        html,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_local_editor_packet(
+    app: AppHandle,
+    project_root: String,
+) -> CommandResult<Option<OfflineEditorImport>> {
+    // The local path comes from this native dialog, never the webview.
+    // Selection holds no project lock; the engine rechecks the packet's
+    // canonical project and paragraph baselines immediately before saving.
+    let project = blocking(move || load_project(project_root)).await?;
+    let Some(source) = app
+        .dialog()
+        .file()
+        .set_title("Choose and apply an offline chapter edit")
+        .add_filter("Offline editor packet", &["json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = source
+        .into_path()
+        .map_err(|_| internal("The selected edit must be a local file."))?;
+    blocking(move || {
+        let mut sink = VecEventSink::new();
+        ApplicationService
+            .apply_offline_book_edit_file(&project, &path, &mut sink)
+            .map(Some)
+    })
+    .await
+}
+
+async fn save_private_html(
+    app: AppHandle,
+    title: &str,
+    file_name: &str,
+    html: String,
+) -> CommandResult<bool> {
     let Some(destination) = app
         .dialog()
         .file()
-        .set_title("Save a private local book preview")
-        .set_file_name("book-preview.html")
-        .add_filter("HTML preview", &["html"])
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter("Private HTML", &["html"])
         .blocking_save_file()
     else {
         return Ok(false);
@@ -179,7 +244,7 @@ pub async fn save_local_book_preview(
                 std::io::ErrorKind::AlreadyExists => "Choose a new file name; the previous file was not overwritten.",
                 std::io::ErrorKind::PermissionDenied => "Choose a folder where the app can write a new file.",
                 std::io::ErrorKind::InvalidInput => "Choose a file name ending in .html.",
-                _ => "The preview was not fully saved. Check available disk space and choose a new file name.",
+                _ => "The file was not fully saved. Check available disk space and choose a new file name.",
             };
             ApplicationError::PersistenceFailure(message.to_string())
         })

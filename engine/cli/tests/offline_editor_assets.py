@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 TEST = Path(__file__).resolve().parent
-MODULE = TEST.parent / "src/project_cmd/offline_editor.rs"
+MODULE = TEST.parents[1] / "crates/project-engine/src/application/offline_editor_html.rs"
 source = MODULE.read_text(encoding="utf-8")
 for field, asset in (("SCRIPT_SHA", "editor.js"), ("STYLE_SHA", "editor.css")):
     declared = re.search(rf'const {field}: &str = "(sha256-[^"]+)";', source)
