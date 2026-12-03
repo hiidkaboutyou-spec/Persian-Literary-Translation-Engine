@@ -14,6 +14,7 @@ use project_engine::application::{
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, String>;
@@ -36,6 +37,7 @@ pub fn run_project(args: &[String], format: &OutputFormat) -> Result<()> {
         "resume" => resume(&service, rest),
         "progress" => progress(&service, rest, format),
         "export" => export(&service, rest),
+        "preview-html" => preview_html(&service, rest, format),
         "history" => history(&service, rest, format),
         "help" | "--help" | "-h" => {
             println!("{}", project_help());
@@ -63,6 +65,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub]         export translated publication\n\
+       preview-html <dir>                              write local read-only HTML to stdout\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -645,6 +648,25 @@ fn progress(service: &ApplicationService, args: &[String], format: &OutputFormat
         .map_err(|error| format!("failed to read progress: {error}"))?;
     print_progress(&progress, format);
     Ok(())
+}
+
+fn preview_html(
+    service: &ApplicationService,
+    args: &[String],
+    format: &OutputFormat,
+) -> Result<()> {
+    if args.len() != 1 || !matches!(format, OutputFormat::Text) {
+        return Err("usage: literary-engine project preview-html <dir> > preview.html".to_string());
+    }
+    let dir = project_path(args, true)?;
+    let project = open(service, &dir)?;
+    let html = service
+        .render_book_preview_html(&project)
+        .map_err(|error| format!("preview failed: {error}"))?;
+    std::io::stdout()
+        .lock()
+        .write_all(html.as_bytes())
+        .map_err(|error| format!("could not write HTML preview: {error}"))
 }
 
 fn export(service: &ApplicationService, args: &[String]) -> Result<()> {

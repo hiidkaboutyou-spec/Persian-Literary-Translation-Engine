@@ -449,14 +449,14 @@ fn join_translated(paragraphs: &[TranslatedParagraph]) -> String {
 /// Those chapters take an explicit flattened compatibility path so export does
 /// not drop text or pretend that paragraph provenance survived. The canonical
 /// Book IR adapter will assign deterministic structural IDs to that content.
-fn translated_manuscript_for_docx(
+fn translated_manuscript_for_book_ir(
     manuscript: &document_engine::Manuscript,
     artifacts: &[TranslatedChapter],
     title: &str,
 ) -> Result<document_engine::Manuscript, ApplicationError> {
     if manuscript.chapters.len() != artifacts.len() {
         return Err(ApplicationError::ExportUnavailable(format!(
-            "DOCX export expected {} translated chapter artifacts but found {}",
+            "publication expected {} translated chapter artifacts but found {}",
             manuscript.chapters.len(),
             artifacts.len()
         )));
@@ -1184,6 +1184,29 @@ fn validate_export_readiness(
     Ok(())
 }
 
+fn load_publication_manuscript(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+) -> Result<document_engine::Manuscript, ApplicationError> {
+    let manuscript = load_manuscript(layout)?;
+    if manuscript.chapters.is_empty() {
+        return Err(ApplicationError::ExportUnavailable(
+            "no chapters to export".to_string(),
+        ));
+    }
+    validate_export_readiness(layout, manifest, &manuscript)?;
+    Ok(manuscript)
+}
+
+pub fn render_book_preview_html(layout: &ProjectLayout) -> Result<String, ApplicationError> {
+    let manifest = super::project::load_manifest(layout)?;
+    let manuscript = load_publication_manuscript(layout, &manifest)?;
+    let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
+    document_engine::render_persian_book_html(&book).map_err(|error| {
+        ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
+    })
+}
+
 pub fn export_translation_as(
     layout: &ProjectLayout,
     format: &str,
@@ -1191,13 +1214,7 @@ pub fn export_translation_as(
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let project_id = manifest.project_id.clone();
-    let manuscript = load_manuscript(layout)?;
-    if manuscript.chapters.is_empty() {
-        return Err(ApplicationError::ExportUnavailable(
-            "no chapters to export".to_string(),
-        ));
-    }
-    validate_export_readiness(layout, &manifest, &manuscript)?;
+    let manuscript = load_publication_manuscript(layout, &manifest)?;
 
     emit_and_history(
         layout,
@@ -1238,11 +1255,11 @@ pub fn export_translation_as(
     Ok(record)
 }
 
-fn export_docx(
+fn load_translated_book_ir(
     layout: &ProjectLayout,
-    manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
-) -> Result<super::models::ExportRecord, ApplicationError> {
+    title: &str,
+) -> Result<document_engine::BookIr, ApplicationError> {
     let mut artifacts = Vec::new();
     for chapter in &manuscript.chapters {
         let stem = chapter_stem(&chapter.title, chapter.index);
@@ -1254,12 +1271,18 @@ fn export_docx(
         })?;
         artifacts.push(artifact);
     }
-    let translated = translated_manuscript_for_docx(manuscript, &artifacts, &manifest.name)?;
-    let book = document_engine::manuscript_to_book_ir(&translated).map_err(|error| {
-        ApplicationError::ExportUnavailable(format!(
-            "DOCX export could not build canonical Book IR: {error:?}"
-        ))
-    })?;
+    let translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
+    document_engine::manuscript_to_book_ir(&translated).map_err(|error| {
+        ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
+    })
+}
+
+fn export_docx(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+    manuscript: &document_engine::Manuscript,
+) -> Result<super::models::ExportRecord, ApplicationError> {
+    let book = load_translated_book_ir(layout, manuscript, &manifest.name)?;
     let path = layout.export_dir.join("manuscript.docx");
     document_engine::export_book_ir_persian_docx(&path, &book).map_err(|error| {
         ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
@@ -1267,7 +1290,7 @@ fn export_docx(
     Ok(super::models::ExportRecord {
         format: "docx".to_string(),
         relative_path: "manuscript.docx".to_string(),
-        chapters: translated.chapters.len(),
+        chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
     })
 }
@@ -1393,7 +1416,7 @@ fn load_translation_memory() -> Result<TranslationMemory, ApplicationError> {
 #[cfg(test)]
 mod phase22_provider_tests {
     use super::{
-        resolved_openai_model, translated_manuscript_for_docx, CHAPTER_ARTIFACT_SCHEMA_VERSION,
+        resolved_openai_model, translated_manuscript_for_book_ir, CHAPTER_ARTIFACT_SCHEMA_VERSION,
     };
     use crate::application::models::{TranslatedChapter, TranslatedParagraph};
     use document_engine::{
@@ -1486,7 +1509,8 @@ mod phase22_provider_tests {
         }])];
 
         let translated =
-            translated_manuscript_for_docx(&structured_manuscript(), &artifacts, "کتاب").unwrap();
+            translated_manuscript_for_book_ir(&structured_manuscript(), &artifacts, "کتاب")
+                .unwrap();
         assert_eq!(translated.book.language.as_deref(), Some("fa-IR"));
         assert_eq!(
             translated.chapters[0].scenes[0].paragraphs[0].id,
@@ -1542,7 +1566,8 @@ mod phase22_provider_tests {
         ])];
 
         let translated =
-            translated_manuscript_for_docx(&structured_manuscript(), &artifacts, "کتاب").unwrap();
+            translated_manuscript_for_book_ir(&structured_manuscript(), &artifacts, "کتاب")
+                .unwrap();
         assert!(translated.chapters[0].scenes.is_empty());
         assert_eq!(translated.chapters[0].content, "بند اول\n\nبند دوم");
 

@@ -182,6 +182,16 @@ cargo run -p literary-engine -- project resume ../project/my-book --provider ech
 cargo run -p literary-engine -- project export ../project/my-book
 ```
 
+After translation is complete, generate a read-only local browser preview:
+
+```bash
+cargo run --quiet -p literary-engine -- project preview-html ../project/my-book > ../output/preview.html
+```
+
+Open the file locally. It contains the translated manuscript (including current
+manual edits), so do not upload or commit it. The preview does not record a
+publication, load external assets, or produce a PDF.
+
 The project owns a copy of the imported source (never modified), all artifacts under predictable
 directories, and a `.lock` that prevents two writers. Terminology approvals need an explicit
 translation and relationship approvals need reviewed notes (Phase 14 rule — the CLI supplies

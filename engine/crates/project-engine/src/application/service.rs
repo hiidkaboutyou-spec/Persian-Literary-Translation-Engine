@@ -552,6 +552,13 @@ impl ApplicationService {
         )
     }
 
+    /// Render a plan-validated local preview from persisted translated chapters.
+    /// This does not publish an artifact or append to project export history.
+    pub fn render_book_preview_html(&self, project: &Project) -> Result<String, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "preview-html")?;
+        translation_ops::render_book_preview_html(&project.layout)
+    }
+
     pub fn export_project(
         &self,
         project: &Project,
