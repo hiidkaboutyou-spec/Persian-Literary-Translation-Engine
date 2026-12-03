@@ -18,6 +18,7 @@ pub mod snapshot;
 pub mod translation;
 
 pub use analysis::AdvancedAnalysisSettings;
+pub use document_engine::BookPrintProfile;
 pub use error::{ApplicationError, ApplicationErrorPayload, RecoveryHint};
 pub use human_review_workflow::{
     CanonPromotionPlan, ConflictResolution, DecisionAction, ReviewedValue,
