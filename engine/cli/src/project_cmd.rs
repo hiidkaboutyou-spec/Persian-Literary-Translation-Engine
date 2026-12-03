@@ -62,7 +62,7 @@ fn project_help() -> &'static str {
        import <dir> <book>                              import a source book (copy kept inside project)\n\
        status <dir>                                     structured project snapshot (text or --format json)\n\
        editor-html <dir> <chapter> <new .html>          create a private offline chapter editor\n\
-       editor-apply <dir> <edit.json>                   apply one browser edit with stale-save protection\n\
+       editor-apply <dir> <edit.json>                   apply a browser chapter packet with stale-save protection\n\
        analyze <dir>                                    deterministic Phase 13 analysis + review reconcile\n\
        analyze-advanced <dir> [--provider mock|openai]  provider-assisted Phase 15 literary findings\n\
        review <dir> <list|approve-all|promote>          review lifecycle through the application layer\n\

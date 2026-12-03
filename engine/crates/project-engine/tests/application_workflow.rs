@@ -2034,3 +2034,72 @@ fn epub_manual_edit_keeps_original_links_and_emphasis_before_persisting() {
     assert!(paragraph.original_text.contains("قول قدیمی"));
     assert!(paragraph.original_text.contains("می‌کند"));
 }
+
+#[test]
+fn offline_chapter_bundle_does_not_store_a_valid_edit_beside_broken_epub_structure() {
+    use project_engine::application::{
+        ApplicationError, OfflineBookEditBundle, OfflineParagraphEdit,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("source.epub");
+    std::fs::write(&epub, include_bytes!("fixtures/cycle14-inline-edit.epub")).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        dir.path().join("project"),
+        "Inline Edit",
+        None,
+        &mut sink,
+    )
+    .unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+
+    let original = service.get_translated_chapter(&project, 0).unwrap();
+    let snapshot = service.offline_book_editor_chapter(&project, 0).unwrap();
+    let first = &snapshot.paragraphs[0];
+    let second = &snapshot.paragraphs[1];
+    let mut bundle = OfflineBookEditBundle {
+        version: 2,
+        project_id: snapshot.project_id,
+        chapter_index: 0,
+        edits: vec![
+            OfflineParagraphEdit {
+                paragraph_id: second.paragraph_id.clone(),
+                basis: second.basis.clone(),
+                new_text: "هیچ چیز جا نماند.".into(),
+            },
+            OfflineParagraphEdit {
+                paragraph_id: first.paragraph_id.clone(),
+                basis: first.basis.clone(),
+                new_text: "ویرایش ناقص، هر دو نشانه را حذف می‌کند.".into(),
+            },
+        ],
+    };
+    let history = service.history(&project).unwrap().len();
+    assert!(matches!(
+        service.apply_offline_book_edit_bundle(&project, &bundle, &mut sink),
+        Err(ApplicationError::EditStructureConflict)
+    ));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        original
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history);
+    bundle.edits[1].new_text = "شیرین به <m2>یادداشت</m2> و <m1>قول قدیمی</m1> فکر می‌کند.".into();
+    let revisions = service
+        .apply_offline_book_edit_bundle(&project, &bundle, &mut sink)
+        .unwrap();
+    assert_eq!(revisions.revisions.len(), 2);
+    assert!(revisions.plain_text_refreshed);
+    assert_eq!(service.history(&project).unwrap().len(), history + 2);
+    let output = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let reopened =
+        document_engine::ingest_file(project.layout.export_dir.join(output.relative_path)).unwrap();
+    assert!(reopened.chapters[0].content.contains("هیچ چیز جا نماند."));
+    assert!(reopened.chapters[0].content.contains("قول قدیمی"));
+}

@@ -6,7 +6,9 @@
 //! future Tauri backend) are safe as long as they respect project locking.
 
 use super::analysis::{analyze_book, run_advanced_analysis, AdvancedAnalysisSettings};
-use super::book_editor::{self, BookEditorChapter, OfflineBookEdit};
+use super::book_editor::{
+    self, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle, OfflineBookEditCommit,
+};
 use super::error::{ApplicationError, ApplicationErrorPayload};
 use super::literary_review as literary_review_ops;
 use super::models::{
@@ -625,13 +627,52 @@ impl ApplicationService {
         })
     }
 
-    fn with_manual_edit_lock(
+    /// Validate every draft before writing the chapter's canonical revision once.
+    pub fn apply_offline_book_edit_bundle(
+        &self,
+        project: &Project,
+        bundle: &OfflineBookEditBundle,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        bundle.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != bundle.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                book_editor::read_chapter(&project.layout, &manifest, bundle.chapter_index)?;
+            let mut drafts = Vec::with_capacity(bundle.edits.len());
+            for edit in &bundle.edits {
+                let paragraph = chapter
+                    .paragraphs
+                    .iter()
+                    .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
+                    .ok_or(ApplicationError::EditConflict)?;
+                if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
+                    return Err(ApplicationError::EditConflict);
+                }
+                drafts.push(translation_ops::ManualTranslationDraft {
+                    paragraph_id: &edit.paragraph_id,
+                    new_text: &edit.new_text,
+                    reviewer: None,
+                    expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
+                });
+            }
+            translation_ops::apply_manual_translation_edits_with_expected(
+                &project.layout,
+                bundle.chapter_index,
+                &drafts,
+                sink,
+            )
+        })
+    }
+
+    fn with_manual_edit_lock<T>(
         project: &Project,
         sink: &mut dyn ProjectEventSink,
-        operation: impl FnOnce(
-            &mut dyn ProjectEventSink,
-        ) -> Result<TranslationRevision, ApplicationError>,
-    ) -> Result<TranslationRevision, ApplicationError> {
+        operation: impl FnOnce(&mut dyn ProjectEventSink) -> Result<T, ApplicationError>,
+    ) -> Result<T, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "manual-edit")?;
         let manifest = load_manifest(&project.layout)?;
         let mut sink = HistoryForwardingSink {

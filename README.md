@@ -235,23 +235,27 @@ The OpenAI provider disables response storage in its API requests. Secrets are n
 
 For a project with a completed current translation plan, create a local chapter
 editor (chapter numbers start at 1). Open the resulting HTML in a browser,
-compare the source and Persian, and download an edit for the selected paragraph:
+compare the source and Persian, and download the changed paragraphs as one chapter packet:
 
 ```bash
 literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html
-literary-engine project editor-apply ./my-book ./book-edit-c1-p1.json
+literary-engine project editor-apply ./my-book ./book-edits-c1.json
 literary-engine project preview-html ./my-book > ./updated-preview.html
 literary-engine project export ./my-book --export-format docx
 ```
 
 Saving a draft in the browser creates a JSON file, not a manuscript change.
-`editor-apply` stores the edit through the normal project revision mechanism.
-It rejects drafts from another project, stale revisions (including when newer
-edits restored the same words), and obsolete translation plans rather than
-overwriting work. Generate a fresh editor file and reconcile your draft if
-this happens. One edit changes one paragraph; it does not approve literary
-quality, edit chapter titles, save browser drafts across reloads, or publish.
-Existing EPUB eligibility still applies; this does not add PDF export.
+`editor-apply` validates every edit in the packet before saving the
+chapter once through the normal project revision mechanism. Conflicts
+with newer work reject the whole packet, even if a later edit restored
+the same words. Generate a fresh editor file and reconcile your drafts
+if this happens. Packets contain at most 64 edits from one chapter and
+are limited to 2 MiB. Older single-paragraph packets are still accepted.
+If the chapter saves but its derived plain-text copy cannot refresh,
+reopen the chapter rather than reapplying the packet.
+This does not approve literary quality, edit chapter titles, save browser
+drafts across reloads, or publish. Existing EPUB eligibility still applies;
+this does not add PDF export.
 
 Both HTML and the downloaded JSON contain book text. Use a private local
 folder, not a public or synced location. The application creates the HTML

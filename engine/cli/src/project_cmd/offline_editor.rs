@@ -1,6 +1,6 @@
 use super::{open, project_path, Result};
 use project_engine::application::{
-    ApplicationService, BookEditorChapter, OfflineBookEdit, VecEventSink,
+    ApplicationService, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle, VecEventSink,
 };
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -10,7 +10,7 @@ const TEMPLATE: &str = include_str!("offline_editor/editor.html");
 const SCRIPT: &str = include_str!("offline_editor/editor.js");
 const STYLE: &str = include_str!("offline_editor/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-oSycy42nHyI1bixw5rEq8bMndp46lbGJ6gtA00KRYo4=";
+const SCRIPT_SHA: &str = "sha256-sWC9mSJk1ZprHVfv1iDfAA8um5v2M4ZKTQKgR37wzYs=";
 const STYLE_SHA: &str = "sha256-+h/YoMPLl1B17ZDNxtysJCpm8BeU9cV7I2VzZkGxZ4g=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
@@ -45,14 +45,36 @@ pub(super) fn apply(service: &ApplicationService, args: &[String]) -> Result<()>
         return Err("Usage: project editor-apply <dir> <edit.json>".into());
     };
     let bytes = read_bounded_edit(Path::new(path))?;
-    let edit: OfflineBookEdit = serde_json::from_slice(&bytes)
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Packet {
+        Paragraph(OfflineBookEdit),
+        Chapter(OfflineBookEditBundle),
+    }
+    let edit: Packet = serde_json::from_slice(&bytes)
         .map_err(|_| "invalid offline edit JSON; regenerate it in the local editor".to_owned())?;
     let project = open(service, &project_path(args, true)?)?;
     let mut sink = VecEventSink::default();
-    service
-        .apply_offline_book_edit(&project, &edit, &mut sink)
-        .map_err(|error| error.to_string())?;
-    println!("One paragraph saved. Regenerate preview or exports to see the revision.");
+    match edit {
+        Packet::Paragraph(edit) => {
+            service
+                .apply_offline_book_edit(&project, &edit, &mut sink)
+                .map_err(|error| error.to_string())?;
+            println!("One paragraph saved. Regenerate preview or exports to see the revision.");
+        }
+        Packet::Chapter(bundle) => {
+            let edits = service
+                .apply_offline_book_edit_bundle(&project, &bundle, &mut sink)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "{} paragraphs saved. Regenerate preview or exports to see the revisions.",
+                edits.revisions.len()
+            );
+            if !edits.plain_text_refreshed {
+                eprintln!("Chapter saved, but its derived plain-text copy could not refresh. Reopen the chapter; do not reapply the packet.");
+            }
+        }
+    }
     Ok(())
 }
 
