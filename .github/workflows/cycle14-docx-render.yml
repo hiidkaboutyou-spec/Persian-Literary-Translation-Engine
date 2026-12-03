@@ -7,14 +7,18 @@ on:
     paths:
       - 'engine/crates/document-engine/**'
       - 'engine/crates/project-engine/**'
-      - 'engine/crates/literary-engine/**'
+      - 'engine/cli/**'
+      - 'engine/Cargo.toml'
+      - 'engine/Cargo.lock'
       - 'tools/docx-render-validator/**'
       - '.github/workflows/cycle14-docx-render.yml'
   pull_request:
     paths:
       - 'engine/crates/document-engine/**'
       - 'engine/crates/project-engine/**'
-      - 'engine/crates/literary-engine/**'
+      - 'engine/cli/**'
+      - 'engine/Cargo.toml'
+      - 'engine/Cargo.lock'
       - 'tools/docx-render-validator/**'
       - '.github/workflows/cycle14-docx-render.yml'
 
