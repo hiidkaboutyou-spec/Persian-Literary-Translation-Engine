@@ -837,35 +837,25 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sidecar_stdout_is_hard_bounded_before_json_parse() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
-        let script = std::env::temp_dir().join(format!(
-            "literary-coreference-output-limit-{}",
-            std::process::id()
-        ));
-        fs::write(
-            &script,
-            "#!/bin/sh\npython3 - <<'PY'\nprint('x' * 4096)\nPY\n",
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&script, permissions).unwrap();
-
+        // Like the timeout case, use a checked-in executable. The test
+        // does not need to create an executable or start another interpreter.
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/oversize-coreference-sidecar.sh");
         let request = CoreferenceRequest::new("u1", "Mina left.");
-        let sidecar = CoreferenceSidecar::new(&script)
+        let sidecar = CoreferenceSidecar::new(script)
             .with_timeout(Duration::from_secs(2))
             .with_output_limits(128, 128);
         let result = sidecar.resolve(&request);
-        let _ = fs::remove_file(&script);
-        assert!(matches!(
-            result,
-            Err(CoreferenceError::OutputTooLarge {
-                stream: "stdout",
-                limit_bytes: 128
-            })
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(CoreferenceError::OutputTooLarge {
+                    stream: "stdout",
+                    limit_bytes: 128
+                })
+            ),
+            "{result:?}"
+        );
     }
 
     #[cfg(unix)]
