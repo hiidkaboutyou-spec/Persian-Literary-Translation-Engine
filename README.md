@@ -227,6 +227,47 @@ Advanced-analysis options:
 
 The OpenAI provider disables response storage in its API requests. Secrets are not committed to repository files.
 
+### Private offline browser editing
+
+For a project with a completed current translation plan, create a local chapter
+editor (chapter numbers start at 1). Open the resulting HTML in a browser,
+compare the source and Persian, and download an edit for the selected paragraph:
+
+```bash
+literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html
+literary-engine project editor-apply ./my-book ./book-edit-c1-p1.json
+literary-engine project preview-html ./my-book > ./updated-preview.html
+literary-engine project export ./my-book --export-format docx
+```
+
+Saving a draft in the browser creates a JSON file, not a manuscript change.
+`editor-apply` stores the edit through the normal project revision mechanism.
+It rejects drafts from another project, stale revisions (including when newer
+edits restored the same words), and obsolete translation plans rather than
+overwriting work. Generate a fresh editor file and reconcile your draft if
+this happens. One edit changes one paragraph; it does not approve literary
+quality, edit chapter titles, save browser drafts across reloads, or publish.
+Existing EPUB eligibility still applies; this does not add PDF export.
+
+Both HTML and the downloaded JSON contain book text. Use a private local
+folder, not a public or synced location. The application creates the HTML
+without replacing an existing file (owner-only permissions on Unix); downloaded
+files follow your browser and operating system rules. Import only edits you
+made or reviewed, since the revision guard is not a signature. The editor runs
+without a local server, network assets, or browser storage. It is an offline
+bridge, not the roadmap's hosted/direct-save publishing studio.
+
+Developers can verify the actual browser download with a locally installed
+Chromium headless shell and Node on Linux, using synthetic input only and a
+separate network namespace. The normal Rust suite does not require Chromium:
+
+```bash
+cargo build --manifest-path engine/Cargo.toml --locked -p literary-engine
+unshare --user --map-current-user --net "$(command -v node)" \
+  engine/cli/tests/offline_editor_browser.mjs \
+  "$PWD/engine/target/debug/literary-engine" /absolute/path/to/chrome-headless-shell
+```
+
 ## Runtime Flow
 
 ```text

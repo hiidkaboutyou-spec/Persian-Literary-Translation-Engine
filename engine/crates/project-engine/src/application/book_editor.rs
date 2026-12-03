@@ -1,0 +1,136 @@
+//! Offline browser editing transport. The project remains the only manuscript authority.
+
+use super::error::ApplicationError;
+use super::models::{ProjectFile, TranslatedChapter, TranslatedParagraph};
+use super::project::ProjectLayout;
+use super::translation;
+use crate::artifact_integrity::{is_sha256_hex, sha256_hex};
+use serde::{Deserialize, Serialize};
+
+const VERSION: u32 = 1;
+const MAX_PARAGRAPH_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Serialize)]
+pub struct BookEditorChapter {
+    pub version: u32,
+    pub project_id: String,
+    pub project_name: String,
+    pub chapter_index: usize,
+    pub title: String,
+    pub paragraphs: Vec<BookEditorParagraph>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BookEditorParagraph {
+    pub paragraph_id: String,
+    pub source: String,
+    pub translated: String,
+    pub basis: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfflineBookEdit {
+    pub version: u32,
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub paragraph_id: String,
+    pub basis: String,
+    pub new_text: String,
+}
+
+impl OfflineBookEdit {
+    pub(super) fn validate(&self) -> Result<(), ApplicationError> {
+        if self.version != VERSION
+            || !is_sha256_hex(&self.basis)
+            || self.paragraph_id.is_empty()
+            || self.paragraph_id.len() > 256
+            || self.project_id.is_empty()
+            || self.project_id.len() > 256
+        {
+            return Err(ApplicationError::InvalidProject(
+                "invalid or unsupported offline edit packet".into(),
+            ));
+        }
+        // Keep only text valid in the XML-based publication formats.
+        let invalid = self.new_text.chars().any(|c| {
+            !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+        });
+        if invalid || self.new_text.trim().is_empty() || self.new_text.len() > MAX_PARAGRAPH_BYTES {
+            return Err(ApplicationError::InvalidProject(
+                "offline edit must be nonempty publication text of at most 256 KiB".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn read_chapter(
+    layout: &ProjectLayout,
+    manifest: &ProjectFile,
+    chapter_index: usize,
+) -> Result<TranslatedChapter, ApplicationError> {
+    // Match the exact persisted source/plan eligibility used by preview and export.
+    translation::load_publication_manuscript(layout, manifest)?;
+    let chapter = translation::get_translated_chapter(layout, chapter_index)?;
+    let mut ids = std::collections::BTreeSet::new();
+    if chapter.chapter_index != chapter_index
+        || !chapter.paragraphs.iter().all(|paragraph| {
+            !paragraph.paragraph_id.is_empty() && ids.insert(&paragraph.paragraph_id)
+        })
+    {
+        return Err(ApplicationError::InvalidProject(
+            "saved chapter identities do not match the offline editor target".into(),
+        ));
+    }
+    Ok(chapter)
+}
+
+pub(super) fn snapshot(
+    manifest: &ProjectFile,
+    chapter: TranslatedChapter,
+) -> Result<BookEditorChapter, ApplicationError> {
+    let paragraphs = chapter
+        .paragraphs
+        .iter()
+        .map(|paragraph| {
+            Ok(BookEditorParagraph {
+                paragraph_id: paragraph.paragraph_id.clone(),
+                source: paragraph.source.clone(),
+                translated: paragraph.translated.clone(),
+                basis: basis(manifest, &chapter, paragraph)?,
+            })
+        })
+        .collect::<Result<_, ApplicationError>>()?;
+    Ok(BookEditorChapter {
+        version: VERSION,
+        project_id: manifest.project_id.clone(),
+        project_name: manifest.name.clone(),
+        chapter_index: chapter.chapter_index,
+        title: chapter.translated_title.unwrap_or(chapter.title),
+        paragraphs,
+    })
+}
+
+/// A compare-and-save guard, not a signature or a way to authenticate a patch.
+/// Domain separation and structured encoding keep field boundaries unambiguous.
+pub(super) fn basis(
+    manifest: &ProjectFile,
+    chapter: &TranslatedChapter,
+    paragraph: &TranslatedParagraph,
+) -> Result<String, ApplicationError> {
+    let state = (
+        "offline-book-edit/v1",
+        &manifest.project_id,
+        manifest.source.as_ref().map(|record| &record.fingerprint),
+        chapter.chapter_index,
+        &chapter.chapter_id,
+        &chapter.source_fingerprint,
+        &chapter.context_fingerprint,
+        &chapter.translation_plan_fingerprint,
+        paragraph,
+    );
+    let bytes = serde_json::to_vec(&state)
+        .map_err(|_| ApplicationError::Internal("could not encode editor baseline".into()))?;
+    Ok(sha256_hex(&bytes))
+}

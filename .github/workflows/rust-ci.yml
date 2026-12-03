@@ -69,6 +69,9 @@ jobs:
           bash -n ../tools/epubcheck-validator/install.sh
           bash -n ../tools/epubcheck-validator/validate.sh
 
+      - name: Check offline editor CSP asset hashes
+        run: python3 cli/tests/offline_editor_assets.py
+
       - name: Test workspace
         run: cargo test --workspace
 

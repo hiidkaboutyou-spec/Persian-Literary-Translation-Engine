@@ -1208,7 +1208,7 @@ fn validate_export_readiness(
     Ok(())
 }
 
-fn load_publication_manuscript(
+pub(super) fn load_publication_manuscript(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
 ) -> Result<document_engine::Manuscript, ApplicationError> {

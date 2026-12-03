@@ -1,0 +1,33 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.65;
+}
+body { margin: auto; max-inline-size: 64rem; padding: 1.25rem; }
+h1, h2 { margin-block: 0.3em; line-height: 1.35; overflow-wrap: anywhere; }
+p { margin-block: 0.5em 1em; }
+#book { opacity: 0.8; margin-block-end: 0; }
+#chapter { margin-block-start: 0; }
+#book, #chapter { text-align: right; }
+.field-title { font-size: 1.1rem; margin-block: 0 0.35rem; }
+.content { display: grid; gap: 1rem; margin-block-start: 1rem; }
+@media (min-width: 46rem) {
+  .content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+label { font-weight: 650; display: block; }
+select, button, textarea { font: inherit; }
+select, button { margin-block-start: 0.35rem; padding: 0.55rem 0.8rem; }
+textarea, #source {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  inline-size: 100%;
+  min-block-size: 12rem;
+  padding: 0.65rem;
+  border: 1px solid GrayText;
+  border-radius: 0.35rem;
+}
+textarea { resize: vertical; }
+#source { white-space: pre-wrap; margin: 0; min-block-size: 6rem; }
+#status { min-block-size: 1.7em; }
+@media (min-width: 46rem) { #source { min-block-size: 12rem; } }

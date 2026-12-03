@@ -6,6 +6,8 @@
 //! engine crates itself here, so `literary-engine project ...` behavior cannot
 //! drift from what the desktop app will do.
 
+mod offline_editor;
+
 use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
@@ -38,6 +40,8 @@ pub fn run_project(args: &[String], format: &OutputFormat) -> Result<()> {
         "progress" => progress(&service, rest, format),
         "export" => export(&service, rest),
         "preview-html" => preview_html(&service, rest, format),
+        "editor-html" => offline_editor::write_html(&service, rest),
+        "editor-apply" => offline_editor::apply(&service, rest),
         "history" => history(&service, rest, format),
         "help" | "--help" | "-h" => {
             println!("{}", project_help());
@@ -57,6 +61,8 @@ fn project_help() -> &'static str {
        create <dir> [--name <name>] [--source <file>]   create a new translation project\n\
        import <dir> <book>                              import a source book (copy kept inside project)\n\
        status <dir>                                     structured project snapshot (text or --format json)\n\
+       editor-html <dir> <chapter> <new .html>          create a private offline chapter editor\n\
+       editor-apply <dir> <edit.json>                   apply one browser edit with stale-save protection\n\
        analyze <dir>                                    deterministic Phase 13 analysis + review reconcile\n\
        analyze-advanced <dir> [--provider mock|openai]  provider-assisted Phase 15 literary findings\n\
        review <dir> <list|approve-all|promote>          review lifecycle through the application layer\n\
