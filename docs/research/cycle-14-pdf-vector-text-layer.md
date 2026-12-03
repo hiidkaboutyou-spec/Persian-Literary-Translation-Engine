@@ -120,3 +120,61 @@ direction marks did not resolve the difference in Poppler's layout,
 default, or raw extraction modes. Keep these as renderer-comparison
 controls, not as evidence of a robust interchange or a product PDF
 feature.
+
+## Independent Pango renderer and a bounded glyph-code probe
+
+A second renderer gives the same visible-book versus selectable-text
+failure. [WeasyPrint 70.0](https://github.com/Kozea/WeasyPrint/releases/tag/v70.0)
+was run **only on repository-generated synthetic HTML**, with Pango 1.56.3,
+pydyf 0.13.0, checksum-pinned Vazirmatn, no network namespace routes and
+a data-URL-only fetcher. Source text came from actual stored project edits,
+not individually rewritten samples. Both ordinary tagged and requested
+PDF/UA-1 outputs have the expected A5/B5 sizes and 4/5 pages, embedded
+fonts, and a title/two-chapter outline. A requested PDF/UA variant is not
+evidence of accessibility or PDF/UA conformance.
+
+On both paper sizes, the unchanged renderer missed the same five
+complete positive controls as the earlier Chromium print. The marks
+control is findable with diacritics on in PDF.js, but still fails actual
+clipboard and Poppler. The known absent-string control still passes.
+
+| Disposable comparison, per paper size | Exact positives in all three primary checks |
+| --- | ---: |
+| Stock WeasyPrint, tagged or PDF/UA-1 requested | 5/10 |
+| Distinct PDF codes for colliding glyph/text pairs only | 5/10 |
+| Preserve the joiner as a visible-outline-neutral alias, alone | 5/10 |
+| Map the joiner with a neighboring visible glyph in the viewer-tested order | 6/10 |
+| Also separate the visible outlines of positioned combining marks from the base glyph's text | 8/10 |
+| Also handle a base and combining mark already fused by shaping | 9/10 |
+
+The three primary checks are the existing gate: actual PDF.js clipboard
+and Find, plus independent Poppler layout extraction. PDF.js skips a
+glyph if its mapping is composed only of invisible format controls. In
+the fixture, Pango can skip a zero-advance joiner or emit a combining mark
+with a separate vertical offset; PDF readers may separate the mark from
+its base despite a correct visual rendering. Giving one visible glyph
+code a narrowly grouped text mapping restored those controls in the
+measured readers. This is not a general instruction to reorder Unicode
+in the manuscript. Apply it only as an experimental renderer behavior,
+not in Book IR, DOCX/EPUB, or the user's source text.
+
+The 9/10 arm changed only 86/96 pixels on two of four A5 pages and
+126/48 on two of five B5 pages at 115 dpi in MuPDF. The remaining pages
+were pixel-identical and all nine pages were visually inspected. A compact
+CID map limited PDF size growth to about 1.6 KiB per
+book. MuPDF recovered the three word controls, but not the complete
+edited sentence verbatim; pypdf did not retain the corrected words in
+this arm. The full mixed Persian/Latin sentence continued to fail exact
+copy and Find, and independent extraction, while the URL and email were
+themselves intact. Making the HTML whitespace nonbreaking or preformatted,
+adding isolates or moving the full stop into the Latin direction did not
+produce a complete Poppler/MuPDF result. The B5 large-reading version also
+wraps the mixed sentence across two lines.
+
+The upstream [shared-glyph mapping issue](https://github.com/Kozea/WeasyPrint/issues/2841)
+is relevant background; a CID alias by itself is insufficient in this
+fixture. The synthetic result warrants iterating on logical mixed-run
+spacing, line wraps, and cross-reader extraction. It does **not** justify
+adopting WeasyPrint, bundling a patched dependency, altering the release
+threshold, or making PDF export available. A supported writer still
+needs stable semantic order and accessibility across native readers.
