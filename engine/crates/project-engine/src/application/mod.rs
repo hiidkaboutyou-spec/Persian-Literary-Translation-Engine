@@ -6,6 +6,7 @@
 //! directly.
 
 pub mod analysis;
+mod book_editor;
 pub mod error;
 pub mod literary_review;
 pub mod models;
@@ -44,3 +45,5 @@ pub use pilot_review::{
 };
 pub use service::{silent_sink, ApplicationService, CheckedManualEdit, Project};
 pub use translation::TranslationConfig;
+
+pub use book_editor::{BookEditorChapter, BookEditorParagraph, OfflineBookEdit};

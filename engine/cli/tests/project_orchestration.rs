@@ -243,3 +243,149 @@ fn project_pause_resume_via_max_chapters() {
         "expected completion after resume:\n{out}"
     );
 }
+
+#[test]
+fn offline_browser_edits_reach_persisted_preview_without_overwriting_newer_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = dir.path().join("book.md");
+    write_book(&book);
+    let project = dir.path().join("project");
+    let other = dir.path().join("other");
+    let studio = dir.path().join("studio.html");
+    let patch = dir.path().join("edit.json");
+    let p = project.to_str().unwrap();
+    let o = other.to_str().unwrap();
+    let s = studio.to_str().unwrap();
+    let e = patch.to_str().unwrap();
+    for target in [p, o] {
+        for args in [
+            vec!["project", "create", target],
+            vec!["project", "import", target, book.to_str().unwrap()],
+            vec!["project", "analyze", target],
+            vec!["project", "translate", target, "--provider", "echo"],
+        ] {
+            let (ok, out) = run(&args);
+            assert!(ok, "{args:?} {out}");
+        }
+    }
+
+    let history_path = project.join("history/history.json");
+    let history = || std::fs::read(&history_path).unwrap();
+    let before = history();
+    let (ok, out) = run(&["project", "editor-html", p, "1", s]);
+    assert!(ok, "offline editor must be generated: {out}");
+    assert_eq!(history(), before, "capturing a draft must be read-only");
+    let html = std::fs::read_to_string(&studio).unwrap();
+    assert!(html.contains("lang=\"fa\" dir=\"rtl\""));
+    assert!(html.contains("default-src 'none'"));
+    assert!(html.contains("connect-src 'none'"));
+    assert!(html.contains("Shirin walked into the garden"));
+    assert!(!html.contains("<script src="));
+
+    let snapshot = editor_snapshot(&html);
+    let entry = &snapshot["paragraphs"][0];
+    let updated = "شیرین می‌رود؛ نامه: editor@example.invalid";
+    let edit = serde_json::json!({
+        "version": 1,
+        "project_id": snapshot["project_id"],
+        "chapter_index": snapshot["chapter_index"],
+        "paragraph_id": entry["paragraph_id"],
+        "basis": entry["basis"],
+        "new_text": updated,
+    });
+    let write_edit = |value: &serde_json::Value| {
+        std::fs::write(&patch, value.to_string()).unwrap();
+    };
+    for (field, invalid) in [
+        ("version", serde_json::json!(2)),
+        ("new_text", serde_json::json!("   ")),
+        ("new_text", serde_json::json!("text\u{0001}")),
+        ("new_text", serde_json::json!("x".repeat(262_145))),
+        ("chapter_index", serde_json::json!(42)),
+        ("path", serde_json::json!("not part of the schema")),
+    ] {
+        let mut bad = edit.clone();
+        bad[field] = invalid;
+        write_edit(&bad);
+        let (ok, out) = run(&["project", "editor-apply", p, e]);
+        assert!(!ok && !out.contains(updated));
+        assert_eq!(history(), before, "invalid edits must not append history");
+    }
+    write_edit(&edit);
+    let other_history = other.join("history/history.json");
+    let other_before = std::fs::read(&other_history).unwrap();
+    let (ok, out) = run(&["project", "editor-apply", o, e]);
+    assert!(!ok && !out.contains(updated));
+    assert_eq!(std::fs::read(&other_history).unwrap(), other_before);
+
+    let (ok, out) = run(&["project", "editor-apply", p, e]);
+    assert!(ok && !out.contains(updated), "{out}");
+    let after = history();
+    assert_ne!(before, after);
+    let (ok, out) = run(&["project", "editor-apply", p, e]);
+    assert!(!ok && !out.contains(updated));
+    assert_eq!(history(), after, "stale edits must not append history");
+    let (ok, out) = run(&["project", "preview-html", p]);
+    assert!(ok && out.contains("شیرین می‌رود؛"), "{out}");
+    assert!(out.contains("editor@example.invalid"));
+    let (ok, out) = run(&["project", "export", p, "--export-format", "docx"]);
+    assert!(ok && out.contains("exported docx"), "{out}");
+    let artifact = std::fs::read_dir(project.join("exports"))
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|file| file.path()))
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("docx"))
+        .expect("generated DOCX");
+    let reimported = document_engine::ingest_file(&artifact).unwrap();
+    assert!(reimported.chapters.iter().any(|chapter| {
+        chapter.content.contains("شیرین می‌رود؛")
+            && chapter.content.contains("editor@example.invalid")
+    }));
+    let (ok, _) = run(&["project", "editor-html", p, "1", s]);
+    assert!(!ok, "existing private editor file must not be overwritten");
+    assert_eq!(std::fs::read_to_string(studio).unwrap(), html);
+
+    let refreshed = dir.path().join("refreshed.html");
+    let (ok, out) = run(&[
+        "project",
+        "editor-html",
+        p,
+        "1",
+        refreshed.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    let refreshed = editor_snapshot(&std::fs::read_to_string(refreshed).unwrap());
+    assert_eq!(refreshed["paragraphs"][0]["translated"], updated);
+    assert_eq!(
+        refreshed["paragraphs"][0]["paragraph_id"],
+        entry["paragraph_id"]
+    );
+    assert_eq!(
+        refreshed["paragraphs"][1]["basis"],
+        snapshot["paragraphs"][1]["basis"]
+    );
+    let mut revert = edit.clone();
+    revert["basis"] = refreshed["paragraphs"][0]["basis"].clone();
+    revert["new_text"] = entry["translated"].clone();
+    write_edit(&revert);
+    let (ok, out) = run(&["project", "editor-apply", p, e]);
+    assert!(ok, "{out}");
+    let after_revert = history();
+    write_edit(&edit);
+    let (ok, _) = run(&["project", "editor-apply", p, e]);
+    assert!(
+        !ok,
+        "an older draft is stale even when the words were restored"
+    );
+    assert_eq!(history(), after_revert);
+}
+
+fn editor_snapshot(html: &str) -> serde_json::Value {
+    let encoded = html
+        .split_once("<script id=\"snapshot\" type=\"application/json\">")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    serde_json::from_str(encoded).unwrap()
+}

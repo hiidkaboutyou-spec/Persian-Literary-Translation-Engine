@@ -6,6 +6,7 @@
 //! future Tauri backend) are safe as long as they respect project locking.
 
 use super::analysis::{analyze_book, run_advanced_analysis, AdvancedAnalysisSettings};
+use super::book_editor::{self, BookEditorChapter, OfflineBookEdit};
 use super::error::{ApplicationError, ApplicationErrorPayload};
 use super::literary_review as literary_review_ops;
 use super::models::{
@@ -572,6 +573,53 @@ impl ApplicationService {
                 edit.new_text,
                 edit.reviewer,
                 Some((edit.expected_text, edit.expected_revision_count)),
+                sink,
+            )
+        })
+    }
+
+    /// Capture one translated chapter without modifying canon or history.
+    pub fn offline_book_editor_chapter(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<BookEditorChapter, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "offline-book-editor")?;
+        let manifest = load_manifest(&project.layout)?;
+        let chapter = book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+        book_editor::snapshot(&manifest, chapter)
+    }
+
+    /// Apply one explicitly imported browser draft under the existing edit lock.
+    pub fn apply_offline_book_edit(
+        &self,
+        project: &Project,
+        edit: &OfflineBookEdit,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<TranslationRevision, ApplicationError> {
+        edit.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != edit.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                book_editor::read_chapter(&project.layout, &manifest, edit.chapter_index)?;
+            let paragraph = chapter
+                .paragraphs
+                .iter()
+                .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
+                .ok_or(ApplicationError::EditConflict)?;
+            if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
+                return Err(ApplicationError::EditConflict);
+            }
+            // The new base and write are both inside the same project lock.
+            translation_ops::apply_manual_translation_edit(
+                &project.layout,
+                edit.chapter_index,
+                &edit.paragraph_id,
+                &edit.new_text,
+                None,
                 sink,
             )
         })
