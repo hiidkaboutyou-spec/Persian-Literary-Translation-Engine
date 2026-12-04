@@ -7,6 +7,7 @@ on:
       - phase-30-pilot-review-workspace
     paths:
       - 'desktop/ui/**'
+      - 'desktop/tests/review-session.test.cjs'
       - 'desktop/src-tauri/**'
       - 'engine/crates/project-engine/**'
       - 'tools/check_phase30_pilot_review_ui.py'
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'desktop/ui/**'
+      - 'desktop/tests/review-session.test.cjs'
       - 'desktop/src-tauri/**'
       - 'engine/crates/project-engine/**'
       - 'tools/check_phase30_pilot_review_ui.py'
@@ -51,6 +53,9 @@ jobs:
 
       - name: Verify local UI privacy and IPC contract
         run: python3 tools/check_phase30_pilot_review_ui.py
+
+      - name: Exercise deferred pilot and literary requests
+        run: node --test desktop/tests/review-session.test.cjs
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # reviewed stable
@@ -89,6 +94,9 @@ jobs:
         run: |
           node --check desktop/ui/app.js
           python3 tools/check_phase30_pilot_review_ui.py
+
+      - name: Exercise deferred pilot and literary requests
+        run: node --test desktop/tests/review-session.test.cjs
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # reviewed stable
