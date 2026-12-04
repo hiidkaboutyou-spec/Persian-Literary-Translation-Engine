@@ -45,7 +45,10 @@ pub use pilot_review::{
     PilotReviewSummary, PilotReviewTargetState, ReviewCharSpan, PILOT_REVIEW_LEDGER_SCHEMA_VERSION,
     PILOT_REVIEW_SUMMARY_SCHEMA_VERSION,
 };
-pub use service::{silent_sink, ApplicationService, CheckedManualEdit, Project};
+pub use service::{
+    silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,
+    CheckedManualEdit, Project,
+};
 pub use translation::TranslationConfig;
 
 pub use book_editor::{

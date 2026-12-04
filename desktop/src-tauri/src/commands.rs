@@ -2,11 +2,11 @@ use character_engine::CharacterProfile;
 use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
-    ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedManualEdit,
-    DecisionAction, HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary,
-    LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission,
-    PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary, TranslatedChapter,
-    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
+    ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
+    CheckedManualEdit, DecisionAction, HistoryEvent, LiteraryReviewArtifactView,
+    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
+    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
+    TranslatedChapter, TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -533,6 +533,30 @@ pub fn apply_manual_edit(
             &mut sink,
         )
         .map_err(payload)
+}
+
+#[derive(serde::Serialize)]
+pub struct ChapterSaveReceipt {
+    saved_paragraphs: usize,
+    plain_text_refreshed: bool,
+}
+
+#[tauri::command]
+pub async fn apply_chapter_revisions(
+    project_root: String,
+    input: CheckedChapterRevision,
+) -> CommandResult<ChapterSaveReceipt> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        let mut sink = VecEventSink::new();
+        let saved =
+            ApplicationService.apply_checked_chapter_revision(&project, &input, &mut sink)?;
+        Ok(ChapterSaveReceipt {
+            saved_paragraphs: saved.revisions.len(),
+            plain_text_refreshed: saved.plain_text_refreshed,
+        })
+    })
+    .await
 }
 
 #[tauri::command]

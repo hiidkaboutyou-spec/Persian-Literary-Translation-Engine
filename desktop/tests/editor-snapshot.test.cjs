@@ -85,3 +85,76 @@ test("a stale edit remains in the textarea without an automatic retry", async ()
   await save.events.click();
   assert.equal(calls, 1);
 });
+
+
+function batchHarness(invoke) {
+  const ui = harness(invoke);
+  vm.runInContext(
+    'state.snapshot = {project_id:"project-a"}; renderChapter({chapter_index:3, chapter_id:"chapter-a", source_fingerprint:"source-a", context_fingerprint:"context-a", translation_plan_fingerprint:"plan-a", title:"Test", style_profile:"literary", paragraphs:[{paragraph_id:"first",source:"One",translated:"اول",revisions:[]},{paragraph_id:"second",source:"Two",translated:"دوم",revisions:[{}]}]}, null, "/project/a");',
+    ui.context,
+  );
+  const rows = ui.nodes.get("paragraph-editor").children.map(block => block.children.slice(1));
+  return {...ui, rows, batch: ui.nodes.get("save-chapter-revisions") };
+}
+
+test("chapter save submits captured changed rows once and preserves newer typing", async () => {
+  const calls = [];
+  let resolveSave;
+  const { rows, batch, nodes } = batchHarness((name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    if (calls.length > 1) return Promise.resolve();
+    return new Promise(resolve => { resolveSave = resolve; });
+  });
+  rows[0][0].value = "یک تازه";
+  rows[1][0].value = "دو تازه";
+  const pending = batch.events.click();
+  assert.equal(batch.disabled, true);
+  assert.equal(rows[0][1].disabled, true);
+  rows[0][0].value = "یک تازه‌تر";
+  await batch.events.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "apply_chapter_revisions");
+  assert.equal(calls[0].args.projectRoot, "/project/a");
+  assert.equal(calls[0].args.input.project_id, "project-a");
+  assert.equal(calls[0].args.input.chapter_index, 3);
+  assert.deepEqual(calls[0].args.input.edits, [
+    {paragraph_id:"first", expected_text:"اول", expected_revision_count:0, new_text:"یک تازه"},
+    {paragraph_id:"second", expected_text:"دوم", expected_revision_count:1, new_text:"دو تازه"},
+  ]);
+  resolveSave({saved_paragraphs:2, plain_text_refreshed:false});
+  await pending;
+  assert.equal(rows[0][0].value, "یک تازه‌تر");
+  assert.match(nodes.get("notice").textContent, /text copy could not refresh/i);
+  await rows[0][1].events.click();
+  assert.equal(calls[1].args.expectedText, "یک تازه");
+  assert.equal(calls[1].args.expectedRevisionCount, 1);
+});
+
+test("stale chapter save keeps every draft and requires a fresh chapter load", async () => {
+  let calls = 0;
+  const { rows, batch } = batchHarness(async () => {
+    calls++;
+    throw {code:"edit_conflict", message:"Reload the chapter before saving."};
+  });
+  rows[0][0].value = "متن اول";
+  rows[1][0].value = "متن دوم";
+  await batch.events.click();
+  assert.deepEqual(rows.map(([input]) => input.value), ["متن اول", "متن دوم"]);
+  assert.equal(batch.disabled, true);
+  await batch.events.click();
+  assert.equal(calls, 1);
+});
+
+test("finished chapter write cannot replace another project's editor or notice", async () => {
+  let complete;
+  const { rows, batch, context, nodes } = batchHarness(() => new Promise(resolve => {
+    complete = resolve;
+  }));
+  rows[0][0].value = "یک متن تازه";
+  const pending = batch.events.click();
+  vm.runInContext('state.projectRoot = "/project/b"; clearChapterEditor(); showNotice("Project B");', context);
+  complete({saved_paragraphs:1, plain_text_refreshed:true});
+  await pending;
+  assert.equal(nodes.get("notice").textContent, "Project B");
+  assert.equal(batch.disabled, true);
+});

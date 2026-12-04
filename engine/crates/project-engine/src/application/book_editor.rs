@@ -116,16 +116,21 @@ fn validate_entry(paragraph_id: &str, basis: &str, new_text: &str) -> Result<(),
             "invalid paragraph identity or baseline in offline edit".into(),
         ));
     }
-    // Keep only text valid in the XML-based publication formats.
-    let invalid = new_text.chars().any(|c| {
-        !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    });
-    if invalid || new_text.trim().is_empty() || new_text.len() > MAX_PARAGRAPH_BYTES {
+    if !valid_publication_text(new_text) {
         return Err(ApplicationError::InvalidProject(
             "offline edit must be nonempty publication text of at most 256 KiB".into(),
         ));
     }
     Ok(())
+}
+
+pub(super) fn valid_publication_text(text: &str) -> bool {
+    // Keep new revisions valid in XML-based publication formats.
+    text.len() <= MAX_PARAGRAPH_BYTES
+        && !text.trim().is_empty()
+        && text.chars().all(|c| {
+            matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+        })
 }
 
 pub(super) fn read_chapter(
