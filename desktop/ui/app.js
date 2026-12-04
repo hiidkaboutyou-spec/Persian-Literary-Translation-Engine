@@ -427,20 +427,36 @@ function capturedParagraphEdit(row) {
   };
 }
 
+function previousParagraphDraft(paragraph, hasLayoutControl) {
+  const revision = paragraph.revisions.at(-1);
+  if (!revision || revision.new !== paragraph.translated
+      || typeof revision.previous !== "string" || !revision.previous.trim()) return null;
+
+  const currentSplit = Boolean(paragraph.publication_split);
+  const change = revision.publication_split_change;
+  if (change != null && (!hasLayoutControl || change.new !== currentSplit
+      || typeof change.previous !== "boolean" || change.previous === change.new)) return null;
+
+  const split = change?.previous ?? currentSplit;
+  return revision.previous !== paragraph.translated || split !== currentSplit
+    ? {text: revision.previous, split} : null;
+}
+
 function canLoadPreviousDraft(editor, row) {
   return currentChapterEditor(editor) && !state.chapterWritePending && !state.editorTransferBusy
     && !state.chapterNavigationPending && !editor.batchStale && !row.stale
-    && row.previousText != null && row.previousText !== row.paragraph.translated
-    && !isChapterRowDirty(row);
+    && row.previousDraft != null && !isChapterRowDirty(row);
 }
 
 function refreshPreviousDraftControl(editor, row) {
-  row.restore.hidden = row.previousText == null || row.previousText === row.paragraph.translated;
+  row.restore.hidden = row.previousDraft == null;
   row.restore.disabled = !canLoadPreviousDraft(editor, row);
 }
 
 function recordSavedParagraph(row, newText, split) {
-  row.previousText = row.paragraph.translated.trim() ? row.paragraph.translated : null;
+  row.previousDraft = row.paragraph.translated.trim() ? {
+    text: row.paragraph.translated, split: Boolean(row.paragraph.publication_split),
+  } : null;
   row.paragraph.translated = newText;
   if (split !== undefined) row.paragraph.publication_split = split;
   row.revisionCount++;
@@ -659,10 +675,6 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     const restore = textNode("button", "Load previous version as draft");
     restore.type = "button";
     restore.title = "Available when the paragraph has no unsaved changes";
-    const savedRevision = paragraph.revisions.at(-1);
-    const previousText = savedRevision?.new === paragraph.translated
-      && typeof savedRevision.previous === "string" && savedRevision.previous.trim()
-      ? savedRevision.previous : null;
     let layoutCheckbox = null;
     if (["txt", "md", "markdown", "docx"].includes(state.snapshot?.source?.format)) {
       layoutCheckbox = document.createElement("input");
@@ -671,7 +683,8 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
       layoutCheckbox.setAttribute("aria-label", "Split this into two output paragraphs");
     }
     const row = {
-      paragraph, textarea, save, restore, previousText, layoutCheckbox,
+      paragraph, textarea, save, restore, layoutCheckbox,
+      previousDraft: previousParagraphDraft(paragraph, layoutCheckbox != null),
       revisionCount: paragraph.revisions.length, stale: false,
     };
     editorState.rows.push(row);
@@ -679,7 +692,8 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     layoutCheckbox?.addEventListener("change", () => refreshPreviousDraftControl(editorState, row));
     restore.addEventListener("click", () => {
       if (!block.isConnected || !canLoadPreviousDraft(editorState, row)) return;
-      textarea.value = row.previousText;
+      textarea.value = row.previousDraft.text;
+      if (row.layoutCheckbox) row.layoutCheckbox.checked = row.previousDraft.split;
       refreshPreviousDraftControl(editorState, row);
       textarea.focus();
       visibleChapterSave(editorState, "Previous version loaded as a draft. Nothing was saved.", "info");
