@@ -13,12 +13,15 @@ mod navigation;
 
 use navigation::{Bookmark, DocxNavigation};
 
+const ENGINE_CREATOR: &str = "Persian Literary Translation Engine";
+
 #[derive(Clone, Copy)]
 enum WordLayout<'a> {
     Legacy,
     CanonicalBook {
         navigation: &'a DocxNavigation<'a>,
         with_contents: bool,
+        with_cover_credit: bool,
     },
 }
 
@@ -77,6 +80,14 @@ fn export_canonical_book(
     }
 
     let navigation = DocxNavigation::from_book(book)?;
+    let cover_credit = book.author.as_deref().filter(|author| {
+        !author.trim().is_empty()
+            && *author != ENGINE_CREATOR
+            && !author
+                .chars()
+                .chain(book.title.chars())
+                .any(char::is_control)
+    });
     let contents = if with_contents {
         Some(contents::document_xml(book, &navigation)?)
     } else {
@@ -86,10 +97,11 @@ fn export_canonical_book(
         path,
         &book.title,
         book.author.as_deref(),
-        &book_ir_document_xml(book, &navigation, contents.as_deref()),
+        &book_ir_document_xml(book, &navigation, contents.as_deref(), cover_credit),
         WordLayout::CanonicalBook {
             navigation: &navigation,
             with_contents,
+            with_cover_credit: cover_credit.is_some(),
         },
     )
 }
@@ -115,12 +127,13 @@ fn write_docx_package(
         WordLayout::CanonicalBook {
             navigation,
             with_contents,
+            with_cover_credit,
         } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents)),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents, with_cover_credit)),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
                 &format!(
@@ -145,6 +158,13 @@ fn write_docx_package(
             author,
             matches!(layout, WordLayout::CanonicalBook { .. })
                 && (document.contains("<w:br/>") || document.contains("<w:tab/>")),
+            matches!(
+                layout,
+                WordLayout::CanonicalBook {
+                    with_cover_credit: true,
+                    ..
+                }
+            ),
         ),
         deflated,
     )?;
@@ -208,15 +228,21 @@ fn document_relationships() -> &'static str {
 </Relationships>"#
 }
 
-fn core_properties(title: &str, author: Option<&str>, soft_breaks: bool) -> String {
-    let profile = if soft_breaks {
-        format!(
-            "  <cp:category>{}</cp:category>\n",
-            crate::docx::GENERATED_SOFT_BREAKS_PROFILE
-        )
-    } else {
-        String::new()
-    };
+fn core_properties(
+    title: &str,
+    author: Option<&str>,
+    soft_breaks: bool,
+    cover_credit: bool,
+) -> String {
+    let profile = match (soft_breaks, cover_credit) {
+        (true, true) => Some(crate::docx::GENERATED_CREDIT_AND_BREAKS_PROFILE),
+        (true, false) => Some(crate::docx::GENERATED_SOFT_BREAKS_PROFILE),
+        (false, true) => Some(crate::docx::GENERATED_CREDIT_PROFILE),
+        (false, false) => None,
+    }
+    .map_or_else(String::new, |value| {
+        format!("  <cp:category>{value}</cp:category>\n")
+    });
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -225,7 +251,7 @@ fn core_properties(title: &str, author: Option<&str>, soft_breaks: bool) -> Stri
   <dc:language>fa-IR</dc:language>
 {profile}</cp:coreProperties>"#,
         escape_xml(title),
-        escape_xml(author.unwrap_or("Persian Literary Translation Engine"))
+        escape_xml(author.unwrap_or(ENGINE_CREATOR))
     )
 }
 
@@ -254,7 +280,7 @@ fn styles_xml() -> &'static str {
 </w:styles>"#
 }
 
-fn book_styles_xml(has_links: bool, with_contents: bool) -> String {
+fn book_styles_xml(has_links: bool, with_contents: bool, with_cover_credit: bool) -> String {
     // Word's heading levels are one-based; OOXML outline levels are zero-based.
     // Only top-level chapters have a page break. Nested headings stay in flow.
     let mut additional = String::new();
@@ -301,6 +327,23 @@ fn book_styles_xml(has_links: bool, with_contents: bool) -> String {
             &contents::styles_xml(),
         );
     }
+    if with_cover_credit {
+        let insertion = format!(
+            r#"
+  <w:style w:type="paragraph" w:styleId="{}">
+    <w:name w:val="Book Cover Title"/><w:basedOn w:val="Title"/>
+    <w:pPr><w:keepNext/><w:keepLines/><w:bidi/><w:spacing w:before="1200" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="9"/></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="{}">
+    <w:name w:val="Book Author Credit"/><w:basedOn w:val="Normal"/>
+    <w:pPr><w:keepLines/><w:bidi/><w:spacing w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="9"/></w:pPr>
+    <w:rPr><w:sz w:val="28"/><w:szCs w:val="28"/><w:rtl/></w:rPr>
+  </w:style>"#,
+            crate::docx::GENERATED_COVER_TITLE_STYLE,
+            crate::docx::GENERATED_COVER_CREDIT_STYLE,
+        );
+        additional.insert_str(additional.len() - "</w:styles>".len(), &insertion);
+    }
     styles_xml()
         .replace(
             r#"<w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>"#,
@@ -341,9 +384,21 @@ fn book_ir_document_xml(
     book: &BookIr,
     navigation: &DocxNavigation<'_>,
     contents: Option<&str>,
+    cover_credit: Option<&str>,
 ) -> String {
     let mut body = String::new();
-    body.push_str(&paragraph_xml(&book.title, "Title"));
+    if let Some(author) = cover_credit {
+        body.push_str(&paragraph_xml(
+            &book.title,
+            crate::docx::GENERATED_COVER_TITLE_STYLE,
+        ));
+        body.push_str(&paragraph_xml(
+            author,
+            crate::docx::GENERATED_COVER_CREDIT_STYLE,
+        ));
+    } else {
+        body.push_str(&paragraph_xml(&book.title, "Title"));
+    }
     if let Some(contents) = contents {
         body.push_str(contents);
     }
@@ -787,6 +842,93 @@ mod tests {
                 "بندِ مستقل."
             ]
         );
+    }
+
+    #[test]
+    fn word_cover_credit_shows_once_and_does_not_become_a_story_paragraph() {
+        let title = "داستان & باد";
+        let author = "شیرین <نمونه> A. B.";
+        let mut book = BookIr::new("book", title);
+        book.author = Some(author.into());
+        book.blocks = vec![
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: "h".into(),
+                level: 1,
+                runs: vec![InlineRun::persian("فصل یک")],
+            }),
+            BookBlock::Paragraph(ParagraphBlock {
+                id: "p".into(),
+                runs: vec![InlineRun::persian("اول.\nدوم.")],
+            }),
+            BookBlock::Paragraph(ParagraphBlock {
+                id: "real-credit-like-prose".into(),
+                runs: vec![InlineRun::persian(author)],
+            }),
+        ];
+        let navigation = DocxNavigation::from_book(&book).unwrap();
+        let path = temp_docx();
+
+        for with_contents in [false, true] {
+            export_canonical_book(&path, &book, with_contents).unwrap();
+            let imported = crate::ingest_file(&path).unwrap();
+            assert_eq!(imported.book.title, title);
+            assert_eq!(imported.book.author.as_deref(), Some(author));
+            assert_eq!(
+                imported
+                    .translation_units()
+                    .map(|unit| unit.original_text.as_str())
+                    .collect::<Vec<_>>(),
+                ["اول.\nدوم.", author],
+            );
+            let mut package = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut document = String::new();
+            package
+                .by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut document)
+                .unwrap();
+            let mut styles = String::new();
+            package
+                .by_name("word/styles.xml")
+                .unwrap()
+                .read_to_string(&mut styles)
+                .unwrap();
+            assert_eq!(document.matches("w:val=\"PLTECoverCredit\"").count(), 1);
+            assert_eq!(document.matches("w:val=\"PLTECoverTitle\"").count(), 1);
+            assert!(styles.contains("<w:name w:val=\"Book Author Credit\"/>"));
+            assert!(styles.contains("<w:jc w:val=\"center\"/><w:outlineLvl w:val=\"9\"/>"));
+        }
+
+        // Even our reserved style names cannot hide prose without the right
+        // generator profile, nor when one of the visible lines has changed.
+        let original = book_ir_document_xml(&book, &navigation, None, Some(author));
+        for (verified_profile, visible_author, expected) in [
+            (false, author, author),
+            (true, "اعتبار دست‌خورده", "اعتبار دست‌خورده"),
+        ] {
+            let altered = book_ir_document_xml(&book, &navigation, None, Some(visible_author));
+            assert_eq!(altered == original, !verified_profile);
+            write_docx_package(
+                &path,
+                title,
+                Some(author),
+                &altered,
+                WordLayout::CanonicalBook {
+                    navigation: &navigation,
+                    with_contents: false,
+                    with_cover_credit: verified_profile,
+                },
+            )
+            .unwrap();
+            let imported = crate::ingest_file(&path).unwrap();
+            let paragraphs = imported
+                .translation_units()
+                .map(|unit| unit.original_text.as_str())
+                .collect::<Vec<_>>();
+            assert!(paragraphs.contains(&title));
+            assert!(paragraphs.contains(&expected));
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
