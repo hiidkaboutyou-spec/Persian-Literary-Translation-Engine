@@ -104,9 +104,26 @@ def exercise(binary, tmp):
         paragraph, = read_snapshot(studio)["paragraphs"]
         visible = re.sub(r"</?m[0-9]+>", "", paragraph["translated"])
         require(visible == text, "saved Persian prose changed after application re-import")
+    # The fresh import uses the existing BookForge source-aware path. Attribute
+    # order can change there; the complete XML trees and preserved CSS cannot.
+    cli("export", reimported, "--export-format", "epub")
+    rebuilt = reimported / "exports/manuscript.epub"
+    assert_valid(rebuilt)
+    with ZipFile(authored) as original, ZipFile(rebuilt) as round_trip:
+        require(set(original.namelist()) == set(round_trip.namelist()),
+                "the rebuilt authored EPUB added or lost an archive member")
+        for name in original.namelist():
+            before = original.read(name)
+            after = round_trip.read(name)
+            # Compare XML semantically; the source-aware writer may reorder
+            # language attributes when updating the document root.
+            if name.endswith((".xml", ".xhtml", ".opf")):
+                before = ET.canonicalize(before)
+                after = ET.canonicalize(after)
+            require(before == after, f"source-aware re-export changed {name}")
     require(src.read_text(encoding="utf-8") == SOURCE and authored.read_bytes() == data,
             "an imported source was modified")
-    print("Authored TXT EPUB: two exact saved chapters, valid RTL TOC, stable IDs and re-import.")
+    print("Authored TXT EPUB: two exact saved chapters, valid RTL TOC, stable IDs and re-import/re-export.")
     print("Synthetic EPUB SHA-256:", hashlib.sha256(data).hexdigest())
 
 
