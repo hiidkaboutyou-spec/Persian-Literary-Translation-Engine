@@ -129,10 +129,16 @@
         <article class="card">
           <h2>Publication</h2>
           <div class="button-row">
-            <select id="export-format"><option value="docx">DOCX</option><option value="epub">EPUB round trip</option></select>
+            <label for="export-format">Export format</label>
+            <select id="export-format" disabled>
+              <option value="docx">DOCX</option>
+              <option value="word-contents">DOCX with table of contents</option>
+              <option value="epub">EPUB round trip</option>
+            </select>
             <button id="export-project" class="primary" disabled>Export</button>
-            <span id="export-result" class="path-label"></span>
+            <span id="export-result" class="path-label" aria-live="polite"></span>
           </div>
+          <p class="meta">Export uses the saved translation, not unsaved editor drafts. In Word, update the entire table after editing titles or pagination.</p>
           <div class="button-row">
             <label for="preview-print-profile">Paper size</label>
             <select id="preview-print-profile" disabled>

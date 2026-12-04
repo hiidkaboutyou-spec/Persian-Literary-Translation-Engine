@@ -15,6 +15,8 @@ const state = {
   pilotSelectionEpoch: 0,
   editorLoadEpoch: 0,
   previewSaving: false,
+  publicationBusy: false,
+  projectSelectionEpoch: 0,
   editorTransferBusy: false,
   chapterEditor: null,
   chapterWritePending: false,
@@ -85,19 +87,25 @@ function setView(name) {
 function setProjectEnabled(enabled) {
   [
     "refresh-project", "verify-source", "pick-import-source", "run-analysis", "run-advanced",
-    "start-translation", "resume-translation", "pause-translation", "export-project",
+    "start-translation", "resume-translation", "pause-translation",
     "refresh-review", "refresh-characters", "save-character", "refresh-glossary",
     "save-glossary", "load-chapter", "run-literary-review", "load-literary-review",
     "refresh-pilot-review", "refresh-history"
   ].forEach((id) => {
     $(id).disabled = !enabled;
   });
+  updatePublicationControls(enabled);
   updateBookPreviewControls(enabled);
   updateEditorTransferButtons(enabled);
   refreshChapterSaveControls();
   $("import-source").disabled = !enabled || !state.sourcePath;
   $("record-pilot-review").disabled = !enabled || !state.pilotTarget;
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
+}
+
+function updatePublicationControls(enabled) {
+  $("export-project").disabled = !enabled || state.publicationBusy;
+  $("export-format").disabled = !enabled || state.publicationBusy;
 }
 
 function previewHasPaper(profile) {
@@ -997,6 +1005,8 @@ $("pick-open-root").addEventListener("click", () => withChapterNavigation("Openi
   if (!root) return;
   const snapshot = await invoke("open_project", { projectRoot: root });
   state.projectRoot = root;
+  state.projectSelectionEpoch += 1;
+  $("export-result").textContent = "";
   clearChapterEditor();
   state.sourcePath = null;
   invalidatePilotUi("Refresh the pilot review for this project.");
@@ -1016,6 +1026,8 @@ $("create-project").addEventListener("click", () => withChapterNavigation("Creat
     sourcePath: null,
   });
   state.projectRoot = root;
+  state.projectSelectionEpoch += 1;
+  $("export-result").textContent = "";
   clearChapterEditor();
   invalidatePilotUi("Refresh the pilot review for this project.");
   setProjectEnabled(true);
@@ -1102,13 +1114,33 @@ $("save-book-preview").addEventListener("click", async () => {
 });
 
 $("export-project").addEventListener("click", async () => {
-  const record = await call("export_project", {
-    projectRoot: state.projectRoot,
-    format: $("export-format").value,
-  });
-  $("export-result").textContent = record.relative_path;
-  await refreshSnapshot();
-  showNotice(record.format.toUpperCase() + " export completed.");
+  const projectRoot = state.projectRoot;
+  if (!projectRoot || state.publicationBusy) return;
+  const epoch = state.projectSelectionEpoch;
+  const current = () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch;
+  const format = $("export-format").value;
+  state.publicationBusy = true;
+  $("export-result").textContent = "";
+  updatePublicationControls(true);
+  try {
+    const record = await invoke("export_project", { projectRoot, format });
+    if (!current()) return;
+    $("export-result").textContent = record.relative_path;
+    showNotice(format === "word-contents"
+      ? "DOCX with contents exported."
+      : record.format.toUpperCase() + " export completed.");
+    try {
+      const snapshot = await invoke("open_project", { projectRoot });
+      if (current()) renderSnapshot(snapshot);
+    } catch (error) {
+      if (current()) showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error");
+    }
+  } catch (error) {
+    if (current()) showNotice(errorMessage(error), "error");
+  } finally {
+    state.publicationBusy = false;
+    updatePublicationControls(Boolean(state.projectRoot));
+  }
 });
 
 $("refresh-review").addEventListener("click", loadReviewItems);
