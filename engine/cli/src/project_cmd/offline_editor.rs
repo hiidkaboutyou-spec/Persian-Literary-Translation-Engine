@@ -1,7 +1,5 @@
-use super::{open, project_path, Result};
+use super::{has_html_extension, open, project_path, write_new_local_html, Result};
 use project_engine::application::{ApplicationService, VecEventSink};
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::Path;
 
 pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Result<()> {
@@ -14,17 +12,14 @@ pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Resul
         .and_then(|value| value.checked_sub(1))
         .ok_or("chapter must be a positive number")?;
     let destination = Path::new(destination);
-    if !destination
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
-    {
+    if !has_html_extension(destination) {
         return Err("offline editor destination must end in .html".into());
     }
     let project = open(service, &project_path(args, true)?)?;
     let html = service
         .render_offline_book_editor_html(&project, index)
         .map_err(|error| error.to_string())?;
-    write_new(destination, &html)?;
+    write_new_local_html(destination, &html, "editor")?;
     println!("Local editor file created. Open it in your browser and keep it private.");
     Ok(())
 }
@@ -46,28 +41,6 @@ pub(super) fn apply(service: &ApplicationService, args: &[String]) -> Result<()>
     println!("{count} saved. Regenerate preview or exports to see the revision.");
     if !result.plain_text_refreshed {
         eprintln!("Chapter saved, but its derived plain-text copy could not refresh. Reopen the chapter; do not reapply the packet.");
-    }
-    Ok(())
-}
-
-fn write_new(path: &Path, html: &str) -> Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|error| format!("could not create editor file without overwriting: {error}"))?;
-    if let Err(error) = file
-        .write_all(html.as_bytes())
-        .and_then(|()| file.sync_all())
-    {
-        // Do not unlink by name: a concurrent local rename could put a different
-        // file at that path. The message warns this new file may be incomplete.
-        return Err(format!("editor file may be incomplete: {error}"));
     }
     Ok(())
 }

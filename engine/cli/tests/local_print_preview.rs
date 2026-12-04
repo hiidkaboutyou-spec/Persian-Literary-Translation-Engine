@@ -141,6 +141,64 @@ fn print_options_preview_persisted_edits_without_changing_project_state() {
             2
         );
     }
+    let destination = fixture.path().join("private book.HTML");
+    let file_options = [
+        "--output",
+        destination.to_str().unwrap(),
+        "--font-profile",
+        "vazirmatn",
+        "--print-profile",
+        "large-reading",
+        "--chapter-layout",
+        "print-book",
+    ];
+    let expected_html = as_html(preview(&root, &file_options[2..]));
+    let created = preview(&root, &file_options);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert!(created.stdout.is_empty() && created.stderr.is_empty());
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        expected_html.as_bytes()
+    );
+    let refused = preview(&root, &file_options);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("without overwriting"));
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        expected_html.as_bytes()
+    );
+
+    let no_parent = fixture.path().join("not-created/book.html");
+    let refused = preview(&root, &["--output", no_parent.to_str().unwrap()]);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(!no_parent.parent().unwrap().exists());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let mode = std::fs::metadata(&destination)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "private output must not grant group or other access"
+        );
+        let target = fixture.path().join("outside.html");
+        let link = fixture.path().join("link.html");
+        symlink(&target, &link).unwrap();
+        let refused = preview(&root, &["--output", link.to_str().unwrap()]);
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_link(link).unwrap(), target);
+    }
+
     assert_eq!(as_html(preview(&root, &[])), default);
     assert_eq!(std::fs::read(root.join("project.json")).unwrap(), manifest);
     assert_eq!(service.history(&project).unwrap().len(), history);
@@ -168,6 +226,9 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
             "--font-profile",
             "vazirmatn",
         ][..],
+        &["--output"][..],
+        &["--output", "output.html", "--output", "second.html"][..],
+        &["--output", "book.pdf"][..],
         &["--unknown-option"][..],
     ] {
         let output = preview(&missing, options);
@@ -177,7 +238,8 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
         assert!(
             stderr.contains("usage:")
                 || stderr.contains("unknown print profile")
-                || stderr.contains("unknown font profile"),
+                || stderr.contains("unknown font profile")
+                || stderr.contains("preview output must end in .html"),
             "{stderr}"
         );
         assert!(!stderr.contains("no project found"), "{stderr}");
