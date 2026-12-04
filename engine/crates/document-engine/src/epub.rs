@@ -103,7 +103,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         )),
     })?;
 
-    let title = book
+    let mut title = book
         .metadata
         .title
         .clone()
@@ -235,6 +235,22 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
     metadata.insert("block_count".into(), book.blocks.len().to_string());
     if let Ok(opf_xml) = read_epub_package_xml(path) {
         merge_package_metadata(&mut metadata, &opf_xml);
+        // The pinned BookForge reader keeps only the first XML text event in
+        // a title. The authored profile permits literal &, < and > and escapes
+        // them in OPF. Compose the full title for this new profile only; title
+        // and source identities of existing imported EPUBs remain unchanged.
+        if metadata.get("epub_identifier").is_some_and(|id| {
+            id.strip_prefix("urn:literary-engine:book:b-")
+                .is_some_and(|rest| {
+                    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        }) {
+            if let Some(value) =
+                extract_element_text(&opf_xml, "dc:title").filter(|value| !value.is_empty())
+            {
+                title = value;
+            }
+        }
     }
     if let Some(value) = &author {
         metadata.insert("author".into(), value.clone());

@@ -85,6 +85,16 @@ requires application-level verification.
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
 
+A project imported from plain UTF-8 TXT can also author a new reflowable
+Persian EPUB 3 from the same saved Book IR as Word and HTML. It includes a
+right-to-left spine, a linked chapter contents, stable target paragraph
+anchors, protected left-to-right text, and saved paragraph and scene breaks.
+Choose EPUB in desktop Publication or use `project export --export-format
+epub`. This is not a layout reconstruction for Markdown, DOCX or PDF, and
+does not replace the original-package EPUB round trip. Plain TXT URLs are
+rendered as literal text, not newly invented links. The acceptance fixture
+runs EPUBCheck and independently re-imports the saved Persian text.
+
 Manual prose edits to an imported EPUB keep the source inline structure. A
 source-confirmed XHTML line break also becomes a soft break in the local
 preview and DOCX: a blank line does not create an extra source paragraph.

@@ -1,6 +1,7 @@
 //! Document ingestion and publication-export layer.
 //! V1 supports UTF-8 plain text, DOCX, EPUB, and text-based PDF files, plus chapter segmentation.
 
+mod book_epub;
 pub mod book_html;
 pub mod book_ir;
 pub mod book_ir_adapter;
@@ -23,6 +24,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use book_epub::render_persian_book_epub;
 pub use book_html::{
     render_persian_book_html, render_persian_book_html_with_chapter_layout,
     render_persian_book_html_with_options, render_persian_book_html_with_print_profile,
