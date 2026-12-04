@@ -43,6 +43,10 @@ pub struct SourceLocation {
     /// EPUB/BookForge uses this to rebuild translated XHTML without guessing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    /// Paired marker IDs read from original EPUB XHTML strong elements.
+    /// These are source roles, not formatting inferred from translated prose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_strong_marker_ids: Vec<String>,
     /// Nested DOCX heading level retained on a paragraph, not a chapter boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_level: Option<u8>,
@@ -62,6 +66,7 @@ impl SourceLocation {
             scene: None,
             paragraph: None,
             block_id: None,
+            epub_strong_marker_ids: Vec::new(),
             heading_level: None,
             scene_break_marker: None,
         }

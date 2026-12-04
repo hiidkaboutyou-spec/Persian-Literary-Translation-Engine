@@ -2365,3 +2365,100 @@ fn desktop_epub_title_requires_anchored_source_structure() {
         document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
     assert_eq!(epub.chapters[0].title, draft.new_title);
 }
+
+#[test]
+fn epub_source_strong_follows_saved_persian_prose_without_inventing_formatting() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-strong-edit.epub");
+    const EDITED: &str = "به <m4>یادداشت</m4>، <m1><m2>باغ</m2> و <m3>چراغِ روشن</m3> در https://example.com/rights-safe</m1> و <m5>متن ساده</m5> نگاه می‌کند.";
+    const VISIBLE: &str =
+        "به یادداشت، باغ و چراغِ روشن در https://example.com/rights-safe و متن ساده نگاه می‌کند.";
+    const PARTIAL: &str = "به https://example.com/<m1>path</m1> می‌رود. لفظ <strong>نشان</strong>.";
+    const VISIBLE_PARTIAL: &str = "به https://example.com/path می‌رود. لفظ <strong>نشان</strong>.";
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("strong.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&epub, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Strong Edit", None, &mut sink).unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let marked = &chapter.paragraphs[0];
+    let partial = &chapter.paragraphs[1];
+    let first_id = marked.paragraph_id.clone();
+    let second_id = partial.paragraph_id.clone();
+    assert!(marked
+        .source
+        .contains("<m1>See <m2>the garden</m2> and <m3>a lantern</m3></m1>"));
+    assert!(marked.source.contains("<m4>open the note</m4>"));
+    assert!(partial.source.contains("https://example.com/<m1>path</m1>"));
+
+    for (id, text) in [(&first_id, EDITED), (&second_id, PARTIAL)] {
+        service
+            .apply_manual_translation_edit(&project, 0, id, text, None, &mut sink)
+            .unwrap();
+    }
+    drop(project);
+    let project = ApplicationService::open_project(&root).unwrap();
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(chapter.paragraphs[0].paragraph_id, first_id);
+    assert_eq!(chapter.paragraphs[0].translated, EDITED);
+    assert_eq!(chapter.paragraphs[1].translated, PARTIAL);
+    let history = service.history(&project).unwrap();
+    let preview = service.render_book_preview_html(&project).unwrap();
+    assert_eq!(service.history(&project).unwrap().len(), history.len());
+    assert!(preview.contains("<strong>باغ و چراغِ روشن در </strong>"));
+    assert!(preview.contains("<strong>https://example.com/rights-safe</strong>"));
+    assert!(preview.contains("data-protected=\"url\">https://example.com/<strong>path</strong>"));
+    assert!(preview.contains("&lt;strong&gt;"));
+    assert!(!preview.contains("<strong>نشان</strong>"));
+    assert!(!preview.contains("<strong>متن ساده</strong>"));
+    assert!(!preview.contains("<strong>یادداشت</strong>"));
+    assert!(!preview.contains("<m1>") && !preview.contains("<m2>"));
+    assert_eq!(preview, service.render_book_preview_html(&project).unwrap());
+
+    let word = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let word = document_engine::load_docx_file(project.layout.export_dir.join(word.relative_path))
+        .unwrap();
+    assert!(word.text.contains(VISIBLE), "{}", word.text);
+    assert!(word.text.contains(VISIBLE_PARTIAL), "{}", word.text);
+
+    let exported = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let rebuilt =
+        document_engine::ingest_file(project.layout.export_dir.join(exported.relative_path))
+            .unwrap();
+    let paragraphs: Vec<_> = rebuilt.translation_units().collect();
+    assert!(paragraphs[0].original_text.contains("چراغِ روشن"));
+    assert!(paragraphs[1].original_text.contains("می‌رود"));
+    assert_eq!(paragraphs[0].source.epub_strong_marker_ids.len(), 2);
+    assert_eq!(paragraphs[1].source.epub_strong_marker_ids.len(), 1);
+    assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
+
+    // A valid repack can keep the same extracted chapter text but no
+    // longer be the exact source whose roles and anchors were translated.
+    let stored = std::fs::read_dir(&project.layout.source_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "epub"))
+        .unwrap()
+        .path();
+    let mut repack = std::fs::read(&stored).unwrap();
+    let n = repack.len();
+    assert_eq!(&repack[n - 22..n - 18], b"PK\x05\x06");
+    repack[n - 2..n].copy_from_slice(&2u16.to_le_bytes());
+    repack.extend_from_slice(b"ok");
+    std::fs::write(&stored, repack).unwrap();
+    assert!(document_engine::ingest_file(&stored).is_ok());
+    assert!(service
+        .render_book_preview_html(&project)
+        .unwrap_err()
+        .to_string()
+        .contains("stored EPUB no longer matches"));
+}

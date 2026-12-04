@@ -48,11 +48,17 @@ impl BookIr {
             if !ids.insert(id) {
                 return Err(BookIrError::DuplicateId(id.to_string()));
             }
-            if let BookBlock::Paragraph(paragraph) = block {
-                for run in &paragraph.runs {
-                    if run.text.is_empty() {
-                        return Err(BookIrError::EmptyInlineRun(paragraph.id.clone()));
-                    }
+            let runs = match block {
+                BookBlock::Paragraph(paragraph) => &paragraph.runs,
+                BookBlock::ChapterHeading(heading) => &heading.runs,
+                BookBlock::SceneBreak(_) => continue,
+            };
+            for run in runs {
+                if run.text.is_empty() && matches!(block, BookBlock::Paragraph(_)) {
+                    return Err(BookIrError::EmptyInlineRun(id.to_string()));
+                }
+                if !valid_strong_spans(&run.text, &run.strong_spans) {
+                    return Err(BookIrError::InvalidStrongSpan(id.to_string()));
                 }
             }
         }
@@ -107,15 +113,38 @@ pub struct InlineRun {
     pub protection: RunProtection,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
+    /// Nonoverlapping UTF-8 byte ranges for verified semantic strong emphasis.
+    /// Keep them inside a single direction/protection run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strong_spans: Vec<StrongSpan>,
 }
 
 impl InlineRun {
+    pub(crate) fn for_styled_text(&self, mut visit: impl FnMut(&str, bool)) {
+        if self.strong_spans.is_empty() {
+            visit(&self.text, false);
+            return;
+        }
+        let mut position = 0;
+        for span in &self.strong_spans {
+            if position < span.start {
+                visit(&self.text[position..span.start], false);
+            }
+            visit(&self.text[span.start..span.end], true);
+            position = span.end;
+        }
+        if position < self.text.len() {
+            visit(&self.text[position..], false);
+        }
+    }
+
     pub fn persian(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             direction: TextDirection::Rtl,
             protection: RunProtection::Editable,
             lang: Some("fa-IR".to_string()),
+            strong_spans: Vec::new(),
         }
     }
 
@@ -125,8 +154,27 @@ impl InlineRun {
             direction: TextDirection::Ltr,
             protection: RunProtection::Protected(kind),
             lang: Some("en-US".to_string()),
+            strong_spans: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrongSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub(crate) fn valid_strong_spans(text: &str, spans: &[StrongSpan]) -> bool {
+    let mut previous_end = 0;
+    spans.iter().all(|span| {
+        let valid = previous_end <= span.start
+            && span.start < span.end
+            && text.is_char_boundary(span.start)
+            && text.is_char_boundary(span.end);
+        previous_end = span.end;
+        valid
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -165,6 +213,7 @@ pub enum BookIrError {
     MissingId(&'static str),
     DuplicateId(String),
     EmptyInlineRun(String),
+    InvalidStrongSpan(String),
     PrintBookRequiresPaper,
     PrintBookRequiresTitleAndOpeningChapter,
 }
@@ -172,6 +221,41 @@ pub enum BookIrError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validated_strong_ranges_use_visible_utf8_bytes_and_keep_old_json_readable() {
+        let old_json = r#"{"text":"باغِ نو","direction":"rtl","protection":{"mode":"editable"}}"#;
+        let mut run: InlineRun = serde_json::from_str(old_json).unwrap();
+        assert!(run.strong_spans.is_empty());
+        assert_eq!(serde_json::to_string(&run).unwrap(), old_json);
+        run.strong_spans.push(StrongSpan {
+            start: 0,
+            end: "باغِ".len(),
+        });
+        let mut pieces = Vec::new();
+        run.for_styled_text(|value, strong| pieces.push((value.to_string(), strong)));
+        assert_eq!(
+            pieces,
+            [("باغِ".to_owned(), true), (" نو".to_owned(), false)]
+        );
+        let mut book = BookIr::new("book", "title");
+        let p = ParagraphBlock {
+            id: "p".into(),
+            runs: vec![run],
+        };
+        book.blocks.push(BookBlock::Paragraph(p.clone()));
+        let serialized = serde_json::to_string(&book).unwrap();
+        let reread: BookIr = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(reread, book);
+        assert!(reread.validate().is_ok());
+        let mut malformed = p;
+        malformed.runs[0].strong_spans[0].end = 1; // Interior of a Persian code point.
+        book.blocks[0] = BookBlock::Paragraph(malformed);
+        assert_eq!(
+            book.validate(),
+            Err(BookIrError::InvalidStrongSpan("p".into()))
+        );
+    }
 
     #[test]
     fn versioned_book_ir_round_trips_without_losing_protected_runs() {

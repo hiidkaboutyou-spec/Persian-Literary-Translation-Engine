@@ -375,7 +375,15 @@ fn append_run(html: &mut String, run: &InlineRun) {
         );
     }
     html.push('>');
-    escape(html, &run.text);
+    run.for_styled_text(|text, strong| {
+        if strong {
+            html.push_str("<strong>");
+        }
+        escape(html, text);
+        if strong {
+            html.push_str("</strong>");
+        }
+    });
     html.push_str("</bdi>");
 }
 

@@ -9,13 +9,14 @@
 use super::analysis::{load_deterministic_artifact, load_manuscript};
 use super::error::ApplicationError;
 use super::models::{
-    content_fingerprint, ChapterTitleRevision, ProjectEvent, ProjectEventSink, TranslatedChapter,
-    TranslatedParagraph, TranslationProgress, TranslationRevision, TranslationState,
+    content_fingerprint, content_fingerprint_reader, ChapterTitleRevision, ProjectEvent,
+    ProjectEventSink, TranslatedChapter, TranslatedParagraph, TranslationProgress,
+    TranslationRevision, TranslationState,
 };
 use super::project::{emit_and_history, ProjectLayout};
 use super::review::load_canon;
 use chrono::Utc;
-use document_engine::{Chapter as ManuscriptChapter, DocumentFormat, SourceLocation};
+use document_engine::{Chapter as ManuscriptChapter, DocumentFormat, SourceLocation, StrongSpan};
 use human_review_workflow::ReviewKind;
 use literary_intelligence_engine::{
     build_chapter_context_packet_with_semantic, ChapterContextPacketInput, NeighborContext,
@@ -455,12 +456,15 @@ fn epub_book_ir_text<'a>(
     if !is_bookforge_block(location) {
         return Ok(Cow::Borrowed(translated));
     }
-    document_engine::visible_epub_publication_text(original, translated).ok_or_else(|| {
-        ApplicationError::ExportUnavailable(format!(
-            "chapter {} has conflicting EPUB inline markers; restore the source markers before publishing",
-            chapter_index + 1
-        ))
-    })
+    document_engine::visible_epub_publication_text(original, translated)
+        .ok_or_else(|| conflicting_epub_style_markers(chapter_index))
+}
+
+fn conflicting_epub_style_markers(chapter_index: usize) -> ApplicationError {
+    ApplicationError::ExportUnavailable(format!(
+        "chapter {} has conflicting EPUB inline markers; restore the source markers before publishing",
+        chapter_index + 1
+    ))
 }
 
 fn missing_book_ir_epub_provenance(chapter_index: usize) -> ApplicationError {
@@ -468,6 +472,12 @@ fn missing_book_ir_epub_provenance(chapter_index: usize) -> ApplicationError {
         "chapter {} lacks EPUB block provenance; resume or retranslate it before publishing",
         chapter_index + 1
     ))
+}
+
+#[derive(Debug)]
+struct TranslatedPublication {
+    manuscript: document_engine::Manuscript,
+    strong_spans: BTreeMap<String, Vec<StrongSpan>>,
 }
 
 /// Rebuild the imported manuscript with the persisted translated text while
@@ -482,7 +492,7 @@ fn translated_manuscript_for_book_ir(
     manuscript: &document_engine::Manuscript,
     artifacts: &[TranslatedChapter],
     title: &str,
-) -> Result<document_engine::Manuscript, ApplicationError> {
+) -> Result<TranslatedPublication, ApplicationError> {
     if manuscript.chapters.len() != artifacts.len() {
         return Err(ApplicationError::ExportUnavailable(format!(
             "publication expected {} translated chapter artifacts but found {}",
@@ -492,6 +502,7 @@ fn translated_manuscript_for_book_ir(
     }
 
     let mut translated = manuscript.clone();
+    let mut strong_spans = BTreeMap::new();
     translated.book.title = title.to_string();
     translated.book.language = Some("fa-IR".to_string());
 
@@ -547,13 +558,29 @@ fn translated_manuscript_for_book_ir(
         if exact_mapping {
             for scene in &mut chapter.scenes {
                 for paragraph in &mut scene.paragraphs {
-                    paragraph.original_text = epub_book_ir_text(
-                        &paragraph.source,
-                        &paragraph.original_text,
-                        &by_id[paragraph.id.as_str()].translated,
-                        chapter.index,
-                    )?
-                    .into_owned();
+                    let saved = &by_id[paragraph.id.as_str()].translated;
+                    if is_bookforge_block(&paragraph.source)
+                        && !paragraph.source.epub_strong_marker_ids.is_empty()
+                    {
+                        let (text, spans) = document_engine::visible_epub_publication_with_strong(
+                            &paragraph.original_text,
+                            saved,
+                            &paragraph.source.epub_strong_marker_ids,
+                        )
+                        .ok_or_else(|| conflicting_epub_style_markers(chapter.index))?;
+                        paragraph.original_text = text.into_owned();
+                        if !spans.is_empty() {
+                            strong_spans.insert(paragraph.id.clone(), spans);
+                        }
+                    } else {
+                        paragraph.original_text = epub_book_ir_text(
+                            &paragraph.source,
+                            &paragraph.original_text,
+                            saved,
+                            chapter.index,
+                        )?
+                        .into_owned();
+                    }
                 }
                 scene.text = scene
                     .paragraphs
@@ -595,7 +622,10 @@ fn translated_manuscript_for_book_ir(
         }
     }
 
-    Ok(translated)
+    Ok(TranslatedPublication {
+        manuscript: translated,
+        strong_spans,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1457,6 +1487,26 @@ pub(super) fn load_publication_manuscript(
         ));
     }
     validate_export_readiness(layout, manifest, &manuscript)?;
+    // EPUB inline roles belong to the imported package, even when changing
+    // an XHTML tag does not change the stored chapter text/marker tokens.
+    if manuscript.source.format == DocumentFormat::Epub {
+        let expected = manifest
+            .source
+            .as_ref()
+            .map(|record| record.fingerprint.as_str());
+        let fingerprint = fs::File::open(&manuscript.source.path)
+            .and_then(content_fingerprint_reader)
+            .map_err(|error| {
+                ApplicationError::ExportUnavailable(format!(
+                    "could not verify the stored EPUB: {error}"
+                ))
+            })?;
+        if expected != Some(fingerprint.as_str()) {
+            return Err(ApplicationError::ExportUnavailable(
+                "the stored EPUB no longer matches the imported package; restore its original copy or reimport before publishing".into(),
+            ));
+        }
+    }
     Ok(manuscript)
 }
 
@@ -1579,7 +1629,11 @@ fn load_translated_book_ir(
         artifacts.push(artifact);
     }
     let translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
-    document_engine::manuscript_to_book_ir(&translated).map_err(|error| {
+    document_engine::manuscript_to_book_ir_with_strong_spans(
+        &translated.manuscript,
+        &translated.strong_spans,
+    )
+    .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
     })
 }
@@ -1834,7 +1888,8 @@ mod phase22_provider_tests {
 
         let translated =
             translated_manuscript_for_book_ir(&structured_manuscript(), &artifacts, "کتاب")
-                .unwrap();
+                .unwrap()
+                .manuscript;
         assert_eq!(translated.book.language.as_deref(), Some("fa-IR"));
         assert_eq!(
             translated.chapters[0].scenes[0].paragraphs[0].id,
@@ -1894,7 +1949,7 @@ mod phase22_provider_tests {
             .contains("conflicting EPUB inline markers"));
         artifacts[0].paragraphs[0].translated = "متن <m1>تأکیدی</m1>.".to_owned();
         assert_eq!(
-            project_book(&artifacts).unwrap().chapters[0].content,
+            project_book(&artifacts).unwrap().manuscript.chapters[0].content,
             "متن تأکیدی."
         );
         artifacts[0].paragraphs[0].source_block_id = None;
@@ -1927,7 +1982,8 @@ mod phase22_provider_tests {
 
         let translated =
             translated_manuscript_for_book_ir(&structured_manuscript(), &artifacts, "کتاب")
-                .unwrap();
+                .unwrap()
+                .manuscript;
         assert!(translated.chapters[0].scenes.is_empty());
         assert_eq!(translated.chapters[0].content, "بند اول\n\nبند دوم");
 
