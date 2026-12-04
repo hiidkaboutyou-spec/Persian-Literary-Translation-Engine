@@ -65,11 +65,17 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
 ## Private local book preview
 
 In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
-large reading, then **Save local HTML preview**. Choose a new `.html` file in the
-native save dialog and open it locally in a browser. The preview contains the
-last saved translated manuscript, not unsaved editor text. It needs a complete
-translation, does not overwrite existing files, and does not upload content or
-record a publication. The two profiles affect print styling only.
+large reading. You can keep the system font or embed the licensed Vazirmatn
+fonts. A5 and B5 can also use a book-style title page, new pages at each
+main chapter, and Persian folios. Continuous layout and system fonts are
+the defaults.
+
+Choose **Save local HTML preview**, select a new `.html` file in the native save
+dialog, and open it locally in a browser. The preview contains the last saved
+translated manuscript, not unsaved editor text. It needs a complete translation,
+does not overwrite existing files, and does not upload content or record
+a publication. Paper and chapter choices affect print styling only; the
+result is not a PDF.
 
 ## Development
 
