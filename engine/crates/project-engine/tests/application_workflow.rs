@@ -1429,6 +1429,208 @@ fn phase29_clear_records_complete_current_sample_without_copying_book_text() {
 }
 
 #[test]
+fn explicit_target_split_keeps_provenance_exports_two_paragraphs_and_can_rejoin() {
+    use project_engine::application::{
+        ApplicationError, CheckedChapterParagraph, CheckedChapterRevision,
+    };
+
+    let service = ApplicationService;
+    let (project, root) = fresh_project("target-publication-split");
+    import_manuscript(&project, 1);
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let mut sink = silent_sink();
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    let id = before.paragraphs[0].paragraph_id.clone();
+    const A: &str = "می‌رود به https://example.com.";
+    const B: &str = "شیرین می‌رسد.";
+    let text = format!("{A}\n\n{B}");
+    service
+        .apply_manual_translation_edit(&project, 0, &id, &text, None, &mut sink)
+        .unwrap();
+    let baseline = service.get_translated_chapter(&project, 0).unwrap();
+    let project_id = service.snapshot(&project).unwrap().project_id;
+    let request = |chapter: &project_engine::application::TranslatedChapter,
+                   index: usize,
+                   layout,
+                   new: &str| {
+        let p = &chapter.paragraphs[index];
+        CheckedChapterRevision {
+            project_id: project_id.clone(),
+            chapter_index: 0,
+            chapter_id: chapter.chapter_id.clone(),
+            source_fingerprint: chapter.source_fingerprint.clone(),
+            context_fingerprint: chapter.context_fingerprint.clone(),
+            translation_plan_fingerprint: chapter.translation_plan_fingerprint.clone(),
+            reviewer: Some("synthetic-editor".into()),
+            edits: vec![CheckedChapterParagraph {
+                paragraph_id: p.paragraph_id.clone(),
+                expected_text: p.translated.clone(),
+                expected_revision_count: p.revisions.len(),
+                new_text: new.into(),
+                publication_split: layout,
+            }],
+        }
+    };
+    let part_id = format!("{id}:publication-part-2");
+    let single = service.render_book_preview_html(&project).unwrap();
+    assert!(!single.contains(&part_id));
+    let pilot = service.pilot_review_summary(&project, None).unwrap();
+    let target = pilot.targets.first().unwrap().target_id.clone();
+    service
+        .record_pilot_review(
+            &project,
+            None,
+            &target,
+            PilotReviewSubmission {
+                reviewer: "fixture-human".into(),
+                outcome: PilotReviewOutcome::Clear,
+                findings: vec![],
+                note: String::new(),
+            },
+            &mut sink,
+        )
+        .unwrap();
+
+    let mut mixed = request(&baseline, 0, Some(true), &text);
+    mixed
+        .edits
+        .extend(request(&baseline, 1, Some(true), "بدون خط خالی").edits);
+    let history = service.history(&project).unwrap().len();
+    assert!(service
+        .apply_checked_chapter_revision(&project, &mixed, &mut sink)
+        .is_err());
+    assert_eq!(service.history(&project).unwrap().len(), history);
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        baseline
+    );
+
+    let split = request(&baseline, 0, Some(true), &text);
+    service
+        .apply_checked_chapter_revision(&project, &split, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let saved = service.get_translated_chapter(&reopened, 0).unwrap();
+    assert_eq!(saved.paragraphs.len(), baseline.paragraphs.len());
+    assert_eq!(saved.paragraphs[0].source, before.paragraphs[0].source);
+    assert_eq!(saved.paragraphs[0].paragraph_id, id);
+    assert_eq!(saved.paragraphs[0].translated, text);
+    assert_eq!(&saved.paragraphs[1..], &baseline.paragraphs[1..]);
+    assert!(saved.paragraphs[0].publication_split && saved.quality_stale);
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&reopened, &split, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    let html = service.render_book_preview_html(&reopened).unwrap();
+    assert!(html.contains(&format!("data-block-id=\"{part_id}\"")));
+    assert_eq!(
+        html.matches("p data-block-id").count(),
+        single.matches("p data-block-id").count() + 1
+    );
+    let word = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let word =
+        document_engine::ingest_file(reopened.layout.export_dir.join(word.relative_path)).unwrap();
+    assert!(word
+        .translation_units()
+        .map(|p| p.original_text.as_str())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair == [A, B]));
+    assert!(service
+        .apply_manual_translation_edit(
+            &reopened,
+            0,
+            &id,
+            "نباید ساختار بی‌اجازه تغییر کند.",
+            None,
+            &mut sink
+        )
+        .is_err());
+    assert_eq!(service.get_translated_chapter(&reopened, 0).unwrap(), saved);
+
+    service
+        .apply_checked_chapter_revision(
+            &reopened,
+            &request(&saved, 0, Some(false), &text),
+            &mut sink,
+        )
+        .unwrap();
+    assert!(!service
+        .render_book_preview_html(&reopened)
+        .unwrap()
+        .contains(&part_id));
+    assert_eq!(
+        &service
+            .get_translated_chapter(&reopened, 0)
+            .unwrap()
+            .paragraphs[0]
+            .translated,
+        &text
+    );
+    let refreshed = service.pilot_review_summary(&reopened, None).unwrap();
+    let item = refreshed
+        .targets
+        .iter()
+        .find(|item| item.target_id == target)
+        .unwrap();
+    assert!(item.current_record.is_none());
+    assert_eq!(item.stale_record_count, 1);
+}
+
+#[test]
+fn explicit_target_split_does_not_change_source_aware_epub_structure() {
+    use project_engine::application::{CheckedChapterParagraph, CheckedChapterRevision};
+    let scope = tempfile::tempdir().unwrap();
+    let source = scope.path().join("split-unavailable.epub");
+    std::fs::write(
+        &source,
+        include_bytes!("fixtures/cycle14-edit-roundtrip.epub"),
+    )
+    .unwrap();
+    let root = scope.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "EPUB guard", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let p = &chapter.paragraphs[0];
+    let history = service.history(&project).unwrap().len();
+    let blocked = service
+        .apply_checked_chapter_revision(
+            &project,
+            &CheckedChapterRevision {
+                project_id: service.snapshot(&project).unwrap().project_id,
+                chapter_index: 0,
+                chapter_id: chapter.chapter_id.clone(),
+                source_fingerprint: chapter.source_fingerprint.clone(),
+                context_fingerprint: chapter.context_fingerprint.clone(),
+                translation_plan_fingerprint: chapter.translation_plan_fingerprint.clone(),
+                reviewer: None,
+                edits: vec![CheckedChapterParagraph {
+                    paragraph_id: p.paragraph_id.clone(),
+                    expected_text: p.translated.clone(),
+                    expected_revision_count: p.revisions.len(),
+                    new_text: "بخش اول.\n\nبخش دوم.".into(),
+                    publication_split: Some(true),
+                }],
+            },
+            &mut sink,
+        )
+        .unwrap_err();
+    assert!(blocked.to_string().contains("source-mapped prose"));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        chapter
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history);
+}
+
+#[test]
 fn phase29_manual_edit_makes_previous_human_record_stale_without_erasing_history() {
     let service = ApplicationService;
     let (project, _) = fresh_project("phase29-stale");
@@ -2158,6 +2360,7 @@ fn desktop_chapter_save_rejects_stale_or_invalid_batches_before_publishing() {
             .iter()
             .zip(["شیرین به خانه می‌رود.", "فرهاد دیروز برگشت."])
             .map(|(paragraph, edit)| CheckedChapterParagraph {
+                publication_split: None,
                 paragraph_id: paragraph.paragraph_id.clone(),
                 expected_text: paragraph.translated.clone(),
                 expected_revision_count: paragraph.revisions.len(),
@@ -2498,6 +2701,7 @@ fn checked_chapter_save_rejects_each_half_then_regenerates_both_together() {
         .unwrap();
     let title = checked_title(&service, &project, TITLE);
     let edit = CheckedChapterParagraph {
+        publication_split: None,
         paragraph_id: paragraph.paragraph_id.clone(),
         expected_text: paragraph.translated.clone(),
         expected_revision_count: paragraph.revisions.len(),

@@ -172,3 +172,10 @@ Export uses saved changes only. The contents entries point to real headings.
 After editing titles or changing pagination, update the entire table in Word.
 This button uses the same canonical exporter as CLI `--word-contents`;
 it does not certify native Word rendering or update behavior.
+
+
+For text, Markdown and Word projects, use **Split into two output paragraphs**
+with one blank line between the two parts of a prose draft. This changes only
+preview/Word paragraph layout; the same source paragraph and history stay
+in the editor. Save the option as part of the checked paragraph revision, or
+uncheck it to rejoin. EPUB source structure is not modified by this option.

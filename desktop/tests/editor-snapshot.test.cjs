@@ -14,6 +14,7 @@ function harness(invoke) {
       replaceChildren(...children) { this.children = children; },
       addEventListener(event, callback) { this.events[event] = callback; },
       focus() { this.focused = true; },
+      setAttribute(key, value) { this[key] = value; },
     };
   }
   const nodes = new Map();
@@ -403,4 +404,41 @@ test("a stale mixed save leaves both drafts and never falls back to two writes",
   assert.equal(nodes.get("save-chapter-title").disabled, true);
   await batch.events.click();
   assert.equal(calls.length, 1);
+});
+
+test("the selected split is a checked structural draft, not an implicit blank-line conversion", async () => {
+  const calls = [];
+  let resolveSave;
+  const {context, nodes} = harness(async (name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    return new Promise(resolve => { resolveSave = resolve; });
+  });
+  const render = (format, split) => vm.runInContext(
+    `state.snapshot = {project_id:"project-a",source:{format:${JSON.stringify(format)}}};
+    renderChapter({chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
+    context_fingerprint:"context-a",translation_plan_fingerprint:"plan-a",title:"Test",
+    paragraphs:[{paragraph_id:"stable-id",source:"One",translated:"اول\\n\\nدوم",publication_split:${split},revisions:[]}]},null,"/project/a");`,context);
+  render("epub", false);
+  assert.equal(nodes.get("paragraph-editor").children[0].children.length, 4);
+  render("md", false);
+  let [, input, save, , label] = nodes.get("paragraph-editor").children[0].children;
+  const [toggle] = label.children;
+  assert.equal(toggle.checked, false);
+  toggle.checked = true;
+  const saving = save.events.click();
+  assert.equal(toggle.disabled, true);
+  assert.equal(calls[0].name, "apply_chapter_revisions");
+  const [draft] = calls[0].args.input.edits;
+  assert.equal(draft.publication_split, true);
+  assert.equal(draft.expected_text, draft.new_text);
+  assert.equal(draft.paragraph_id, "stable-id");
+  input.value = "ویرایش بعدی";
+  resolveSave({plain_text_refreshed:true});
+  await saving;
+  assert.equal(input.value, "ویرایش بعدی");
+  assert.equal(toggle.disabled, false);
+  assert.equal(vm.runInContext("state.chapterEditor.rows[0].paragraph.publication_split",context), true);
+  render("docx", true);
+  [, , , , label] = nodes.get("paragraph-editor").children[0].children;
+  assert.equal(label.children[0].checked, true);
 });

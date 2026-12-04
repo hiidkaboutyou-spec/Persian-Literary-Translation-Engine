@@ -42,6 +42,19 @@ Pre-existing analyzed projects retain the verified identity from their
 original deterministic analysis. Keep that analysis file with the old
 project to preserve its saved translation checkpoints and edits.
 
+### Target paragraph layout
+
+For a saved paragraph in a text, Markdown or Word project, the local desktop
+editor can explicitly split the output at one blank line. The first target
+paragraph keeps the source-backed address; the continuation has a deterministic
+address derived from it. Both are drawn from the one saved translation and do
+not change the source manuscript or its translation alignment. Unchecking the
+option joins them back, preserving the text. A split is never inferred merely
+from typing a blank line. This operation is for preview and Word; imported EPUB
+retains its native structure until a separate writer can represent such an edit
+without losing source anchors. Headings and collapsed legacy mappings cannot
+be split.
+
 ### DOCX / Microsoft Word
 
 DOCX is the primary externally editable office format. The exporter must create real paragraph styles, headings, page/section settings, RTL paragraph properties, RTL Persian runs, LTR protected runs, page numbers, headers/footers, footnotes where present, bookmarks, hyperlinks, and a real table of contents where supported.

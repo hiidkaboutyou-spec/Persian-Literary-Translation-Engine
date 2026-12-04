@@ -69,6 +69,9 @@ pub struct CheckedChapterParagraph {
     pub expected_text: String,
     pub expected_revision_count: usize,
     pub new_text: String,
+    /// Absent means keep the existing presentation layout.
+    #[serde(default)]
+    pub publication_split: Option<bool>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -743,6 +746,7 @@ impl ApplicationService {
                 .map(|edit| translation_ops::ManualTranslationDraft {
                     paragraph_id: &edit.paragraph_id,
                     new_text: &edit.new_text,
+                    publication_split: edit.publication_split,
                     reviewer: input.reviewer.as_deref(),
                     expected_baseline: Some((&edit.expected_text, edit.expected_revision_count)),
                 })
@@ -797,6 +801,7 @@ impl ApplicationService {
             .map(|edit| translation_ops::ManualTranslationDraft {
                 paragraph_id: &edit.paragraph_id,
                 new_text: &edit.new_text,
+                publication_split: edit.publication_split,
                 reviewer: prose.reviewer.as_deref(),
                 expected_baseline: Some((&edit.expected_text, edit.expected_revision_count)),
             })
@@ -937,6 +942,7 @@ impl ApplicationService {
                 drafts.push(translation_ops::ManualTranslationDraft {
                     paragraph_id: &edit.paragraph_id,
                     new_text: &edit.new_text,
+                    publication_split: None,
                     reviewer: None,
                     expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
                 });

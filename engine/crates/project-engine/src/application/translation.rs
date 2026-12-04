@@ -26,7 +26,7 @@ use literary_intelligence_engine::{
 use memory_engine::{ContextPacketConfig, SemanticSidecar, TranslationMemory};
 use quality_engine::{evaluate_translation, TerminologyRule};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -384,6 +384,7 @@ fn align_paragraphs(chapter: &ManuscriptChapter, translated: &str) -> Vec<Transl
                 source: source.clone(),
                 source_block_id: block_id.clone(),
                 translated: translated.clone(),
+                publication_split: false,
                 origin: "provider".to_string(),
                 revisions: Vec::new(),
             })
@@ -398,6 +399,7 @@ fn align_paragraphs(chapter: &ManuscriptChapter, translated: &str) -> Vec<Transl
                 .join("\n\n"),
             source_block_id: None,
             translated: translated.to_string(),
+            publication_split: false,
             origin: "provider".to_string(),
             revisions: Vec::new(),
         }]
@@ -443,6 +445,19 @@ fn join_translated(paragraphs: &[TranslatedParagraph]) -> String {
         .map(|paragraph| paragraph.translated.clone())
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+fn publication_parts(text: &str) -> Option<(&str, &str)> {
+    let (left, right) = text.split_once("\n\n")?;
+    // The UTF-8 bytes of the two parts belong to the user. Do not trim or
+    // canonicalize their contents; exclude ambiguous empty/further parts.
+    (left == left.trim()
+        && right == right.trim()
+        && !left.is_empty()
+        && !right.is_empty()
+        && !right.contains("\n\n")
+        && !text.contains('\r'))
+    .then_some((left, right))
 }
 
 fn is_bookforge_block(location: &SourceLocation) -> bool {
@@ -561,8 +576,34 @@ fn translated_manuscript_for_book_ir(
 
         if exact_mapping {
             for scene in &mut chapter.scenes {
-                for paragraph in &mut scene.paragraphs {
-                    let saved = &by_id[paragraph.id.as_str()].translated;
+                let mut split_after = Vec::new();
+                for (offset, paragraph) in scene.paragraphs.iter_mut().enumerate() {
+                    let record = by_id[paragraph.id.as_str()];
+                    let saved = &record.translated;
+                    if record.publication_split {
+                        if !matches!(
+                            paragraph.source.format,
+                            DocumentFormat::Txt | DocumentFormat::Markdown | DocumentFormat::Docx
+                        ) || paragraph.source.heading_level.is_some()
+                        {
+                            return Err(ApplicationError::ExportUnavailable(
+                                "this source block cannot be split for publication".into(),
+                            ));
+                        }
+                        let (first, second) = publication_parts(saved).ok_or_else(|| {
+                            ApplicationError::ExportUnavailable(
+                                "a saved paragraph split no longer has two valid parts".into(),
+                            )
+                        })?;
+                        paragraph.original_text = first.to_owned();
+                        let mut continuation = paragraph.clone();
+                        // The source paragraph ID and location remain untouched.
+                        // Target-only address is independent of the text and adjacent edits.
+                        continuation.id = format!("{}:publication-part-2", paragraph.id);
+                        continuation.original_text = second.to_owned();
+                        split_after.push((offset + 1, continuation));
+                        continue;
+                    }
                     if is_bookforge_block(&paragraph.source)
                         && (!paragraph.source.epub_strong_marker_ids.is_empty()
                             || !paragraph.source.epub_em_marker_ids.is_empty())
@@ -592,6 +633,9 @@ fn translated_manuscript_for_book_ir(
                         .into_owned();
                     }
                 }
+                for (after, continuation) in split_after.into_iter().rev() {
+                    scene.paragraphs.insert(after, continuation);
+                }
                 scene.text = scene
                     .paragraphs
                     .iter()
@@ -606,6 +650,15 @@ fn translated_manuscript_for_book_ir(
                 .collect::<Vec<_>>()
                 .join("\n\n***\n\n");
         } else {
+            if artifact
+                .paragraphs
+                .iter()
+                .any(|paragraph| paragraph.publication_split)
+            {
+                return Err(ApplicationError::ExportUnavailable(
+                    "a paragraph split is missing its exact source identity".into(),
+                ));
+            }
             let paragraphs = chapter.scenes.iter().flat_map(|scene| &scene.paragraphs);
             let mut epub_location = is_bookforge_block(&chapter.source).then_some(&chapter.source);
             for paragraph in paragraphs {
@@ -1186,6 +1239,7 @@ pub(super) fn apply_manual_translation_edit_with_expected(
         new_text,
         reviewer,
         expected_baseline,
+        publication_split: None,
     }];
     let mut commit =
         apply_manual_translation_edits_with_expected(layout, chapter_index, &drafts, sink)?;
@@ -1297,6 +1351,7 @@ pub(super) struct ManualTranslationDraft<'a> {
     pub new_text: &'a str,
     pub reviewer: Option<&'a str>,
     pub expected_baseline: Option<(&'a str, usize)>,
+    pub publication_split: Option<bool>,
 }
 
 /// Simulate the edits in memory; no chapter write or history event is emitted
@@ -1407,6 +1462,7 @@ fn prepare_manual_revision(
         new_text,
         reviewer,
         expected_baseline,
+        publication_split,
     } = *draft;
     let index = artifact
         .paragraphs
@@ -1418,7 +1474,7 @@ fn prepare_manual_revision(
                 chapter_index + 1
             ))
         })?;
-    let paragraph = &mut artifact.paragraphs[index];
+    let paragraph = &artifact.paragraphs[index];
     if expected_baseline.is_some_and(|(text, count)| {
         paragraph.translated != text || paragraph.revisions.len() != count
     }) {
@@ -1439,23 +1495,84 @@ fn prepare_manual_revision(
             return Err(ApplicationError::EditStructureConflict);
         }
     }
+    if (publication_split.is_some() || paragraph.publication_split)
+        && (artifact.chapter_id != chapter.id
+            || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes()))
+    {
+        return Err(ApplicationError::EditConflict);
+    }
+    let split = publication_split.unwrap_or(paragraph.publication_split);
+    if split {
+        let ids = artifact
+            .paragraphs
+            .iter()
+            .map(|p| p.paragraph_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let source = chapter
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.paragraphs)
+            .filter(|p| p.id == paragraph_id && p.source.heading_level.is_none())
+            .count();
+        let same_source = chapter
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.paragraphs)
+            .map(|p| p.id.as_str())
+            .collect::<BTreeSet<_>>()
+            == ids
+            && ids.len() == artifact.paragraphs.len();
+        if !matches!(
+            chapter.source.format,
+            DocumentFormat::Txt | DocumentFormat::Markdown | DocumentFormat::Docx
+        ) || source != 1
+            || !same_source
+        {
+            return Err(ApplicationError::InvalidProject(
+                "only a source-mapped prose paragraph from text, Markdown or Word can be split"
+                    .into(),
+            ));
+        }
+        if publication_parts(new_text).is_none() {
+            return Err(ApplicationError::InvalidProject(
+                "use exactly one blank line between two nonempty parts, or turn off split output"
+                    .into(),
+            ));
+        }
+    }
     let previous = paragraph.translated.clone();
-    if previous == new_text {
+    let split_change =
+        (split != paragraph.publication_split).then_some(super::models::PublicationSplitChange {
+            previous: paragraph.publication_split,
+            new: split,
+        });
+    if previous == new_text && split_change.is_none() {
         return Err(ApplicationError::Internal(
             "new text is identical to the current translation".to_string(),
         ));
     }
-    let revision = TranslationRevision {
-        revision_id: content_fingerprint(
+    let revision_id = if split_change.is_some() {
+        content_fingerprint(format!(
+            "publication-split\0{chapter_index}\0{paragraph_id}\0{}\0{split}\0{previous}\0{new_text}",
+            paragraph.revisions.len()
+        ).as_bytes())
+    } else {
+        content_fingerprint(
             format!("{chapter_index}\0{paragraph_id}\0{previous}\0{new_text}").as_bytes(),
-        ),
+        )
+    };
+    let revision = TranslationRevision {
+        revision_id,
         paragraph_id: paragraph_id.to_string(),
         previous: previous.clone(),
         new: new_text.to_string(),
+        publication_split_change: split_change,
         origin: "manual".to_string(),
         reviewer: reviewer.map(ToString::to_string),
         timestamp: Utc::now(),
     };
+    let paragraph = &mut artifact.paragraphs[index];
+    paragraph.publication_split = split;
     paragraph.translated = new_text.to_string();
     paragraph.origin = "manual".to_string();
     paragraph.revisions.push(revision.clone());
@@ -1943,6 +2060,7 @@ mod phase22_provider_tests {
             source: "Source paragraph.".to_string(),
             source_block_id: None,
             translated: translated_text.to_string(),
+            publication_split: false,
             origin: "provider".to_string(),
             revisions: Vec::new(),
         }])];
@@ -1998,6 +2116,7 @@ mod phase22_provider_tests {
             source: paragraph.original_text.clone(),
             source_block_id: paragraph.source.block_id.clone(),
             translated: "متن بدون نشانگر.".to_owned(),
+            publication_split: false,
             origin: "provider".to_owned(),
             revisions: Vec::new(),
         }])];
@@ -2028,6 +2147,7 @@ mod phase22_provider_tests {
                 source: "Source paragraph.".to_string(),
                 source_block_id: None,
                 translated: "بند اول".to_string(),
+                publication_split: false,
                 origin: "provider".to_string(),
                 revisions: Vec::new(),
             },
@@ -2036,6 +2156,7 @@ mod phase22_provider_tests {
                 source: String::new(),
                 source_block_id: None,
                 translated: "بند دوم".to_string(),
+                publication_split: false,
                 origin: "manual".to_string(),
                 revisions: Vec::new(),
             },

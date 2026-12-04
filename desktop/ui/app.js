@@ -407,11 +407,31 @@ function currentChapterEditor(editor) {
   return editor != null && state.chapterEditor === editor && state.projectRoot === editor.projectRoot;
 }
 
+function pendingPublicationSplit(row) {
+  return row.layoutCheckbox && row.layoutCheckbox.checked !== Boolean(row.paragraph.publication_split)
+    ? row.layoutCheckbox.checked : undefined;
+}
+
+function isChapterRowDirty(row) {
+  return row.textarea.value !== row.paragraph.translated || pendingPublicationSplit(row) !== undefined;
+}
+
+function capturedParagraphEdit(row) {
+  const split = pendingPublicationSplit(row);
+  return {
+    paragraph_id: row.paragraph.paragraph_id,
+    expected_text: row.paragraph.translated,
+    expected_revision_count: row.revisionCount,
+    new_text: row.textarea.value,
+    ...(split === undefined ? {} : { publication_split: split }),
+  };
+}
+
 function canLoadPreviousDraft(editor, row) {
   return currentChapterEditor(editor) && !state.chapterWritePending && !state.editorTransferBusy
     && !state.chapterNavigationPending && !editor.batchStale && !row.stale
     && row.previousText != null && row.previousText !== row.paragraph.translated
-    && row.textarea.value === row.paragraph.translated;
+    && !isChapterRowDirty(row);
 }
 
 function refreshPreviousDraftControl(editor, row) {
@@ -419,9 +439,10 @@ function refreshPreviousDraftControl(editor, row) {
   row.restore.disabled = !canLoadPreviousDraft(editor, row);
 }
 
-function recordSavedParagraph(row, newText) {
+function recordSavedParagraph(row, newText, split) {
   row.previousText = row.paragraph.translated.trim() ? row.paragraph.translated : null;
   row.paragraph.translated = newText;
+  if (split !== undefined) row.paragraph.publication_split = split;
   row.revisionCount++;
 }
 
@@ -435,6 +456,7 @@ function refreshChapterSaveControls() {
   $("save-chapter-title").disabled = disabled || !editor?.projectId || editor.titleStale;
   for (const row of editor?.rows || []) {
     row.save.disabled = disabled || row.stale;
+    if (row.layoutCheckbox) row.layoutCheckbox.disabled = disabled || row.stale || editor.batchStale;
     refreshPreviousDraftControl(editor, row);
     // Keep the text selectable while preventing new edits after consent.
     row.textarea.readOnly = state.chapterNavigationPending;
@@ -444,7 +466,7 @@ function refreshChapterSaveControls() {
 function confirmChapterReplacement(action) {
   const editor = state.chapterEditor;
   const count = currentChapterEditor(editor)
-    ? editor.rows.filter(row => row.textarea.value !== row.paragraph.translated).length
+    ? editor.rows.filter(isChapterRowDirty).length
     : 0;
   const titleDirty = currentChapterEditor(editor)
     && $("editor-chapter-title").value !== editor.savedTitle;
@@ -563,15 +585,10 @@ async function saveChapterTitle(editor) {
 $("save-chapter-revisions").addEventListener("click", async () => {
   const editor = state.chapterEditor;
   if (!currentChapterEditor(editor) || $("save-chapter-revisions").disabled) return;
-  const drafts = editor.rows
-    .filter(row => row.textarea.value !== row.paragraph.translated)
-    .map(row => ({
-      row,
-      paragraph_id: row.paragraph.paragraph_id,
-      expected_text: row.paragraph.translated,
-      expected_revision_count: row.revisionCount,
-      new_text: row.textarea.value,
-    }));
+  const drafts = editor.rows.filter(isChapterRowDirty).map(row => ({
+    row,
+    ...capturedParagraphEdit(row),
+  }));
   const title = $("editor-chapter-title").value;
   const titleDirty = title !== editor.savedTitle;
   if (titleDirty && editor.titleStale) {
@@ -594,8 +611,8 @@ $("save-chapter-revisions").addEventListener("click", async () => {
       input: titleDirty ? { title: titleChange(editor, title), prose } : prose,
     });
     if (titleDirty) recordSavedTitle(editor, title, saved.title_revision_count);
-    for (const {row, new_text} of drafts) {
-      recordSavedParagraph(row, new_text);
+    for (const {row, new_text, publication_split} of drafts) {
+      recordSavedParagraph(row, new_text, publication_split);
     }
     if (state.projectRoot === editor.projectRoot) {
       invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
@@ -646,12 +663,20 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     const previousText = savedRevision?.new === paragraph.translated
       && typeof savedRevision.previous === "string" && savedRevision.previous.trim()
       ? savedRevision.previous : null;
+    let layoutCheckbox = null;
+    if (["txt", "md", "markdown", "docx"].includes(state.snapshot?.source?.format)) {
+      layoutCheckbox = document.createElement("input");
+      layoutCheckbox.type = "checkbox";
+      layoutCheckbox.checked = Boolean(paragraph.publication_split);
+      layoutCheckbox.setAttribute("aria-label", "Split this into two output paragraphs");
+    }
     const row = {
-      paragraph, textarea, save, restore, previousText,
+      paragraph, textarea, save, restore, previousText, layoutCheckbox,
       revisionCount: paragraph.revisions.length, stale: false,
     };
     editorState.rows.push(row);
     textarea.addEventListener("input", () => refreshPreviousDraftControl(editorState, row));
+    layoutCheckbox?.addEventListener("change", () => refreshPreviousDraftControl(editorState, row));
     restore.addEventListener("click", () => {
       if (!block.isConnected || !canLoadPreviousDraft(editorState, row)) return;
       textarea.value = row.previousText;
@@ -663,25 +688,38 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
       if (save.disabled || !block.isConnected || !currentChapterEditor(editorState)) return;
       const expectedText = paragraph.translated;
       const newText = textarea.value;
-      if (newText === expectedText) {
-        showNotice("No text change to save.", "error");
+      const edit = capturedParagraphEdit(row);
+      if (!isChapterRowDirty(row)) {
+        showNotice("No change to save.", "error");
         return;
       }
       setChapterWritePending(true);
       try {
-        await invoke("apply_manual_edit", {
-          projectRoot,
-          chapterIndex: chapter.chapter_index,
-          paragraphId: paragraph.paragraph_id,
-          expectedText,
-          expectedRevisionCount: row.revisionCount,
-          newText,
-          reviewer: $("reviewer-name").value.trim() || "desktop-user",
-        });
-        recordSavedParagraph(row, newText);
+        let refreshed = true;
+        if (edit.publication_split !== undefined) {
+          const receipt = await invoke("apply_chapter_revisions", {
+            projectRoot,
+            input: {...chapterSaveIdentity(editorState), edits: [edit]},
+          });
+          refreshed = receipt.plain_text_refreshed;
+        } else {
+          await invoke("apply_manual_edit", {
+            projectRoot,
+            chapterIndex: chapter.chapter_index,
+            paragraphId: paragraph.paragraph_id,
+            expectedText,
+            expectedRevisionCount: row.revisionCount,
+            newText,
+            reviewer: $("reviewer-name").value.trim() || "desktop-user",
+          });
+        }
+        recordSavedParagraph(row, newText, edit.publication_split);
         if (state.projectRoot === projectRoot) {
           invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
-          visibleChapterSave(editorState, "Manual revision saved; quality evidence is now stale until reviewed again.");
+          visibleChapterSave(editorState, refreshed
+            ? "Manual revision saved; quality evidence is now stale until reviewed again."
+            : "The revision was saved. The text copy could not refresh; do not retry.",
+            refreshed ? "success" : "warning");
         }
       } catch (error) {
         row.stale = error?.code === "edit_conflict";
@@ -692,6 +730,11 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
       }
     });
     block.append(textarea, save, restore);
+    if (layoutCheckbox) {
+      const label = textNode("label", "", "publication-split");
+      label.append(layoutCheckbox, textNode("span", "Split into two output paragraphs at one blank line (preview and Word)."));
+      block.append(label);
+    }
     editor.append(block);
     if (paragraph.paragraph_id === focusParagraphId) {
       window.requestAnimationFrame(() => block.scrollIntoView({ block: "center" }));
