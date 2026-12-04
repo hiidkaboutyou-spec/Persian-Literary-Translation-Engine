@@ -237,7 +237,13 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
                 println!(
                     "Export:  {} ({})",
                     export.relative_path,
-                    if export.exists { "ready" } else { "missing" }
+                    if !export.exists {
+                        "missing"
+                    } else if export.stale {
+                        "previous copy; regenerate to include saved edits"
+                    } else {
+                        "ready"
+                    }
                 );
             } else {
                 println!("Export:  not created");

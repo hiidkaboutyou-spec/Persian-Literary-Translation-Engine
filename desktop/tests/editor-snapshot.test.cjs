@@ -535,3 +535,34 @@ test("restoring legacy text keeps unchanged split state and ignores noncurrent h
   restore.events.click();
   assert.equal(input.value, latest);
 });
+
+test("a successful paragraph save marks the previous output old without replacing the draft", async () => {
+  const ui = harness(async () => {});
+  vm.runInContext(`
+    renderSnapshot({ status: "exported", next_action: "none", name: "Fixture",
+      review: {total: 0, pending: 0}, canon: {characters: 0, glossary_entries: 0},
+      export: {format: "docx", relative_path: "manuscript.docx", exists: true, stale: false} });
+    $("export-result").textContent = "manuscript.docx";
+  `, ui.context);
+  ui.input.value = "ویرایش تازه";
+  await ui.save.events.click();
+  assert.equal(ui.input.value, "ویرایش تازه");
+  assert.equal(ui.nodes.get("export-result").textContent, "");
+  assert.equal(vm.runInContext("state.snapshot.next_action", ui.context), "export");
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ui.context),
+    /manuscript.docx.*Previous copy.*regenerate/);
+});
+
+test("a rejected draft leaves a current export visible", async () => {
+  const ui = harness(async () => { throw { code: "edit_conflict", message: "Reload first." }; });
+  vm.runInContext(`
+    state.snapshot = {status: "exported",
+      export: {format: "docx", relative_path: "manuscript.docx", exists: true, stale: false}};
+    $("export-result").textContent = "manuscript.docx";
+  `, ui.context);
+  ui.input.value = "پیش‌نویس";
+  await ui.save.events.click();
+  assert.equal(ui.input.value, "پیش‌نویس");
+  assert.equal(ui.nodes.get("export-result").textContent, "manuscript.docx");
+  assert.equal(vm.runInContext("state.snapshot.export.stale", ui.context), false);
+});

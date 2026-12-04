@@ -330,7 +330,30 @@ fn write_chapter_artifact(
     artifact: &TranslatedChapter,
     stem: &str,
 ) -> Result<(), ApplicationError> {
-    super::project::atomic_write_json(&chapter_artifact_path(layout, stem), artifact)
+    // The caller already holds the project's translation/edit lock. Stale
+    // must reach disk before the chapter changes, so an interrupted save
+    // never leaves an older publication marked as current.
+    let mut manifest = super::project::load_manifest(layout)?;
+    let previous = if manifest.export.as_ref().is_some_and(|export| !export.stale) {
+        let previous = manifest.clone();
+        if let Some(export) = &mut manifest.export {
+            export.stale = true;
+        }
+        manifest.updated_at = Utc::now();
+        super::project::save_manifest(layout, &manifest)?;
+        Some(previous)
+    } else {
+        None
+    };
+    let written = super::project::atomic_write_json(&chapter_artifact_path(layout, stem), artifact);
+    if written.is_err() {
+        // A failed staged write/rename cannot have replaced the chapter.
+        // If even rollback fails, conservatively keep the export marked old.
+        if let Some(previous) = previous {
+            let _ = super::project::save_manifest(layout, &previous);
+        }
+    }
+    written
 }
 
 fn load_chapter_artifact(
@@ -1890,6 +1913,7 @@ fn export_docx(
         relative_path: relative_path.to_string(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
+        stale: false,
     })
 }
 
@@ -2001,6 +2025,7 @@ fn export_epub(
         relative_path: "manuscript.epub".to_string(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
+        stale: false,
     })
 }
 
@@ -2041,6 +2066,7 @@ fn export_authored_text_epub(
         relative_path: relative_path.into(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
+        stale: false,
     })
 }
 

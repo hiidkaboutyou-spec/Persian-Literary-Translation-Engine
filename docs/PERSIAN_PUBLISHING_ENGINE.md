@@ -61,6 +61,11 @@ DOCX is the primary externally editable office format. The exporter must create 
 
 A DOCX exported by the product should be re-importable without losing the canonical chapter/paragraph identity that the application can reasonably preserve.
 
+Saving a chapter or paragraph revision marks the last exported file as a
+previous copy, without changing that file. Regenerate to include the saved
+edits. Unsaved drafts and rejected conflicting saves do not change the
+export status.
+
 Within one saved paragraph, explicit line breaks (including two consecutive
 breaks for verse/dialogue) and tabs carry through the browser preview and the
 canonical DOCX without creating new paragraphs. DOCX uses native Word text

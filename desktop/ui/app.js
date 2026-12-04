@@ -144,6 +144,27 @@ function snapshotItem(label, value) {
   return item;
 }
 
+function publicationSnapshotValue(record) {
+  if (!record) return "Not created";
+  const label = record.format + " · " + record.relative_path;
+  if (record.exists === false) return label + " · Missing";
+  return record.stale ? label + " · Previous copy; regenerate to include saved edits" : label;
+}
+
+function markPublicationOlder(projectRoot) {
+  if (state.projectRoot !== projectRoot) return;
+  $("export-result").textContent = "";
+  const snapshot = state.snapshot;
+  if (!snapshot?.export || snapshot.export.stale) return;
+  const needsExport = snapshot.status === "exported";
+  renderSnapshot({
+    ...snapshot,
+    status: needsExport ? "ready_to_export" : snapshot.status,
+    next_action: needsExport ? "export" : snapshot.next_action,
+    export: { ...snapshot.export, stale: true },
+  });
+}
+
 function renderSnapshot(snapshot) {
   state.snapshot = snapshot;
   $("current-project").textContent = snapshot ? snapshot.name : "None";
@@ -172,7 +193,7 @@ function renderSnapshot(snapshot) {
         ? snapshot.translation.completed_chapters + "/" + snapshot.translation.total_chapters + " chapters"
         : "Not started"
     ),
-    snapshotItem("Export", snapshot.export ? snapshot.export.format + " · " + snapshot.export.relative_path : "Not created"),
+    snapshotItem("Export", publicationSnapshotValue(snapshot.export)),
   );
 
   const warnings = $("warnings");
@@ -590,6 +611,7 @@ async function saveChapterTitle(editor) {
     });
     recordSavedTitle(editor, title, count);
     if (state.projectRoot === editor.projectRoot) {
+      markPublicationOlder(editor.projectRoot);
       invalidatePilotUi("The chapter title changed. Refresh pilot review before inspecting it again.");
     }
     visibleChapterSave(editor, "Chapter title saved.");
@@ -634,6 +656,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
       recordSavedParagraph(row, new_text, publication_split);
     }
     if (state.projectRoot === editor.projectRoot) {
+      markPublicationOlder(editor.projectRoot);
       invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
     }
     const message = titleDirty
@@ -732,6 +755,7 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
         }
         recordSavedParagraph(row, newText, edit.publication_split);
         if (state.projectRoot === projectRoot) {
+          markPublicationOlder(projectRoot);
           invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
           visibleChapterSave(editorState, refreshed
             ? "Manual revision saved; quality evidence is now stale until reviewed again."
@@ -805,12 +829,15 @@ function renderLiteraryEvidence(evidence) {
       const accept = textNode("button", "Accept suggested revision");
       accept.addEventListener("click", async () => {
         const chapterIndex = Number(artifact.chapter_index);
+        const projectRoot = state.projectRoot;
         await call("accept_literary_review_revision", {
-          projectRoot: state.projectRoot,
+          projectRoot,
           chapterIndex,
           findingId: finding.id,
           reviewer: $("reviewer-name").value.trim() || "desktop-user",
         });
+        if (state.projectRoot !== projectRoot) return;
+        markPublicationOlder(projectRoot);
         invalidatePilotUi("Translation changed. Refresh the pilot review and inspect current text again.");
         showNotice("Suggested paragraph revision accepted. The old review is now stale; re-run review to verify it.");
         const refreshed = await call("get_literary_review", {
@@ -1314,6 +1341,7 @@ $("apply-editor-packet").addEventListener("click", () => withEditorTransfer(asyn
   if (!saved || state.projectRoot !== projectRoot) return;
   // Do not reload or erase a draft that is still in a desktop text box.
   // Existing revision checks prevent saving against its now-stale baseline.
+  markPublicationOlder(projectRoot);
   invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
   const noun = saved.saved_paragraphs === 1 ? "paragraph" : "paragraphs";
   const prefix = `${saved.saved_paragraphs} ${noun} saved in chapter ${saved.chapter_index + 1}.`;
