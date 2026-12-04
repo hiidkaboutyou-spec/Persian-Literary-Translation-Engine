@@ -25,6 +25,12 @@ the selection that started them. Late responses, progress and errors cannot
 replace the newly selected book's workflow or publication details, even
 when reopening the same folder or importing a replacement source.
 
+The selected book also owns the **Intelligence Review**, **Canon**, and
+**History** panels. After changing books or replacing a source, refresh each
+panel to load its new records. If you have an unsaved canon edit, you can
+keep editing instead of discarding it. A decision or canon save already
+submitted still belongs to the original book.
+
 ## Architecture
 
 ```text
