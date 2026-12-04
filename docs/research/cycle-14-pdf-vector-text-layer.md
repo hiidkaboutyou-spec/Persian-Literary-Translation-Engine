@@ -179,6 +179,63 @@ adopting WeasyPrint, bundling a patched dependency, altering the release
 threshold, or making PDF export available. A supported writer still
 needs stable semantic order and accessibility across native readers.
 
+## Run-boundary spacing: a narrower fix, not a passing PDF
+
+A follow-up isolated the last failed sentence in the 9/10 Pango arm.
+It regenerated both continuous paper sizes from the same 29 saved
+edits using the canonical CLI, and changed only the representation of
+the existing mixed paragraph in the disposable PDF. Readers were the
+pinned PDF.js 6.5.438/Chromium 158 fixture reviewer and Poppler 25.03.0.
+The experiment used pikepdf 10.18.3 offline to inspect and write copies,
+not as an engine dependency. The synthetic expected text, other nine
+positives, absent control, and quality thresholds were unchanged.
+
+The browser's text layer exposed the Persian introduction, URL,
+conjunction, email and full stop in their logical **item** order, but
+discarded the blank-glyph text at the run boundaries when copying.
+A5 copied the five items with no separator. ISO B5 also split the email
+onto its own physical line, adding a newline in the clipboard. The
+raw PDF already positioned visible spaces, so this is not evidence that
+the editor dropped spaces or changed a protected token.
+
+| Fixed synthetic variant | A5 full sentence Copy / Find / Poppler layout | B5 full sentence Copy / Find / Poppler layout |
+| --- | --- | --- |
+| 9/10 glyph-mark baseline and no-op stream rewrite | Fail / fail / fail | Fail / fail / fail |
+| Paragraph-level logical `ActualText` alone | Fail / fail / fail | Fail / fail / fail |
+| Wrong-side attachment to the Persian introduction | Fail / fail / fail | Fail / fail / fail |
+| Correctly attached ordinary spaces on adjacent visible Persian glyph codes | Pass / pass / fail | Fail / pass / fail |
+| Same alias with per-run or paragraph replacement text | Pass / pass / fail | Fail / pass / fail |
+| Alias with geometry-only blank advance, or with the existing full stop represented with the email | Pass / pass / fail | Fail / pass / fail |
+
+The result covered two baselines and twenty transformed copies.
+A5 recovered exactly the full logical sentence in trusted clipboard
+and Find while the alias alone rendered pixel-identically across all
+four pages. B5 Find recovered the full sentence but exact Copy still
+included the physical line break. Moving the period's Unicode meaning
+to the neighboring email code while drawing its existing outline
+restored that punctuation position in Poppler, but Poppler still
+added spaces and omitted one at a run boundary. That outline change
+affected 11 A5 and 13 B5 pixels at 115 dpi, all in the period region;
+the other pages were identical. Removing the invisible blanks'
+glyph semantics and preserving only their geometric advance did not
+fix Poppler. Default and raw Poppler output were checked separately for
+the baseline, alias, paragraph and punctuation controls, with no full
+sentence recovered. All ten positive controls are required, so the
+combined gate is still **blocked, 9/10** in both sizes.
+
+This argues for separating text-run spacing, neutral punctuation, and
+wrapped-paragraph semantics in further renderer work, without treating
+one viewer's clipboard as the interchange contract. The experimental
+CID aliases were restricted to known synthetic glyph runs, relying on
+measured font codes and marked-content positions. They are not a
+general PDF transformation or an instruction to rewrite canonical
+Unicode. The [PDF Association's text and order techniques](https://pdfa.org/understanding-pdf-accessibility-techniques/)
+describe replacement text and logical content order; the
+[PDF.js ActualText issue](https://github.com/mozilla/pdf.js/issues/12237)
+helps explain why tagging alone is not a cross-reader solution.
+No dependency was adopted and no PDF, accessibility or release gate
+was relaxed.
+
 ## Office and Typst are not a searchable Persian fallback
 
 Two additional offline paths were tested on the same 29 checked Persian
