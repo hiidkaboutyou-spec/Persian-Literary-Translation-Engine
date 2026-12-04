@@ -92,13 +92,27 @@ function setProjectEnabled(enabled) {
   ].forEach((id) => {
     $(id).disabled = !enabled;
   });
-  $("save-book-preview").disabled = !enabled || state.previewSaving;
-  $("preview-print-profile").disabled = !enabled || state.previewSaving;
+  updateBookPreviewControls(enabled);
   updateEditorTransferButtons(enabled);
   refreshChapterSaveControls();
   $("import-source").disabled = !enabled || !state.sourcePath;
   $("record-pilot-review").disabled = !enabled || !state.pilotTarget;
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
+}
+
+function previewHasPaper(profile) {
+  return profile === "compact-paperback" || profile === "large-reading";
+}
+
+function updateBookPreviewControls(enabled) {
+  const disabled = !enabled || state.previewSaving;
+  const hasPaper = previewHasPaper($("preview-print-profile").value);
+  $("save-book-preview").disabled = disabled;
+  $("preview-print-profile").disabled = disabled;
+  $("preview-font").disabled = disabled;
+  const flow = $("preview-chapter-layout");
+  flow.disabled = disabled || !hasPaper;
+  if (!hasPaper) flow.value = "continuous";
 }
 
 function updateEditorTransferButtons(enabled) {
@@ -1026,15 +1040,21 @@ $("pause-translation").addEventListener("click", async () => {
   showNotice("Pause requested. The runtime will stop at a safe checkpoint.");
 });
 
+$("preview-print-profile").addEventListener("change", () => {
+  updateBookPreviewControls(Boolean(state.projectRoot));
+});
+
 $("save-book-preview").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
   if (!projectRoot || state.previewSaving) return;
-  const profile = $("preview-print-profile").value;
+  const profile = $("preview-print-profile").value || "browser-default";
+  const font = $("preview-font").value || "system";
+  const chapterLayout = previewHasPaper(profile)
+    ? ($("preview-chapter-layout").value || "continuous") : "continuous";
   state.previewSaving = true;
-  $("save-book-preview").disabled = true;
-  $("preview-print-profile").disabled = true;
+  updateBookPreviewControls(true);
   try {
-    const saved = await invoke("save_local_book_preview", { projectRoot, profile });
+    const saved = await invoke("save_local_book_preview", { projectRoot, profile, font, chapterLayout });
     if (saved && state.projectRoot === projectRoot) {
       showNotice("Private HTML preview saved. Open the file locally to view it.");
     }
@@ -1042,8 +1062,7 @@ $("save-book-preview").addEventListener("click", async () => {
     if (state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
   } finally {
     state.previewSaving = false;
-    $("save-book-preview").disabled = !state.projectRoot;
-    $("preview-print-profile").disabled = !state.projectRoot;
+    updateBookPreviewControls(Boolean(state.projectRoot));
   }
 });
 

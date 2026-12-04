@@ -28,19 +28,45 @@ function harness(invoke) {
   return { ctx, element };
 }
 
-test("save sends only the captured project and paper profile, and cancellation is silent", async () => {
+test("save sends only the captured project and fixed preview choices, and cancellation is silent", async () => {
   const calls = [];
   const { element } = harness(async (command, args) => {
     calls.push([command, JSON.parse(JSON.stringify(args))]);
     return false;
   });
   element("preview-print-profile").value = "large-reading";
+  element("preview-font").value = "vazirmatn";
+  element("preview-chapter-layout").value = "print-book";
   await element("save-book-preview").events.click?.();
   assert.deepEqual(calls, [
-    ["save_local_book_preview", { projectRoot: "/project/book", profile: "large-reading" }],
+    ["save_local_book_preview", { projectRoot: "/project/book", profile: "large-reading", font: "vazirmatn", chapterLayout: "print-book" }],
   ]);
   assert.equal(element("notice").textContent, "");
   assert.equal(element("save-book-preview").disabled, false);
+});
+
+test("switching to browser paper resets chapter flow, but keeps the selected font", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const layout = element("preview-chapter-layout");
+  paper.value = "compact-paperback";
+  paper.events.change();
+  assert.equal(layout.disabled, false);
+  layout.value = "print-book";
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(layout.disabled, true);
+  assert.equal(layout.value, "continuous");
+  element("preview-font").value = "vazirmatn";
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls, [
+    ["save_local_book_preview", { projectRoot: "/project/book", profile: "browser-default",
+      font: "vazirmatn", chapterLayout: "continuous" }],
+  ]);
 });
 
 test("in-flight preview cannot open a second dialog or surface a stale success", async () => {
@@ -54,6 +80,8 @@ test("in-flight preview cannot open a second dialog or surface a stale success",
   const button = element("save-book-preview");
   const pending = button.events.click?.();
   assert.equal(button.disabled, true);
+  assert.equal(element("preview-font").disabled, true);
+  assert.equal(element("preview-chapter-layout").disabled, true);
   await button.events.click?.();
   assert.equal(calls.length, 1);
   vm.runInContext('state.projectRoot = "/other/project";', ctx);

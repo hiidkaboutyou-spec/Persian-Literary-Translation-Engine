@@ -2,12 +2,12 @@ use character_engine::CharacterProfile;
 use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
-    ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
-    CheckedChapterTitle, CheckedManualEdit, DecisionAction, HistoryEvent,
-    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
-    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
-    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
-    TranslationRevision, VecEventSink,
+    ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
+    BookPilotAudit, BookPrintProfile, CheckedChapterRevision, CheckedChapterTitle,
+    CheckedManualEdit, DecisionAction, HistoryEvent, LiteraryReviewArtifactView,
+    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
+    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
+    TranslatedChapter, TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -142,20 +142,64 @@ pub enum LocalPreviewProfile {
     LargeReading,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewFont {
+    #[default]
+    System,
+    Vazirmatn,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewChapterLayout {
+    #[default]
+    Continuous,
+    PrintBook,
+}
+
+fn local_book_preview_options(
+    profile: LocalPreviewProfile,
+    font: Option<LocalPreviewFont>,
+    chapter_layout: Option<LocalPreviewChapterLayout>,
+) -> Result<BookHtmlOptions, ApplicationError> {
+    let print_profile = match profile {
+        LocalPreviewProfile::BrowserDefault => None,
+        LocalPreviewProfile::CompactPaperback => Some(BookPrintProfile::CompactPaperback),
+        LocalPreviewProfile::LargeReading => Some(BookPrintProfile::LargeReading),
+    };
+    let chapter_layout = match chapter_layout.unwrap_or_default() {
+        LocalPreviewChapterLayout::Continuous => BookChapterLayout::Continuous,
+        LocalPreviewChapterLayout::PrintBook => BookChapterLayout::PrintBook,
+    };
+    if chapter_layout == BookChapterLayout::PrintBook && print_profile.is_none() {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose A5 or ISO B5 before using the print-book layout.".into(),
+        ));
+    }
+    let font_profile = match font.unwrap_or_default() {
+        LocalPreviewFont::System => BookFontProfile::System,
+        LocalPreviewFont::Vazirmatn => BookFontProfile::Vazirmatn,
+    };
+    Ok(BookHtmlOptions {
+        print_profile,
+        font_profile,
+        chapter_layout,
+    })
+}
+
 #[tauri::command]
 pub async fn save_local_book_preview(
     app: AppHandle,
     project_root: String,
     profile: LocalPreviewProfile,
+    font: Option<LocalPreviewFont>,
+    chapter_layout: Option<LocalPreviewChapterLayout>,
 ) -> CommandResult<bool> {
-    let renderer_profile = match profile {
-        LocalPreviewProfile::BrowserDefault => None,
-        LocalPreviewProfile::CompactPaperback => Some(BookPrintProfile::CompactPaperback),
-        LocalPreviewProfile::LargeReading => Some(BookPrintProfile::LargeReading),
-    };
+    let options = local_book_preview_options(profile, font, chapter_layout).map_err(payload)?;
     let html = blocking(move || {
         let project = load_project(project_root)?;
-        ApplicationService.render_book_preview_html_with_profile(&project, renderer_profile)
+        ApplicationService.render_book_preview_html_with_options(&project, options)
     })
     .await?;
 
@@ -696,6 +740,29 @@ mod tests {
         }
         assert_async(pick_project_folder);
         assert_async(pick_source_file);
+    }
+
+    #[test]
+    fn desktop_typed_preview_options_preserve_default_and_require_paper_for_books() {
+        assert_eq!(
+            local_book_preview_options(LocalPreviewProfile::BrowserDefault, None, None).unwrap(),
+            BookHtmlOptions::default(),
+        );
+        let options = local_book_preview_options(
+            LocalPreviewProfile::LargeReading,
+            Some(LocalPreviewFont::Vazirmatn),
+            Some(LocalPreviewChapterLayout::PrintBook),
+        )
+        .unwrap();
+        assert_eq!(options.print_profile, Some(BookPrintProfile::LargeReading));
+        assert_eq!(options.font_profile, BookFontProfile::Vazirmatn);
+        assert_eq!(options.chapter_layout, BookChapterLayout::PrintBook);
+        assert!(local_book_preview_options(
+            LocalPreviewProfile::BrowserDefault,
+            None,
+            Some(LocalPreviewChapterLayout::PrintBook),
+        )
+        .is_err());
     }
 
     #[test]
