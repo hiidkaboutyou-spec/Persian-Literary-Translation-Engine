@@ -7,6 +7,10 @@ const draft = byId("draft");
 const save = byId("download");
 const discard = byId("discard");
 const status = byId("status");
+const find = byId("find-text");
+const findNext = byId("find-next");
+const findPrevious = byId("find-previous");
+const findResult = byId("find-result");
 const drafts = new Map();
 const normalizeNewlines = (text) => text.replace(/\r\n?/g, "\n");
 const currentIndex = () => Number(picker.value);
@@ -55,7 +59,41 @@ function bundle() {
   };
 }
 
+// Search compares the exact Unicode text in the current view, including
+// unsaved in-memory drafts. It does not normalize Persian or alter the packet.
+function matches() {
+  const needle = find.value.trim();
+  if (!needle) return [];
+  return Array.from(picker.options, option => Number(option.value)).filter(index => {
+    const paragraph = snapshot.paragraphs[index];
+    const translated = drafts.get(paragraph.paragraph_id)?.text ?? paragraph.translated;
+    return paragraph.source.includes(needle) || translated.includes(needle);
+  });
+}
+
+function updateFind() {
+  const hits = matches();
+  findNext.disabled = findPrevious.disabled = !hits.length;
+  const message = !find.value.trim() ? "" : hits.length
+    ? `${format.format(hits.length)} بند پیدا شد.`
+    : "در بندهای این نما نتیجه‌ای پیدا نشد.";
+  if (findResult.textContent !== message) findResult.textContent = message;
+}
+
+function moveToMatch(direction) {
+  const hits = matches();
+  if (!hits.length) return;
+  const current = currentIndex();
+  const next = direction > 0
+    ? hits.find(index => index > current) ?? hits[0]
+    : hits.reverse().find(index => index < current) ?? hits[0];
+  // Only an explicit navigation action can change the active editable target.
+  picker.value = String(next);
+  show();
+}
+
 function refreshControls() {
+  updateFind();
   filter.disabled = !drafts.size;
   discard.disabled = !drafts.has(current().paragraph_id);
   const pending = Array.from(drafts.values());
@@ -79,6 +117,7 @@ function show() {
 if (snapshot.paragraphs.length) {
   picker.disabled = false;
   draft.disabled = false;
+  find.disabled = false;
   redrawPicker(0);
   show();
 } else {
@@ -86,6 +125,15 @@ if (snapshot.paragraphs.length) {
 }
 
 picker.addEventListener("change", show);
+find.addEventListener("input", updateFind);
+find.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) {
+    event.preventDefault();
+    moveToMatch(event.shiftKey ? -1 : 1);
+  }
+});
+findNext.addEventListener("click", () => moveToMatch(1));
+findPrevious.addEventListener("click", () => moveToMatch(-1));
 filter.addEventListener("change", () => {
   redrawPicker(currentIndex());
   show();

@@ -19,6 +19,15 @@
 <label for="paragraph">انتخاب بند</label>
 <select id="paragraph" disabled></select>
 <label class="view-filter"><input type="checkbox" id="dirty-only" disabled> فقط بندهای ویرایش‌شده</label>
+<section class="chapter-find" aria-label="جست‌وجو در فصل">
+<label for="find-text">جست‌وجو در متن مبنا و فارسیِ این فصل</label>
+<div class="find-controls">
+<input type="search" id="find-text" dir="auto" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="find-result" disabled>
+<button type="button" id="find-previous" aria-label="بند منطبق قبلی" disabled>قبلی</button>
+<button type="button" id="find-next" aria-label="بند منطبق بعدی" disabled>بعدی</button>
+</div>
+<p id="find-result" role="status"></p>
+</section>
 <div class="content">
 <section>
 <h2 class="field-title">متن مبنا</h2>
