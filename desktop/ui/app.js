@@ -18,6 +18,7 @@ const state = {
   editorTransferBusy: false,
   chapterEditor: null,
   chapterWritePending: false,
+  chapterNavigationPending: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -101,7 +102,7 @@ function setProjectEnabled(enabled) {
 }
 
 function updateEditorTransferButtons(enabled) {
-  const disabled = !enabled || state.editorTransferBusy || state.chapterWritePending;
+  const disabled = !enabled || state.editorTransferBusy || state.chapterWritePending || state.chapterNavigationPending;
   $("save-editor-file").disabled = disabled;
   $("apply-editor-packet").disabled = disabled;
 }
@@ -380,9 +381,60 @@ function currentChapterEditor(editor) {
 
 function refreshChapterSaveControls() {
   const editor = state.chapterEditor;
-  const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy;
+  const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
+    || state.chapterNavigationPending;
   $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
-  for (const row of editor?.rows || []) row.save.disabled = disabled || row.stale;
+  for (const row of editor?.rows || []) {
+    row.save.disabled = disabled || row.stale;
+    // Keep the text selectable while preventing new edits after consent.
+    row.textarea.readOnly = state.chapterNavigationPending;
+  }
+}
+
+function confirmChapterReplacement(action) {
+  const editor = state.chapterEditor;
+  const count = currentChapterEditor(editor)
+    ? editor.rows.filter(row => row.textarea.value !== row.paragraph.translated).length
+    : 0;
+  if (!count) return true;
+  const dialog = $("discard-editor-drafts");
+  if (typeof dialog.showModal !== "function") {
+    throw new Error("This app could not confirm discarding drafts. Save the edits before continuing.");
+  }
+  $("discard-editor-detail").textContent = count === 1
+    ? `One paragraph has unsaved edits. ${action} will discard those edits.`
+    : `${count} paragraphs have unsaved edits. ${action} will discard those edits.`;
+  dialog.returnValue = "";
+  return new Promise((resolve, reject) => {
+    const onClose = () => resolve(dialog.returnValue === "discard");
+    dialog.addEventListener("close", onClose, { once: true });
+    try {
+      dialog.showModal();
+    } catch (error) {
+      dialog.removeEventListener("close", onClose);
+      reject(error);
+    }
+  });
+}
+
+async function withChapterNavigation(action, navigate) {
+  if (state.chapterNavigationPending) return;
+  if (state.chapterWritePending || state.editorTransferBusy) {
+    showNotice("Wait for the current chapter operation to finish first.", "warning");
+    return;
+  }
+  state.chapterNavigationPending = true;
+  refreshChapterSaveControls();
+  updateEditorTransferButtons(Boolean(state.projectRoot));
+  try {
+    if (await confirmChapterReplacement(action)) await navigate();
+  } catch (error) {
+    showNotice(errorMessage(error), "error");
+  } finally {
+    state.chapterNavigationPending = false;
+    refreshChapterSaveControls();
+    updateEditorTransferButtons(Boolean(state.projectRoot));
+  }
 }
 
 function setChapterWritePending(pending) {
@@ -837,10 +889,10 @@ document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => setView(button.dataset.view));
 });
 
-$("pick-open-root").addEventListener("click", async () => {
-  const root = await call("pick_project_folder");
+$("pick-open-root").addEventListener("click", () => withChapterNavigation("Opening a project", async () => {
+  const root = await invoke("pick_project_folder");
   if (!root) return;
-  const snapshot = await call("open_project", { projectRoot: root });
+  const snapshot = await invoke("open_project", { projectRoot: root });
   state.projectRoot = root;
   clearChapterEditor();
   state.sourcePath = null;
@@ -849,13 +901,13 @@ $("pick-open-root").addEventListener("click", async () => {
   setProjectEnabled(true);
   renderSnapshot(snapshot);
   showNotice("Project opened.");
-});
+}));
 
-$("create-project").addEventListener("click", async () => {
-  const root = await call("pick_project_folder");
+$("create-project").addEventListener("click", () => withChapterNavigation("Creating a project", async () => {
+  const root = await invoke("pick_project_folder");
   if (!root) return;
   const name = $("new-project-name").value.trim() || "Untitled Translation";
-  const snapshot = await call("create_project", {
+  const snapshot = await invoke("create_project", {
     projectRoot: root,
     name,
     sourcePath: null,
@@ -866,7 +918,7 @@ $("create-project").addEventListener("click", async () => {
   setProjectEnabled(true);
   renderSnapshot(snapshot);
   showNotice("Project created.");
-});
+}));
 
 $("refresh-project").addEventListener("click", refreshSnapshot);
 
@@ -878,16 +930,16 @@ $("pick-import-source").addEventListener("click", async () => {
   $("import-source").disabled = false;
 });
 
-$("import-source").addEventListener("click", async () => {
+$("import-source").addEventListener("click", () => withChapterNavigation("Importing a source", async () => {
   if (!state.projectRoot || !state.sourcePath) return;
   const projectRoot = state.projectRoot;
-  const snapshot = await call("import_book", { projectRoot, sourcePath: state.sourcePath });
+  const snapshot = await invoke("import_book", { projectRoot, sourcePath: state.sourcePath });
   if (state.projectRoot !== projectRoot) return;
   clearChapterEditor();
   renderSnapshot(snapshot);
   invalidatePilotUi("Source changed. Complete translation/review, then refresh the pilot workspace.");
   showNotice("Source imported.");
-});
+}));
 
 $("verify-source").addEventListener("click", async () => {
   const status = await call("verify_source", { projectRoot: state.projectRoot });
@@ -999,7 +1051,7 @@ $("save-glossary").addEventListener("click", async () => {
 
 async function withEditorTransfer(action) {
   const projectRoot = state.projectRoot;
-  if (!projectRoot || state.editorTransferBusy || state.chapterWritePending) return;
+  if (!projectRoot || state.editorTransferBusy || state.chapterWritePending || state.chapterNavigationPending) return;
   state.editorTransferBusy = true;
   updateEditorTransferButtons(true);
   refreshChapterSaveControls();
@@ -1041,15 +1093,15 @@ $("apply-editor-packet").addEventListener("click", () => withEditorTransfer(asyn
   }
 }));
 
-$("load-chapter").addEventListener("click", async () => {
+$("load-chapter").addEventListener("click", () => withChapterNavigation("Loading a chapter", async () => {
   const projectRoot = state.projectRoot;
   const epoch = ++state.editorLoadEpoch;
   const chapterIndex = Math.max(0, Number($("editor-chapter-index").value || 1) - 1);
-  const chapter = await call("get_translated_chapter", { projectRoot, chapterIndex });
+  const chapter = await invoke("get_translated_chapter", { projectRoot, chapterIndex });
   if (state.projectRoot === projectRoot && state.editorLoadEpoch === epoch) {
     renderChapter(chapter, null, projectRoot);
   }
-});
+}));
 
 $("run-literary-review").addEventListener("click", async () => {
   const summary = await call("run_literary_review", {
@@ -1111,13 +1163,13 @@ $("record-pilot-review").addEventListener("click", async () => {
   showNotice("Human pilot review recorded in the local append-only ledger.");
 });
 
-$("open-pilot-editor").addEventListener("click", () => {
+$("open-pilot-editor").addEventListener("click", () => withChapterNavigation("Opening the review chapter", async () => {
   if (!state.pilotTarget || !state.pilotChapter) return;
   $("editor-chapter-index").value = state.pilotTarget.target.chapter_index + 1;
   setView("editor");
   state.editorLoadEpoch++;
   renderChapter(state.pilotChapter, state.pilotTarget.target.paragraph_id || null, state.projectRoot);
-});
+}));
 
 $("refresh-history").addEventListener("click", async () => {
   renderHistory(await call("project_history", { projectRoot: state.projectRoot }));
