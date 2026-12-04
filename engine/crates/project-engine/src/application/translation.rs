@@ -1671,25 +1671,29 @@ pub(super) fn load_publication_manuscript(
         ));
     }
     validate_export_readiness(layout, manifest, &manuscript)?;
-    // EPUB inline roles belong to the imported package, even when changing
-    // an XHTML tag does not change the stored chapter text/marker tokens.
-    if manuscript.source.format == DocumentFormat::Epub {
-        let expected = manifest
-            .source
-            .as_ref()
-            .map(|record| record.fingerprint.as_str());
-        let fingerprint = fs::File::open(&manuscript.source.path)
-            .and_then(content_fingerprint_reader)
-            .map_err(|error| {
-                ApplicationError::ExportUnavailable(format!(
-                    "could not verify the stored EPUB: {error}"
-                ))
-            })?;
-        if expected != Some(fingerprint.as_str()) {
-            return Err(ApplicationError::ExportUnavailable(
-                "the stored EPUB no longer matches the imported package; restore its original copy or reimport before publishing".into(),
-            ));
-        }
+    // Metadata, inline roles, and publication structure can change without
+    // changing any translated chapter's text fingerprint. The actual source
+    // copy is part of the publication basis for every format.
+    let stored = if manuscript.source.format == DocumentFormat::Epub {
+        "EPUB"
+    } else {
+        "source file"
+    };
+    let expected = manifest
+        .source
+        .as_ref()
+        .map(|record| record.fingerprint.as_str());
+    let fingerprint = fs::File::open(&manuscript.source.path)
+        .and_then(content_fingerprint_reader)
+        .map_err(|error| {
+            ApplicationError::ExportUnavailable(format!(
+                "could not verify the stored {stored}: {error}"
+            ))
+        })?;
+    if expected != Some(fingerprint.as_str()) {
+        return Err(ApplicationError::ExportUnavailable(format!(
+            "the stored {stored} no longer matches the imported copy; restore its original copy or reimport before publishing"
+        )));
     }
     Ok(manuscript)
 }
