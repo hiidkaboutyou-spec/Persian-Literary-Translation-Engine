@@ -53,6 +53,10 @@ pub struct SourceRecord {
 pub struct AnalysisRecord {
     /// Source fingerprint the deterministic analysis was computed from.
     pub source_fingerprint: String,
+    /// Stable root of chapter/paragraph identity; older records recover it
+    /// from their matching deterministic analysis artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manuscript_id: Option<String>,
     pub schema_version: u32,
     pub analyzer: String,
     pub analyzed_at: DateTime<Utc>,

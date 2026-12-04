@@ -41,7 +41,7 @@ pub use export::{
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,
 };
-pub use parser::{DocumentIngestor, ManuscriptParser};
+pub use parser::{legacy_document_identity, DocumentIngestor, ManuscriptParser};
 pub use pdf::load_pdf_file;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,8 +139,17 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
 }
 
 pub fn ingest_file(path: impl AsRef<Path>) -> Result<Manuscript, DocumentError> {
-    let path = path.as_ref();
-    let result = DocumentIngestor::default().ingest(path);
+    ingest_file_inner(path.as_ref(), None)
+}
+
+/// Read the current file but seed structural IDs from the project's saved
+/// book identity. The identity is never interpreted as a filesystem path.
+pub fn ingest_file_for_book(path: &Path, book_id: &str) -> Result<Manuscript, DocumentError> {
+    ingest_file_inner(path, Some(book_id))
+}
+
+fn ingest_file_inner(path: &Path, book_id: Option<&str>) -> Result<Manuscript, DocumentError> {
+    let result = DocumentIngestor::default().ingest_with_book_id(path, book_id);
 
     // BookForge deliberately reports hostile/decompression preflight failures as
     // InvalidInput. At this public boundary those inputs are corrupted archives,
