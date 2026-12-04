@@ -62,6 +62,16 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
   A changed-and-restored paragraph still makes an older editor stale.
 - Human review decisions remain explicit and automated evidence never becomes approval.
 
+### Narrow windows and keyboard navigation
+
+Below 721 CSS pixels the desktop workbench puts its section shortcuts above
+the content rather than leaving the book editor in a narrow side-by-side
+column. Core controls have larger targets, long source URLs wrap without
+editing their text, and the active section is announced to assistive
+navigation. The progress bar honors the system's reduced-motion preference.
+This improves the bundled workbench; it does not install or publish an iPhone
+web app.
+
 ## Private local book preview
 
 In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
@@ -180,3 +190,11 @@ with one blank line between the two parts of a prose draft. This changes only
 preview/Word paragraph layout; the same source paragraph and history stay
 in the editor. Save the option as part of the checked paragraph revision, or
 uncheck it to rejoin. EPUB source structure is not modified by this option.
+
+### Export an EPUB with the optional Persian font
+
+For plain TXT projects, choose **EPUB with Vazirmatn font** in Publication
+to save `exports/manuscript-vazirmatn.epub`. Both font weights and their
+license travel with the file, with no network fetch. Existing EPUB projects
+keep their original typography and assets with the plain **EPUB** option.
+Readers can still override the publisher font in their app.

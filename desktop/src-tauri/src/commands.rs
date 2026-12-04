@@ -757,6 +757,7 @@ pub enum DesktopPublicationFormat {
     Docx,
     WordContents,
     Epub,
+    EpubVazirmatn,
 }
 
 fn publish(
@@ -771,6 +772,9 @@ fn publish(
             service.export_project_with_word_contents(project, &mut sink)
         }
         DesktopPublicationFormat::Epub => service.export_project_as(project, "epub", &mut sink),
+        DesktopPublicationFormat::EpubVazirmatn => {
+            service.export_project_as(project, "epub-vazirmatn", &mut sink)
+        }
     }
 }
 
@@ -910,11 +914,12 @@ mod tests {
     }
 
     #[test]
-    fn desktop_publication_format_accepts_only_the_three_ui_choices() {
+    fn desktop_publication_format_accepts_only_the_listed_ui_choices() {
         for (wire, expected) in [
             ("docx", DesktopPublicationFormat::Docx),
             ("word-contents", DesktopPublicationFormat::WordContents),
             ("epub", DesktopPublicationFormat::Epub),
+            ("epub-vazirmatn", DesktopPublicationFormat::EpubVazirmatn),
         ] {
             let serialized = serde_json::Value::String(wire.into());
             let actual: DesktopPublicationFormat = serde_json::from_value(serialized).unwrap();

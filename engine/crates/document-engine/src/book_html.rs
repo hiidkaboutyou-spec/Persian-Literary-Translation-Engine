@@ -10,10 +10,11 @@ use crate::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 
-const VAZIRMATN_REGULAR: &[u8] =
+pub(crate) const VAZIRMATN_REGULAR: &[u8] =
     include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Regular.woff2");
-const VAZIRMATN_BOLD: &[u8] = include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Bold.woff2");
-const VAZIRMATN_LICENSE: &str = include_str!("../assets/vazirmatn-nl/OFL.txt");
+pub(crate) const VAZIRMATN_BOLD: &[u8] =
+    include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Bold.woff2");
+pub(crate) const VAZIRMATN_LICENSE: &str = include_str!("../assets/vazirmatn-nl/OFL.txt");
 
 const STYLE: &str = r#"
 html { color: #202020; background: #fff; }

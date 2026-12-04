@@ -16,8 +16,8 @@
           <small>English → Persian</small>
         </div>
       </div>
-      <nav id="nav">
-        <button class="nav-item active" data-view="home">Project</button>
+      <nav id="nav" aria-label="Project sections">
+        <button class="nav-item active" data-view="home" aria-current="page">Project</button>
         <button class="nav-item" data-view="workflow">Workflow</button>
         <button class="nav-item" data-view="review">Intelligence Review</button>
         <button class="nav-item" data-view="canon">Canon</button>
@@ -143,6 +143,7 @@
               <option value="docx">DOCX</option>
               <option value="word-contents">DOCX with table of contents</option>
               <option value="epub">EPUB (EPUB or plain TXT source)</option>
+              <option value="epub-vazirmatn">EPUB with Vazirmatn font (plain TXT source only)</option>
             </select>
             <button id="export-project" class="primary" disabled>Export</button>
             <span id="export-result" class="path-label" aria-live="polite"></span>

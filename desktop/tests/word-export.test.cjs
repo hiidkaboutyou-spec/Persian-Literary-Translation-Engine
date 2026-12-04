@@ -76,3 +76,18 @@ test("export failure does not display prior path or prevent retry", async () => 
   assert.match(element("notice").textContent, /not translated yet/);
   assert.equal(element("export-project").disabled, false);
 });
+
+test("embedded-font EPUB is opt-in and reports its separate export file", async () => {
+  const calls = [];
+  const { element, markup } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    if (command === "open_project") return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
+    return { format: "epub", relative_path: "manuscript-vazirmatn.epub" };
+  });
+  assert.match(markup, /<option value="epub">[^<]+<\/option>\s*<option value="epub-vazirmatn">[^<]+plain TXT source only/);
+  element("export-format").value = "epub-vazirmatn";
+  await element("export-project").events.click();
+  assert.deepEqual(calls[0], ["export_project", { projectRoot: "/project/book", format: "epub-vazirmatn" }]);
+  assert.equal(element("export-result").textContent, "manuscript-vazirmatn.epub");
+  assert.match(element("notice").textContent, /Vazirmatn/);
+});

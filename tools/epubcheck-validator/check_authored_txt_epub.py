@@ -19,7 +19,37 @@ EDITS = ("از کوه می‌رود؛ نشانی https://example.com/rights-safe
          "چراغِ روشن کنار دیوار می‌ماند.")
 
 
-def exercise(binary, tmp):
+FONT_DIR = (Path(__file__).resolve().parents[2] /
+            "engine/crates/document-engine/assets/vazirmatn-nl")
+FONTS = ("Vazirmatn-NL-Regular.woff2", "Vazirmatn-NL-Bold.woff2")
+LICENSE = "META-INF/Vazirmatn-OFL.txt"
+
+
+def verify_fonts(z, package, embedded):
+    manifest = {n.get("href"): n.get("media-type") for n in package.iter(f"{OPF}item")}
+    css = z.read("EPUB/book.css").decode()
+    for filename in FONTS:
+        rel = f"fonts/{filename}"
+        if embedded:
+            require(manifest.get(rel) == "font/woff2", f"missing manifest resource {rel}")
+            require(z.read(f"EPUB/{rel}") == (FONT_DIR / filename).read_bytes(),
+                    f"font bytes changed: {filename}")
+            require(f'url("{rel}")' in css, f"font is not referenced locally: {filename}")
+        else:
+            require(rel not in manifest and f"EPUB/{rel}" not in z.namelist(),
+                    "default reader EPUB unexpectedly includes fonts")
+    if embedded:
+        require(z.read(LICENSE) == (FONT_DIR / "OFL.txt").read_bytes(),
+                "font redistribution lacks the unchanged license")
+        require("bdi[dir=ltr]" in css and "font-family:serif" in css
+                and "font-weight:400" in css and "font-weight:700" in css,
+                "font profile lacks bold/regular or protected LTR fallback")
+    else:
+        require(LICENSE not in z.namelist() and "@font-face" not in css,
+                "default layout no longer uses reader fonts")
+
+
+def exercise(binary, tmp, embedded=False):
     def cli(*args):
         return subprocess.run([str(binary), "project", *map(str, args)], check=True,
                               text=True, capture_output=True).stdout
@@ -50,9 +80,15 @@ def exercise(binary, tmp):
         cli("editor-apply", project, draft)
 
     cli("export", project, "--export-format", "epub")
-    authored = project / "exports/manuscript.epub"
+    plain = project / "exports/manuscript.epub"
+    plain_data = plain.read_bytes()
+    export_format = "epub-vazirmatn" if embedded else "epub"
+    if embedded:
+        cli("export", project, "--export-format", export_format)
+    authored = project / "exports" / ("manuscript-vazirmatn.epub" if embedded else "manuscript.epub")
     data = authored.read_bytes()
-    cli("export", project, "--export-format", "epub")
+    cli("export", project, "--export-format", export_format)
+    require(plain.read_bytes() == plain_data, "the font edition replaced the default EPUB")
     require(authored.read_bytes() == data, "authored EPUB regeneration changed unchanged content")
     assert_valid(authored)
 
@@ -62,6 +98,13 @@ def exercise(binary, tmp):
                 and not mime.extra and z.read(mime) == b"application/epub+zip",
                 "EPUB mimetype entry violates the packaging contract")
         package = ET.fromstring(z.read("EPUB/package.opf"))
+        verify_fonts(z, package, embedded)
+        if embedded:
+            with ZipFile(plain) as original:
+                for name in z.namelist():
+                    if name.startswith("EPUB/chapter-"):
+                        require(original.read(name) == z.read(name),
+                                "the font option edited the chapter document")
         require(package.findtext(f".//{DC}title") == TITLE, "escaped authoring title changed")
         require(package.findtext(f".//{DC}language") == "fa", "missing Persian OPF language")
         spine = package.find(f"{OPF}spine")
@@ -106,6 +149,12 @@ def exercise(binary, tmp):
         require(visible == text, "saved Persian prose changed after application re-import")
     # The fresh import uses the existing BookForge source-aware path. Attribute
     # order can change there; the complete XML trees and preserved CSS cannot.
+    if embedded:
+        attempt = subprocess.run([str(binary), "project", "export", str(reimported),
+                                  "--export-format", export_format], text=True, capture_output=True)
+        require(attempt.returncode != 0 and "plain TXT" in attempt.stderr
+                and not (reimported / "exports/manuscript-vazirmatn.epub").exists(),
+                "an imported EPUB was incorrectly eligible for font injection")
     cli("export", reimported, "--export-format", "epub")
     rebuilt = reimported / "exports/manuscript.epub"
     assert_valid(rebuilt)
@@ -123,7 +172,7 @@ def exercise(binary, tmp):
             require(before == after, f"source-aware re-export changed {name}")
     require(src.read_text(encoding="utf-8") == SOURCE and authored.read_bytes() == data,
             "an imported source was modified")
-    print("Authored TXT EPUB: two exact saved chapters, valid RTL TOC, stable IDs and re-import/re-export.")
+    print(f"Authored TXT EPUB ({export_format}): exact saved chapters, valid RTL TOC, stable IDs and re-import/re-export.")
     print("Synthetic EPUB SHA-256:", hashlib.sha256(data).hexdigest())
 
 
@@ -132,7 +181,11 @@ def main():
     parser.add_argument("literary_engine", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="authored-txt-epub-") as directory:
-        exercise(args.literary_engine.resolve(strict=True), Path(directory))
+        base = Path(directory)
+        for name, embedded in (("reader", False), ("embedded", True)):
+            tmp = base / name
+            tmp.mkdir()
+            exercise(args.literary_engine.resolve(strict=True), tmp, embedded)
 
 
 if __name__ == "__main__":

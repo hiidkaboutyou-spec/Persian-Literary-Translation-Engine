@@ -1770,10 +1770,21 @@ fn export_publication(
     let normalized = format.trim().to_ascii_lowercase();
     let record = match normalized.as_str() {
         "docx" => export_docx(layout, &manifest, &manuscript, with_word_contents)?,
-        "epub" => export_epub(layout, &manifest, &manuscript)?,
+        "epub" => export_epub(
+            layout,
+            &manifest,
+            &manuscript,
+            document_engine::BookFontProfile::System,
+        )?,
+        "epub-vazirmatn" => export_epub(
+            layout,
+            &manifest,
+            &manuscript,
+            document_engine::BookFontProfile::Vazirmatn,
+        )?,
         other => {
             return Err(ApplicationError::ExportUnavailable(format!(
-                "unsupported export format '{other}'; expected docx or epub"
+                "unsupported export format '{other}'; expected docx, epub, or epub-vazirmatn"
             )))
         }
     };
@@ -1909,13 +1920,20 @@ fn export_epub(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    font_profile: document_engine::BookFontProfile,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let source = manifest.source.as_ref().ok_or_else(|| {
         ApplicationError::ExportUnavailable("project has no imported source".to_string())
     })?;
     if source.format.eq_ignore_ascii_case("txt") && manuscript.source.format == DocumentFormat::Txt
     {
-        return export_authored_text_epub(layout, manifest, manuscript);
+        return export_authored_text_epub(layout, manifest, manuscript, font_profile);
+    }
+    if font_profile != document_engine::BookFontProfile::System {
+        return Err(ApplicationError::ExportUnavailable(
+            "the Vazirmatn EPUB edition requires a plain TXT source; use plain EPUB export to preserve an imported package"
+                .into(),
+        ));
     }
     if !source.format.eq_ignore_ascii_case("epub") {
         return Err(ApplicationError::ExportUnavailable(
@@ -2022,6 +2040,7 @@ fn export_authored_text_epub(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    font_profile: document_engine::BookFontProfile,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let progress = load_progress(layout)?.ok_or_else(|| {
         ApplicationError::ExportUnavailable("authored EPUB needs complete saved translation".into())
@@ -2039,14 +2058,18 @@ fn export_authored_text_epub(
     let (book, revision) =
         load_translated_book_ir_for_publication(layout, manuscript, manifest, true)?;
     let modified = revision.map_or(progress.updated_at, |date| date.max(progress.updated_at));
-    let bytes = document_engine::render_persian_book_epub(
+    let bytes = document_engine::render_persian_book_epub_with_font(
         &book,
         &modified.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        font_profile,
     )
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
     })?;
-    let relative_path = "manuscript.epub";
+    let relative_path = match font_profile {
+        document_engine::BookFontProfile::System => "manuscript.epub",
+        document_engine::BookFontProfile::Vazirmatn => "manuscript-vazirmatn.epub",
+    };
     super::project::atomic_write_bytes(&layout.export_dir.join(relative_path), &bytes)?;
     Ok(super::models::ExportRecord {
         format: "epub".into(),

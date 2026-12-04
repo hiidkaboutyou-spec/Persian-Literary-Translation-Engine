@@ -107,6 +107,13 @@ epub`. This is not a layout reconstruction for Markdown, DOCX or PDF, and
 does not replace the original-package EPUB round trip. Plain TXT URLs are
 rendered as literal text, not newly invented links. The acceptance fixture
 runs EPUBCheck and independently re-imports the saved Persian text.
+For TXT projects only, the separate **EPUB with Vazirmatn font** edition
+(`--export-format epub-vazirmatn`) writes `manuscript-vazirmatn.epub`
+without replacing the default file. The edition bundles local, pinned
+Vazirmatn Non-Latin regular and bold WOFF2 faces with the original OFL
+license. Reading remains reflowable, protected Latin strings keep their
+serif fallback, and EPUB readers may override publisher fonts. The
+default EPUB uses reader fonts; an imported EPUB keeps its source package.
 
 Manual prose edits to an imported EPUB keep the source inline structure. A
 source-confirmed XHTML line break also becomes a soft break in the local
