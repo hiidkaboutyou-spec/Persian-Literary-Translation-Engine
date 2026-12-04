@@ -1,0 +1,94 @@
+"""Prove the public CLI writes the same saved credit to HTML, Word, and EPUB."""
+from html.parser import HTMLParser
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+from check_saved_editor_epub import DC, OPF, assert_valid, require
+
+
+SOURCE = "Chapter 1\n\nThe wind came down the ravine.\n\nChapter 2\n\nThe lamp stayed lit by the wall.\n"
+TITLE = "رمانِ تازه & <نمونه>"
+AUTHOR = "شیرین & سامان"
+
+
+class BookPreview(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+        self.field = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self.field = "title"
+        elif tag == "p" and ("class", "author") in attrs:
+            self.field = "author"
+
+    def handle_data(self, data):
+        if self.field:
+            self.values[self.field] = self.values.get(self.field, "") + data
+
+    def handle_endtag(self, tag):
+        if tag in {"title", "p"}:
+            self.field = None
+
+
+def exercise(binary, tmp):
+    def cli(*args):
+        return subprocess.run([str(binary), "project", *map(str, args)], check=True,
+                              text=True, capture_output=True).stdout
+
+    src = tmp / "source.txt"
+    src.write_text(SOURCE, encoding="utf-8")
+    project = tmp / "project"
+    cli("create", project, "--name", "Workspace")
+    cli("import", project, src)
+    cli("analyze", project)
+    cli("translate", project, "--provider", "echo")
+    cli("publication-metadata", project, "--title", TITLE)
+    info = cli("publication-metadata", project, "--author", AUTHOR)
+    require(f"Title: {TITLE}" in info and f"Author credit: {AUTHOR}" in info,
+            "updating one field did not preserve the other")
+    preview = tmp / "book.html"
+    cli("preview-html", project, "--print-profile", "compact-paperback",
+        "--chapter-layout", "print-book", "--output", preview)
+    parser = BookPreview()
+    parser.feed(preview.read_text(encoding="utf-8"))
+    require(parser.values == {"title": TITLE, "author": AUTHOR}, "HTML credit did not match")
+
+    cli("export", project, "--word-contents")
+    word = project / "exports/manuscript-with-contents.docx"
+    with ZipFile(word) as book:
+        props = ET.fromstring(book.read("docProps/core.xml"))
+        require((props.findtext(f"{DC}title"), props.findtext(f"{DC}creator")) == (TITLE, AUTHOR),
+                "Word title or creator did not match")
+        require(b"TOC" in book.read("word/document.xml"), "Word contents disappeared")
+    cli("export", project, "--export-format", "epub")
+    epub = project / "exports/manuscript.epub"
+    data = epub.read_bytes()
+    assert_valid(epub)
+    with ZipFile(epub) as book:
+        metadata = ET.fromstring(book.read("EPUB/package.opf")).find(f"{OPF}metadata")
+        require((metadata.findtext(f"{DC}title"), metadata.findtext(f"{DC}creator")) == (TITLE, AUTHOR),
+                "EPUB title or creator did not match")
+    cli("export", project, "--export-format", "epub")
+    require(epub.read_bytes() == data, "repeat EPUB export did not preserve exact bytes")
+
+    cli("publication-metadata", project, "--title", "", "--author", "")
+    require(epub.read_bytes() == data, "metadata save prematurely overwrote the export")
+    cli("export", project, "--export-format", "epub")
+    assert_valid(epub)
+    with ZipFile(epub) as book:
+        metadata = ET.fromstring(book.read("EPUB/package.opf")).find(f"{OPF}metadata")
+        require(metadata.findtext(f"{DC}title") == "Workspace"
+                and metadata.findtext(f"{DC}creator") is None, "clearing overrides did not restore defaults")
+    require(src.read_text(encoding="utf-8") == SOURCE, "source changed during publication")
+    print("Publication credit: exact edited HTML, DOCX and EPUB; original source unchanged.")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory(prefix="publication-metadata-") as directory:
+        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))

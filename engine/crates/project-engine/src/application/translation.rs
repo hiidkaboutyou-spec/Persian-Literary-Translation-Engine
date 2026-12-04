@@ -1730,7 +1730,7 @@ pub(super) fn render_book_preview_html_with_options(
 ) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
-    let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
+    let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
     document_engine::render_persian_book_html_with_options(&book, options).map_err(|error| {
         ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
     })
@@ -1814,15 +1814,16 @@ fn export_publication(
 fn load_translated_book_ir(
     layout: &ProjectLayout,
     manuscript: &document_engine::Manuscript,
-    title: &str,
+    manifest: &super::models::ProjectFile,
 ) -> Result<document_engine::BookIr, ApplicationError> {
-    load_translated_book_ir_for_publication(layout, manuscript, title, false).map(|(book, _)| book)
+    load_translated_book_ir_for_publication(layout, manuscript, manifest, false)
+        .map(|(book, _)| book)
 }
 
 fn load_translated_book_ir_for_publication(
     layout: &ProjectLayout,
     manuscript: &document_engine::Manuscript,
-    title: &str,
+    manifest: &super::models::ProjectFile,
     require_exact_prose: bool,
 ) -> Result<(document_engine::BookIr, Option<chrono::DateTime<Utc>>), ApplicationError> {
     let mut latest_revision = None;
@@ -1867,7 +1868,18 @@ fn load_translated_book_ir_for_publication(
         }
         artifacts.push(artifact);
     }
-    let translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
+    let metadata = manifest
+        .publication_metadata
+        .as_ref()
+        .filter(|_| manuscript.source.format != DocumentFormat::Epub);
+    let title = metadata
+        .and_then(|m| m.title.as_deref())
+        .unwrap_or(&manifest.name);
+    let mut translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
+    if let Some(author) = metadata.and_then(|m| m.author.as_ref()) {
+        translated.manuscript.book.author = Some(author.clone());
+    }
+    latest_revision = latest_revision.max(metadata.map(|m| m.edited_at));
     document_engine::manuscript_to_book_ir_with_inline_spans(
         &translated.manuscript,
         &translated.strong_spans,
@@ -1885,7 +1897,7 @@ fn export_docx(
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
-    let book = load_translated_book_ir(layout, manuscript, &manifest.name)?;
+    let book = load_translated_book_ir(layout, manuscript, manifest)?;
     let relative_path = if with_contents {
         "manuscript-with-contents.docx"
     } else {
@@ -2048,7 +2060,7 @@ fn export_authored_text_epub(
         ));
     }
     let (book, revision) =
-        load_translated_book_ir_for_publication(layout, manuscript, &manifest.name, true)?;
+        load_translated_book_ir_for_publication(layout, manuscript, manifest, true)?;
     let modified = revision.map_or(progress.updated_at, |date| date.max(progress.updated_at));
     let bytes = document_engine::render_persian_book_epub_with_font(
         &book,

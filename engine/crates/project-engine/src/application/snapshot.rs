@@ -274,6 +274,7 @@ pub fn snapshot(
         canon,
         translation,
         export,
+        publication_metadata: super::publication_metadata::view(&manifest),
         status,
         next_action,
         warnings,

@@ -36,6 +36,7 @@ pub fn export_persian_docx(
     write_docx_package(
         path,
         title,
+        None,
         &document_xml(title, chapters),
         WordLayout::Legacy,
     )
@@ -84,6 +85,7 @@ fn export_canonical_book(
     write_docx_package(
         path,
         &book.title,
+        book.author.as_deref(),
         &book_ir_document_xml(book, &navigation, contents.as_deref()),
         WordLayout::CanonicalBook {
             navigation: &navigation,
@@ -95,6 +97,7 @@ fn export_canonical_book(
 fn write_docx_package(
     path: impl AsRef<Path>,
     title: &str,
+    author: Option<&str>,
     document: &str,
     layout: WordLayout<'_>,
 ) -> Result<(), DocumentError> {
@@ -139,6 +142,7 @@ fn write_docx_package(
         "docProps/core.xml",
         &core_properties(
             title,
+            author,
             matches!(layout, WordLayout::CanonicalBook { .. })
                 && (document.contains("<w:br/>") || document.contains("<w:tab/>")),
         ),
@@ -204,7 +208,7 @@ fn document_relationships() -> &'static str {
 </Relationships>"#
 }
 
-fn core_properties(title: &str, soft_breaks: bool) -> String {
+fn core_properties(title: &str, author: Option<&str>, soft_breaks: bool) -> String {
     let profile = if soft_breaks {
         format!(
             "  <cp:category>{}</cp:category>\n",
@@ -217,10 +221,11 @@ fn core_properties(title: &str, soft_breaks: bool) -> String {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>{}</dc:title>
-  <dc:creator>Persian Literary Translation Engine</dc:creator>
+  <dc:creator>{}</dc:creator>
   <dc:language>fa-IR</dc:language>
 {profile}</cp:coreProperties>"#,
-        escape_xml(title)
+        escape_xml(title),
+        escape_xml(author.unwrap_or("Persian Literary Translation Engine"))
     )
 }
 
@@ -792,7 +797,7 @@ mod tests {
             "<w:p><w:r><w:t>one</w:t><w:br/><w:t>two</w:t><w:br/><w:br/><w:t>three</w:t></w:r></w:p>",
             "</w:body></w:document>",
         );
-        write_docx_package(&path, "Legacy", body, WordLayout::Legacy).unwrap();
+        write_docx_package(&path, "Legacy", None, body, WordLayout::Legacy).unwrap();
         let parsed = crate::ingest_file(&path).unwrap();
         fs::remove_file(path).unwrap();
         let paragraphs: Vec<_> = parsed

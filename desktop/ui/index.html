@@ -128,6 +128,15 @@
 
         <article class="card">
           <h2>Publication</h2>
+          <div class="inline-fields">
+            <label>Book title<input id="publication-title" dir="auto" maxlength="240" disabled></label>
+            <label>Author credit<input id="publication-author" dir="auto" maxlength="240" disabled></label>
+          </div>
+          <div class="button-row">
+            <button id="save-publication-metadata" disabled>Save title and author</button>
+            <button id="reload-publication-metadata" disabled>Reload saved details</button>
+            <span id="publication-metadata-status" class="meta" aria-live="polite"></span>
+          </div>
           <div class="button-row">
             <label for="export-format">Export format</label>
             <select id="export-format" disabled>
@@ -139,7 +148,7 @@
             <button id="export-project" class="primary" disabled>Export</button>
             <span id="export-result" class="path-label" aria-live="polite"></span>
           </div>
-          <p class="meta">Export uses the saved translation, not unsaved editor drafts. In Word, update the entire table after editing titles or pagination.</p>
+          <p class="meta">Export uses the saved translation, not unsaved editor drafts, and the saved book details. In Word, update the entire table after editing titles or pagination.</p>
           <div class="button-row">
             <label for="preview-print-profile">Paper size</label>
             <select id="preview-print-profile" disabled>
@@ -361,7 +370,7 @@
     </main>
   </div>
   <dialog id="discard-editor-drafts" class="editor-draft-dialog" aria-labelledby="discard-editor-title" aria-describedby="discard-editor-detail">
-    <h2 id="discard-editor-title">Unsaved chapter edits</h2>
+    <h2 id="discard-editor-title">Unsaved edits</h2>
     <p id="discard-editor-detail"></p>
     <form method="dialog" class="editor-draft-actions">
       <button value="keep" class="primary" autofocus>Keep editing</button>

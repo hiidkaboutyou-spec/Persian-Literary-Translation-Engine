@@ -14,6 +14,7 @@ mod offline_editor_html;
 pub mod pilot_audit;
 pub mod pilot_review;
 pub mod project;
+pub mod publication_metadata;
 pub mod review;
 pub mod service;
 pub mod snapshot;
@@ -46,6 +47,9 @@ pub use pilot_review::{
     HumanPilotFinding, PilotReviewOutcome, PilotReviewRecord, PilotReviewSubmission,
     PilotReviewSummary, PilotReviewTargetState, ReviewCharSpan, PILOT_REVIEW_LEDGER_SCHEMA_VERSION,
     PILOT_REVIEW_SUMMARY_SCHEMA_VERSION,
+};
+pub use publication_metadata::{
+    CheckedPublicationMetadata, PublicationMetadataBasis, PublicationMetadataView,
 };
 pub use service::{
     silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,

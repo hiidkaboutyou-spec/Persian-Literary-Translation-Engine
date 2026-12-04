@@ -296,6 +296,9 @@ impl ApplicationService {
         )?;
         let mut manifest = load_manifest(&project.layout)?;
         manifest.source = Some(record.clone());
+        if manifest.publication_metadata.take().is_some() {
+            manifest.export = None;
+        }
         manifest.updated_at = Utc::now();
         save_manifest(&project.layout, &manifest)?;
         // The history-forwarding sink records this as `source_imported`; no
@@ -1013,6 +1016,24 @@ impl ApplicationService {
     ) -> Result<String, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "preview-html")?;
         translation_ops::render_book_preview_html_with_options(&project.layout, options)
+    }
+
+    /// Atomically save both publication fields against the exact loaded revision.
+    pub fn save_publication_metadata(
+        &self,
+        project: &Project,
+        edit: super::CheckedPublicationMetadata,
+    ) -> Result<super::PublicationMetadataView, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "publication-metadata")?;
+        let mut manifest = load_manifest(&project.layout)?;
+        if let Some(view) = super::publication_metadata::update(&mut manifest, edit, Utc::now())? {
+            save_manifest(&project.layout, &manifest)?;
+            Ok(view)
+        } else {
+            super::publication_metadata::view(&manifest).ok_or_else(|| {
+                ApplicationError::Internal("publication metadata unexpectedly unavailable".into())
+            })
+        }
     }
 
     pub fn export_project(
