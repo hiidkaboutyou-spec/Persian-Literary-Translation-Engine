@@ -62,6 +62,16 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
   A changed-and-restored paragraph still makes an older editor stale.
 - Human review decisions remain explicit and automated evidence never becomes approval.
 
+### Narrow windows and keyboard navigation
+
+Below 721 CSS pixels the desktop workbench puts its section shortcuts above
+the content rather than leaving the book editor in a narrow side-by-side
+column. Core controls have larger targets, long source URLs wrap without
+editing their text, and the active section is announced to assistive
+navigation. The progress bar honors the system's reduced-motion preference.
+This improves the bundled workbench; it does not install or publish an iPhone
+web app.
+
 ## Private local book preview
 
 In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
