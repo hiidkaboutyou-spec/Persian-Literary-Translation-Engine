@@ -726,16 +726,37 @@ pub fn accept_literary_review_revision(
         .map_err(payload)
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopPublicationFormat {
+    Docx,
+    WordContents,
+    Epub,
+}
+
+fn publish(
+    project: &Project,
+    format: DesktopPublicationFormat,
+) -> Result<project_engine::application::models::ExportRecord, ApplicationError> {
+    let service = ApplicationService;
+    let mut sink = VecEventSink::new();
+    match format {
+        DesktopPublicationFormat::Docx => service.export_project_as(project, "docx", &mut sink),
+        DesktopPublicationFormat::WordContents => {
+            service.export_project_with_word_contents(project, &mut sink)
+        }
+        DesktopPublicationFormat::Epub => service.export_project_as(project, "epub", &mut sink),
+    }
+}
+
 #[tauri::command]
 pub async fn export_project(
     project_root: String,
-    format: String,
+    format: DesktopPublicationFormat,
 ) -> CommandResult<project_engine::application::models::ExportRecord> {
     blocking(move || {
-        let service = ApplicationService;
         let project = load_project(project_root)?;
-        let mut sink = VecEventSink::new();
-        service.export_project_as(&project, &format, &mut sink)
+        publish(&project, format)
     })
     .await
 }
@@ -796,6 +817,23 @@ mod tests {
             Some(LocalPreviewParagraphStyle::FirstLine),
         )
         .is_err());
+    }
+
+    #[test]
+    fn desktop_publication_format_accepts_only_the_three_ui_choices() {
+        for (wire, expected) in [
+            ("docx", DesktopPublicationFormat::Docx),
+            ("word-contents", DesktopPublicationFormat::WordContents),
+            ("epub", DesktopPublicationFormat::Epub),
+        ] {
+            let serialized = serde_json::Value::String(wire.into());
+            let actual: DesktopPublicationFormat = serde_json::from_value(serialized).unwrap();
+            assert_eq!(
+                std::mem::discriminant(&actual),
+                std::mem::discriminant(&expected)
+            );
+        }
+        assert!(serde_json::from_str::<DesktopPublicationFormat>(r#""pdf""#).is_err());
     }
 
     #[test]

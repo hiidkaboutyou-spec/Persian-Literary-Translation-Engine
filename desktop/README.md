@@ -159,3 +159,14 @@ EPUB 3 contents label when it points at the chapter file itself. Custom
 labels, formatted labels, subchapter fragments, and legacy NCX stay as
 they were. This is not a chapter reordering, manuscript renaming or
 fidelity approval tool.
+
+
+### Export a Word file with a table of contents
+
+In **Workflow → Publication**, choose **DOCX with table of contents** and
+select **Export**. This creates `exports/manuscript-with-contents.docx`
+without replacing `exports/manuscript.docx`; plain DOCX is still the default.
+Export uses saved changes only. The contents entries point to real headings.
+After editing titles or changing pagination, update the entire table in Word.
+This button uses the same canonical exporter as CLI `--word-contents`;
+it does not certify native Word rendering or update behavior.
