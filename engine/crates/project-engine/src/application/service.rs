@@ -910,8 +910,25 @@ impl ApplicationService {
         project: &Project,
         profile: Option<super::BookPrintProfile>,
     ) -> Result<String, ApplicationError> {
+        self.render_book_preview_html_with_chapter_layout(
+            project,
+            profile,
+            super::BookChapterLayout::Continuous,
+        )
+    }
+
+    pub fn render_book_preview_html_with_chapter_layout(
+        &self,
+        project: &Project,
+        profile: Option<super::BookPrintProfile>,
+        chapter_layout: super::BookChapterLayout,
+    ) -> Result<String, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "preview-html")?;
-        translation_ops::render_book_preview_html(&project.layout, profile)
+        translation_ops::render_book_preview_html_with_chapter_layout(
+            &project.layout,
+            profile,
+            chapter_layout,
+        )
     }
 
     pub fn export_project(

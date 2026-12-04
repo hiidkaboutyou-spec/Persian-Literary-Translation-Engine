@@ -196,6 +196,15 @@ changes print styling; the on-screen manuscript and default command are
 unchanged. The preview does not record a publication, load external assets,
 or produce a PDF.
 
+To preview a separate title sheet, new pages at top-level chapter headings,
+and Persian page numbers, add `--chapter-layout print-book` with either
+explicit paper profile. Chapter one begins on the second page of the printout;
+the title sheet has no printed number. Nested headings stay in the prose
+flow. Use a renderer that supports CSS page-margin boxes (verified with
+Chromium 158) and disable the browser's own URL/date headers and footers.
+The layout does not select a font, change the on-screen manuscript or save
+settings. Omit the option or use `continuous` for the previous behavior.
+
 The project owns a copy of the imported source (never modified), all artifacts under predictable
 directories, and a `.lock` that prevents two writers. Terminology approvals need an explicit
 translation and relationship approvals need reviewed notes (Phase 14 rule — the CLI supplies
