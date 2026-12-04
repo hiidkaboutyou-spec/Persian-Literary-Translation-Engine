@@ -375,11 +375,17 @@ fn append_run(html: &mut String, run: &InlineRun) {
         );
     }
     html.push('>');
-    run.for_styled_text(|text, strong| {
+    run.for_styled_text(|text, strong, em| {
         if strong {
             html.push_str("<strong>");
         }
+        if em {
+            html.push_str("<em>");
+        }
         escape(html, text);
+        if em {
+            html.push_str("</em>");
+        }
         if strong {
             html.push_str("</strong>");
         }

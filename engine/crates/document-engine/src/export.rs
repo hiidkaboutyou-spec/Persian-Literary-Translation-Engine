@@ -409,6 +409,7 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
         protection: RunProtection::Editable,
         lang: Some(if ltr { "en-US" } else { "fa-IR" }.to_string()),
         strong_spans: Vec::new(),
+        em_spans: Vec::new(),
     }
 }
 
@@ -474,11 +475,12 @@ fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
         ""
     };
     let mut xml = String::new();
-    run.for_styled_text(|text, strong| {
-        let emphasis = if strong { "<w:b/><w:bCs/>" } else { "" };
+    run.for_styled_text(|text, strong, em| {
+        let bold = if strong { "<w:b/><w:bCs/>" } else { "" };
+        let italic = if em { "<w:i/><w:iCs/>" } else { "" };
         let _ = write!(
             xml,
-            "<w:r><w:rPr>{link_style}{emphasis}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            "<w:r><w:rPr>{link_style}{bold}{italic}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
             escape_xml(text)
         );
     });
@@ -663,6 +665,48 @@ mod tests {
             .text
             .contains("می\u{200c}روم به https://example.com؛ تمام."));
         assert!(loaded.text.contains("***"));
+    }
+
+    #[test]
+    fn word_em_keeps_rtl_complex_script_and_one_complete_link_target() {
+        use crate::InlineSpan;
+        let mut persian = InlineRun::persian("ابجد");
+        persian.strong_spans.push(InlineSpan { start: 0, end: 6 });
+        persian.em_spans.push(InlineSpan { start: 2, end: 8 });
+        let mut url = InlineRun::protected_ltr("https://example.com/path", ProtectedKind::Url);
+        url.em_spans.push(InlineSpan { start: 20, end: 24 });
+        let output = temp_docx();
+        let mut book = BookIr::new("book", "نمونه");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p".into(),
+            runs: vec![persian, InlineRun::persian(" "), url],
+        }));
+        export_book_ir_persian_docx(&output, &book).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&output).unwrap()).unwrap();
+        let mut document = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        let mut rels = String::new();
+        zip.by_name("word/_rels/document.xml.rels")
+            .unwrap()
+            .read_to_string(&mut rels)
+            .unwrap();
+        drop(zip);
+        let reread = load_docx_file(&output).unwrap().text;
+        fs::remove_file(output).unwrap();
+        assert!(reread.contains("ابجد https://example.com/path"));
+        assert!(document.contains("<w:b/><w:bCs/><w:i/><w:iCs/><w:rtl/>"));
+        assert!(document.contains("<w:i/><w:iCs/><w:rtl/>"));
+        assert_eq!(document.matches("<w:hyperlink ").count(), 1);
+        assert!(document.contains("<w:i/><w:iCs/><w:rtl w:val=\"0\"/>"));
+        assert!(document.contains(">https://example.com/</w:t>"));
+        assert!(document.contains(">path</w:t>"));
+        assert_eq!(
+            rels.matches("Target=\"https://example.com/path\"").count(),
+            1
+        );
     }
 
     #[test]

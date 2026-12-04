@@ -42,28 +42,47 @@ pub fn visible_epub_publication_text<'a>(source: &str, edited: &'a str) -> Optio
     Some(Cow::Owned(visible))
 }
 
-/// Extract exact visible text and the union of verified strong ranges from
-/// the translated marker positions. Roles only come from the original EPUB.
+/// Extract exact visible text and the union of verified strong ranges.
 pub fn visible_epub_publication_with_strong<'a>(
     source: &str,
     edited: &'a str,
     strong_ids: &[String],
 ) -> Option<(Cow<'a, str>, Vec<crate::StrongSpan>)> {
-    if strong_ids.is_empty() {
-        return visible_epub_publication_text(source, edited).map(|text| (text, Vec::new()));
+    let (text, ranges) = visible_epub_publication_with_emphasis(source, edited, strong_ids, &[])?;
+    Some((text, ranges.strong))
+}
+
+#[derive(Default)]
+pub struct EpubEmphasisRanges {
+    pub strong: Vec<crate::InlineSpan>,
+    pub em: Vec<crate::InlineSpan>,
+}
+
+/// Resolve independently nested strong and em roles at the edited positions.
+/// Transport identities and roles belong to the unchanged imported EPUB.
+pub fn visible_epub_publication_with_emphasis<'a>(
+    source: &str,
+    edited: &'a str,
+    strong_ids: &[String],
+    em_ids: &[String],
+) -> Option<(Cow<'a, str>, EpubEmphasisRanges)> {
+    if strong_ids.is_empty() && em_ids.is_empty() {
+        return visible_epub_publication_text(source, edited)
+            .map(|text| (text, EpubEmphasisRanges::default()));
     }
     if !preserves_epub_paragraph_markers(source, edited) {
         return None;
     }
-    let ids = strong_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::BTreeSet<_>>();
+    let ids = [strong_ids, em_ids].map(|ids| {
+        ids.iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>()
+    });
     let mut visible = String::with_capacity(edited.len());
-    let mut spans = Vec::new();
+    let mut spans = [Vec::new(), Vec::new()];
     let mut stack = Vec::new();
-    let mut active = 0;
-    let mut beginning = 0;
+    let mut active = [0; 2];
+    let mut beginning = [0; 2];
     for part in edited.split_inclusive('>') {
         let Some(start) = part.rfind('<') else {
             visible.push_str(part);
@@ -72,23 +91,30 @@ pub fn visible_epub_publication_with_strong<'a>(
         let token = &part[start..];
         if let Some(open) = parse_paired_marker_open(token) {
             visible.push_str(&part[..start]);
-            let emphatic = ids.contains(open.id.as_str());
-            stack.push(emphatic);
-            if emphatic {
-                if active == 0 {
-                    beginning = visible.len();
+            let styles = [
+                ids[0].contains(open.id.as_str()),
+                ids[1].contains(open.id.as_str()),
+            ];
+            stack.push(styles);
+            for (index, marked) in styles.into_iter().enumerate() {
+                if marked {
+                    if active[index] == 0 {
+                        beginning[index] = visible.len();
+                    }
+                    active[index] += 1;
                 }
-                active += 1;
             }
         } else if parse_marker_close(token).is_some() {
             visible.push_str(&part[..start]);
-            if stack.pop()? {
-                active -= 1;
-                if active == 0 && beginning < visible.len() {
-                    spans.push(crate::StrongSpan {
-                        start: beginning,
-                        end: visible.len(),
-                    });
+            for (index, marked) in stack.pop()?.into_iter().enumerate() {
+                if marked {
+                    active[index] -= 1;
+                    if active[index] == 0 && beginning[index] < visible.len() {
+                        spans[index].push(crate::InlineSpan {
+                            start: beginning[index],
+                            end: visible.len(),
+                        });
+                    }
                 }
             }
         } else if parse_empty_marker(token).is_some() {
@@ -97,7 +123,8 @@ pub fn visible_epub_publication_with_strong<'a>(
             visible.push_str(part);
         }
     }
-    Some((Cow::Owned(visible), spans))
+    let [strong, em] = spans;
+    Some((Cow::Owned(visible), EpubEmphasisRanges { strong, em }))
 }
 
 fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
