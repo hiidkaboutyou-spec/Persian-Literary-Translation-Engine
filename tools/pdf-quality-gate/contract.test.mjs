@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assess, parseFixture, resolveViewerAsset } from "./contract.mjs";
+import { assess, parseFixture, readPrintBoxes, resolveViewerAsset } from "./contract.mjs";
 
 const fixture = {
   version: 1,
@@ -74,4 +74,34 @@ test("viewer requests are limited to first party PDF.js assets and one fixed syn
     assert.equal(resolveViewerAsset(origin,origin+path,"GET"),null,path);
   }
   assert.equal(resolveViewerAsset(origin,origin+"/web/viewer.html","POST"),null);
+});
+
+test("print-book checks paper, bottom-center Persian folios, and actual outline destinations", () => {
+  const shape = parseFixture({...fixture, print_layout: {
+    width_pt:420, height_pt:595, outline:[{title:"کتاب",page:1},{title:"Chapter 1",page:2}],
+  }});
+  const xml = `<page width="420.0" height="594.96">
+    <word xMin="202" yMin="180" xMax="218" yMax="190">۱</word>
+  </page><page width="420.0" height="594.96">
+    <word xMin="208" yMin="560" xMax="212" yMax="579">۲</word>
+    <word xMin="368" yMin="560" xMax="372" yMax="579">۲</word>
+  </page>`;
+  const printBoxes = readPrintBoxes(xml);
+  const resolvedOutline = [{title:"کتاب",page:1},{title:"Chapter 1",page:2}];
+  const result = assess(shape,{...proof,printBoxes,resolvedOutline});
+  assert.equal(result.outcome,"pass");
+  assert.deepEqual(result.structure,{...assess(fixture,proof).structure,
+    printPaper:true, printFolios:true, printDestinations:true});
+  assert.equal(assess(shape,proof).outcome,"blocked", "missing layout evidence is not a pass");
+  const wrongPaper = [{...printBoxes[0],width:498.96},printBoxes[1]];
+  assert.equal(assess(shape,{...proof,printBoxes:wrongPaper,resolvedOutline}).structure.printPaper,false);
+  const wrongPage = [resolvedOutline[0], {title:"Chapter 1",page:1}];
+  assert.equal(assess(shape,{...proof,printBoxes,resolvedOutline:wrongPage}).structure.printDestinations,false);
+  for (const corrupt of [
+    xml.replace('>۲</word>', '>2</word>'),
+    xml.replace('xMin="208"', 'xMin="308"'),
+    xml.replace('yMin="180" xMax="218" yMax="190"', 'yMin="560" xMax="218" yMax="579"'),
+  ]) assert.equal(assess(shape,{...proof,printBoxes:readPrintBoxes(corrupt),resolvedOutline})
+    .structure.printFolios,false);
+  assert.throws(()=>parseFixture({...shape,print_layout:{...shape.print_layout,outline:wrongPage}}));
 });

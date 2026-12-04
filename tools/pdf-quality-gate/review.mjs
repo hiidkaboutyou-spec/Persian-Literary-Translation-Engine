@@ -3,7 +3,7 @@ import { readFile, realpath, mkdtemp, rm } from "node:fs/promises";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { assess, parseFixture, resolveViewerAsset } from "./contract.mjs";
+import { assess, parseFixture, readPrintBoxes, resolveViewerAsset } from "./contract.mjs";
 import { launchChrome } from "./devtools.mjs";
 import { assertNoEgress, localFile } from "./local.mjs";
 
@@ -21,7 +21,7 @@ function poppler(command, args) {
   });
 }
 
-function extract(pdf, expectedPages) {
+function extract(pdf, expectedPages, checkPrintLayout) {
   const info = poppler("pdfinfo", [pdf]);
   const pages = Number(/^Pages:\s*(\d+)$/m.exec(info)?.[1]);
   if (pages !== expectedPages) throw new Error("PDF page count does not match the synthetic fixture");
@@ -33,7 +33,9 @@ function extract(pdf, expectedPages) {
   });
   const extracted = poppler("pdftotext", ["-layout", "-enc", "UTF-8", pdf, "-"]).split("\f");
   if (extracted.at(-1) === "") extracted.pop();
-  return {pages, tagged, fonts, extracted};
+  const printBoxes = checkPrintLayout
+    ? readPrintBoxes(poppler("pdftotext", ["-bbox", "-enc", "UTF-8", pdf, "-"])) : [];
+  return {pages, tagged, fonts, extracted, printBoxes};
 }
 
 async function waitFor(probe, message) {
@@ -109,6 +111,22 @@ async function captureViewer(executable, bundle, pdf, fixture) {
     }
 
     const outline = await evalPage("PDFViewerApplication.pdfDocument.getOutline()");
+    const resolvedOutline = fixture.print_layout ? await evalPage(`(async () => {
+      const pdf = PDFViewerApplication.pdfDocument;
+      const result = [];
+      const visit = async items => {
+        for (const {title,dest,items:children} of items ?? []) {
+          const target = typeof dest === "string" ? await pdf.getDestination(dest) : dest;
+          const ref = target?.[0];
+          const page = typeof ref === "number" ? ref + 1 :
+            (ref ? (await pdf.getPageIndex(ref)) + 1 : null);
+          result.push({title, page});
+          await visit(children);
+        }
+      };
+      await visit(await pdf.getOutline());
+      return result;
+    })()`) : [];
     const clips = [];
     for (let page=1; page<=viewerPages; page++) {
       const layer = `.page[data-page-number="${page}"] .textLayer`;
@@ -174,7 +192,7 @@ async function captureViewer(executable, bundle, pdf, fixture) {
           Array.from({length:${viewerPages}}, (_, i) => lists[i].length);
       })()`), "PDF.js did not finish evaluating find on every synthetic page");
     }
-    return {clips, matches, outlineCount:outlineSize(outline)};
+    return {clips, matches, outlineCount:outlineSize(outline), resolvedOutline};
   } finally {
     chrome.close();
     await rm(work,{recursive:true,force:true}).catch(()=>{});
@@ -191,7 +209,7 @@ async function main(args) {
   const fixture = parseFixture(JSON.parse(await readFile(await localFile(manifest,128 * 1024),"utf8")));
   const pdf = await localFile(file,24 * 1024 * 1024);
   const report = assess(fixture,{
-    ...extract(pdf,fixture.pages), ...await captureViewer(chrome,bundle,pdf,fixture),
+    ...extract(pdf,fixture.pages,fixture.print_layout !== undefined), ...await captureViewer(chrome,bundle,pdf,fixture),
   });
   console.log(JSON.stringify(report,null,2));
   process.exitCode = report.outcome === "pass" ? 0 : 1;
