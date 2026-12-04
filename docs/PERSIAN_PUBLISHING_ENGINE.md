@@ -76,6 +76,14 @@ PDF is a publication/final-render format, not a reliable rich-editing source for
 
 The PDF export should preserve selectable/searchable Persian Unicode text, embedded fonts, correct BiDi shaping, links, bookmarks where practical, and professional book pagination.
 
+### Local preview navigation
+
+A standalone preview with multiple chapters offers a collapsible screen-only
+chapter list. Its links point to stable chapter identities in the same file;
+nested section headings do not appear as chapters. It requires no scripts or
+connection and does not create external links from manuscript text. The list
+does not print or replace the separate Word table of contents.
+
 ## Persian text and typography pipeline
 
 Publishing normalization must be deterministic, configurable, and reviewable. It must not blindly rewrite protected content.
