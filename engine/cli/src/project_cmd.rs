@@ -11,8 +11,9 @@ mod offline_editor;
 use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
-    AdvancedAnalysisSettings, ApplicationService, BookPrintProfile, DecisionAction,
-    LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig, VecEventSink,
+    AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookPrintProfile,
+    DecisionAction, LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig,
+    VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -71,7 +72,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -662,23 +663,47 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] > preview.html";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] > preview.html";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
-    let profile = match args {
-        [_] => None,
-        [_, flag, profile] if flag == "--print-profile" => Some(match profile.as_str() {
-            "compact-paperback" => BookPrintProfile::CompactPaperback,
-            "large-reading" => BookPrintProfile::LargeReading,
-            _ => return Err(format!("unknown print profile; {USAGE}")),
-        }),
-        _ => return Err(USAGE.to_string()),
+    let Some((_, flags)) = args.split_first() else {
+        return Err(USAGE.to_string());
     };
+    let mut profile = None;
+    let mut layout = None;
+    for pair in flags.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(USAGE.to_string());
+        };
+        match flag.as_str() {
+            "--print-profile" if profile.is_none() => {
+                profile = Some(match value.as_str() {
+                    "compact-paperback" => BookPrintProfile::CompactPaperback,
+                    "large-reading" => BookPrintProfile::LargeReading,
+                    _ => return Err(format!("unknown print profile; {USAGE}")),
+                });
+            }
+            "--chapter-layout" if layout.is_none() => {
+                layout = Some(match value.as_str() {
+                    "continuous" => BookChapterLayout::Continuous,
+                    "print-book" => BookChapterLayout::PrintBook,
+                    _ => return Err(format!("unknown chapter layout; {USAGE}")),
+                });
+            }
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    let layout = layout.unwrap_or_default();
+    if layout == BookChapterLayout::PrintBook && profile.is_none() {
+        return Err(format!(
+            "print-book chapter layout requires --print-profile; {USAGE}"
+        ));
+    }
     let dir = project_path(args, true)?;
     let project = open(service, &dir)?;
     let html = service
-        .render_book_preview_html_with_profile(&project, profile)
+        .render_book_preview_html_with_chapter_layout(&project, profile, layout)
         .map_err(|error| format!("preview failed: {error}"))?;
     std::io::stdout()
         .lock()

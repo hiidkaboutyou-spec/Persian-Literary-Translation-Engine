@@ -516,3 +516,86 @@ fn offline_browser_chapter_bundle_rejects_stale_entries_before_saving_any() {
     );
     assert!(!apply(&mirror_blocked).0);
 }
+
+#[test]
+fn print_book_preview_is_opt_in_and_keeps_saved_project_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    write_book(&source);
+    let project = dir.path().join("project");
+    let p = project.to_str().unwrap();
+    for args in [
+        vec!["project", "create", p],
+        vec!["project", "import", p, source.to_str().unwrap()],
+        vec!["project", "analyze", p],
+        vec!["project", "translate", p, "--provider", "echo"],
+    ] {
+        let (ok, out) = run(&args);
+        assert!(ok, "{out}");
+    }
+    let history_path = project.join("history/history.json");
+    let before = std::fs::read(&history_path).unwrap();
+    let (ok, continuous) = run(&[
+        "project",
+        "preview-html",
+        p,
+        "--print-profile",
+        "large-reading",
+    ]);
+    assert!(ok, "{continuous}");
+    let (ok, explicit) = run(&[
+        "project",
+        "preview-html",
+        p,
+        "--chapter-layout",
+        "continuous",
+        "--print-profile",
+        "large-reading",
+    ]);
+    assert!(
+        ok,
+        "existing preview must accept an explicit continuous mode: {explicit}"
+    );
+    assert_eq!(continuous, explicit);
+
+    let (ok, print) = run(&[
+        "project",
+        "preview-html",
+        p,
+        "--chapter-layout",
+        "print-book",
+        "--print-profile",
+        "large-reading",
+    ]);
+    assert!(ok, "{print}");
+    assert_eq!(print.matches("data-print-chapter=\"new-page\"").count(), 3);
+    assert!(print.contains("<header class=\"print-book-cover\">"));
+    assert!(print.contains("counter(page, persian)"));
+    assert!(print.contains("@page:first"));
+    assert!(!continuous.contains("data-print-chapter=\"new-page\""));
+    assert!(print.contains("default-src 'none'"));
+    assert!(!print.contains("<script"));
+    assert_eq!(std::fs::read(&history_path).unwrap(), before);
+
+    let bad_project = dir.path().join("no-project");
+    let missing = bad_project.to_str().unwrap();
+    for flags in [
+        vec!["--chapter-layout", "print-book"],
+        vec!["--chapter-layout", "not-a-layout"],
+        vec![
+            "--chapter-layout",
+            "continuous",
+            "--chapter-layout",
+            "print-book",
+        ],
+        vec!["--chapter-layout"],
+    ] {
+        let mut args = vec!["project", "preview-html", missing];
+        args.extend(flags);
+        let (ok, out) = run(&args);
+        assert!(
+            !ok && !out.contains("no project found") && !out.contains("<!doctype html>"),
+            "{out}"
+        );
+    }
+}

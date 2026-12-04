@@ -165,6 +165,8 @@ pub enum BookIrError {
     MissingId(&'static str),
     DuplicateId(String),
     EmptyInlineRun(String),
+    PrintBookRequiresPaper,
+    PrintBookRequiresTitleAndOpeningChapter,
 }
 
 #[cfg(test)]
