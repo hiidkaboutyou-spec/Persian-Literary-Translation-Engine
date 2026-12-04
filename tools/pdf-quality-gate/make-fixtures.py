@@ -5,8 +5,11 @@ import re
 import subprocess as sp
 import sys
 # Only this built-in fixture flows through the CLI; never accept source manuscripts.
-if len(sys.argv) != 3:
-    raise SystemExit("usage: make-fixtures.py <local literary-engine> <new work directory>")
+comparison = len(sys.argv) == 4 and sys.argv[3] == "--comparison-inputs"
+if len(sys.argv) != 3 and not comparison:
+    raise SystemExit(
+        "usage: make-fixtures.py <local literary-engine> <new work directory> [--comparison-inputs]"
+    )
 exe = str(Path(sys.argv[1]).resolve(strict=True))
 root = Path(sys.argv[2]).resolve()
 root.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -60,6 +63,56 @@ for i,new_texts in enumerate(chapters,1):
           chapter_index=data['chapter_index'],paragraph_id=para['paragraph_id'],
           basis=para['basis'],new_text=new),ensure_ascii=False))
         cli('editor-apply',proj,patch)
+if comparison:
+    # Reread the persisted, checked edits; do not construct alternate renderer
+    # inputs from the expected strings or apply a second text-normalization pass.
+    saved = []
+    for i, expected in enumerate(chapters, 1):
+        fresh = root / f"snapshot-{i}.html"
+        cli("editor-html", proj, i, fresh)
+        data = json.loads(re.search(
+            r'<script id="snapshot" type="application/json">(.*?)</script>',
+            fresh.read_text(encoding="utf-8"), re.S,
+        )[1])
+        actual = [paragraph["translated"] for paragraph in data["paragraphs"]]
+        if actual != expected:
+            raise RuntimeError("comparison draft does not match the saved synthetic chapter")
+        saved.append({"title": data["title"], "paragraphs": actual})
+    write(root / "book.json", json.dumps({
+        "title": "آزمون ساختگی کتاب",
+        "chapters": saved,
+    }, ensure_ascii=False))
+    cli("export", proj, "--word-contents")
+    docs = list(proj.glob("**/manuscript-with-contents.docx"))
+    if len(docs) != 1:
+        raise RuntimeError("expected exactly one canonical synthetic Word export")
+    (root / "synthetic-book.docx").write_bytes(docs[0].read_bytes())
+    # Expectations are fixed independently of the files under review. Reuse
+    # each exact anchor and negative control, changing only page/font metadata.
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "compact-paperback.json").read_text(
+        encoding="utf-8",
+    ))
+    expected_runs = {
+        "docx-a4-libreoffice": (6, 2, {1: 3, 3: 5}, [
+            "NotoSansArabic-Regular", "NotoSansArabic-Bold", "NotoSans-Regular", "NotoSans-Bold",
+        ]),
+        "typst-a5": (4, 3, {1: 1, 3: 3}, ["Vazirmatn-NL-Regular", "Vazirmatn-NL-Bold"]),
+        "typst-iso-b5": (2, 3, {1: 1, 3: 2}, ["Vazirmatn-NL-Regular", "Vazirmatn-NL-Bold"]),
+    }
+    for name in ("typst-a5", "typst-iso-b5"):
+        pages, outline, locations, _ = expected_runs[name]
+        expected_runs[name + "-noto"] = (
+            pages, outline, locations, ["NotoSansArabic-Regular", "NotoSansArabic-Bold"],
+        )
+    for name, (pages, outline, locations, fonts) in expected_runs.items():
+        candidate = dict(
+            fixture, id=name, pages=pages, outline_minimum=outline, fonts=fonts,
+            positive=[dict(anchor, page=locations[anchor["page"]]) for anchor in fixture["positive"]],
+        )
+        write(root / (name + ".json"), json.dumps(candidate, ensure_ascii=False))
+    print("Created comparison inputs from the saved synthetic book; no renderer ran.")
+    raise SystemExit(0)
+
 for profile in ('compact-paperback','large-reading'):
     raw = cli('preview-html',proj,'--print-profile',profile,'--font-profile','vazirmatn')
     if 'dir="rtl"' not in raw or 'font-src data:' not in raw:

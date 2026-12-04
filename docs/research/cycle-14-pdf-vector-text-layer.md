@@ -178,3 +178,87 @@ spacing, line wraps, and cross-reader extraction. It does **not** justify
 adopting WeasyPrint, bundling a patched dependency, altering the release
 threshold, or making PDF export available. A supported writer still
 needs stable semantic order and accessibility across native readers.
+
+## Office and Typst are not a searchable Persian fallback
+
+Two additional offline paths were tested on the same 29 checked Persian
+paragraph edits in the synthetic book. Neither introduced a new runtime
+dependency:
+
+| Input and renderer | Paper / pages | Exact positives |
+| --- | --- | --- |
+| Canonical DOCX with contents → LibreOfficeDev 26.8.0.0.alpha0, tagged and requested PDF/UA-1 | A4 / 6 | 5 of 10 each |
+| Saved chapter text → Typst 0.15.1, tagged defaults, PDF 2.0, and requested PDF/UA-1, with Vazirmatn NL | A5 / 4 and ISO B5 / 2 | 5 of 10 each |
+| Same Typst template with Noto Sans Arabic, tagged defaults | A5 / 4 and ISO B5 / 2 | 5 of 10 each |
+
+Every arm passed measured page count, outline, embedded Unicode font,
+tagging, trusted clipboard acquisition and absent-control checks. In both
+LibreOffice variants Poppler recovered the half-space anchor that PDF.js Copy
+and Find missed. In all Typst variants all three missed that anchor.
+All arms missed the exact kasra, combining marks, whole mixed Persian/Latin
+sentence, and later Persian revision in all three measurements. The original
+DOCX run text retained those characters. Rendered tagged pages were visually
+inspected; looking legible did not prove the same text could be copied.
+PDF/UA conformance was not independently certified.
+
+These are two different layouts, not pagination equivalence to the
+canonical HTML or a supported DOCX-to-PDF workflow. The Typst prototype
+contains only a title, chapter headings, and saved prose; it does not
+preserve the complete publishing structure. No route skipped an exact
+control or promoted an office or typesetting renderer into the engine.
+
+### Repeat the fixed comparison
+
+Generate fresh inputs without requiring the optional HTML font profile:
+
+```bash
+tool=tools/pdf-quality-gate
+work=/tmp/persian-pdf-comparison
+python3 "$tool/make-fixtures.py" /absolute/path/to/literary-engine "$work" --comparison-inputs
+cp "$tool/fixtures/typst-proof.typ" "$work/proof.typ"
+```
+
+The generated JSON manifests keep the original probes and the absent
+control. Expected page/outline/font metadata is fixed for each renderer,
+not inferred from the PDF that is being assessed. A different renderer
+build or font set can legitimately change the page count but is a new
+comparison arm, not a way to relax the established result.
+
+For LibreOffice, use independent disposable profiles and an empty output
+directory. The measured build identifier was
+`2c87e51eeaa2b413ff4ae097b2705eea1995d8e5`. For the second run set
+`PDFUACompliance` instead of `UseTaggedPDF`; see the [official CLI
+filter parameters](https://help.libreoffice.org/latest/en-US/text/shared/guide/pdf_params.html).
+
+```bash
+mkdir "$work/office"
+unshare --user --map-current-user --net "$(command -v soffice)" \
+  "-env:UserInstallation=file://$work/office-profile" --headless \
+  --convert-to 'pdf:writer_pdf_Export:{"UseTaggedPDF":{"type":"boolean","value":"true"},"ExportBookmarks":{"type":"boolean","value":"true"}}' \
+  --outdir "$work/office" "$work/synthetic-book.docx"
+```
+
+For the independent Typesetting arm, use [Typst's 0.15.1 release](https://github.com/typst/typst/releases/tag/v0.15.1)
+(Linux x86_64 musl archive SHA-256
+`a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c`).
+Use local verified Vazirmatn NL 33.003 regular/bold faces; first verify the
+upstream WOFF2 assets and use FontTools plus Brotli to unwrap them as TTF
+locally, without changing glyph coverage. The TTFs produced by this probe
+were SHA-256 `9e1f43a85aa64433c323feb73924d5fd0abc9fa75effc1b3185d406550674903`
+(regular) and `f1865ad4b26455a62361f78591d1a0b203d983c0cbefeb4633e3e9d83d318fea`
+(bold). For the Noto control use the two matching Noto Sans Arabic faces,
+select `--input 'arabic-face=Noto Sans Arabic'`, and use the matching
+`-noto.json` manifest. The Latin face is Typst's bundled Libertinus Serif.
+
+```bash
+profile=a5  # also repeat for iso-b5
+unshare --user --map-current-user --net /verified/typst compile \
+  --ignore-system-fonts --font-path /verified/local-faces --root "$work" \
+  --input profile="$profile" "$work/proof.typ" "$work/typst-$profile.pdf"
+```
+
+Repeat with `--pdf-standard 2.0` and `--pdf-standard ua-1` to separate
+rendered output from requested format conformance. Run the existing
+[actual PDF.js/Poppler reviewer](../../tools/pdf-quality-gate/README.md)
+with the generated paper/renderer JSON manifest for each output. No tool
+installation, executable discovery, or PDF is added to the runtime.
