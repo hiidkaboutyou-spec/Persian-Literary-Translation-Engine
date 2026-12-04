@@ -24,7 +24,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use book_epub::render_persian_book_epub;
+pub use book_epub::{render_persian_book_epub, render_persian_book_epub_with_font};
 pub use book_html::{
     render_persian_book_html, render_persian_book_html_with_chapter_layout,
     render_persian_book_html_with_options, render_persian_book_html_with_print_profile,

@@ -179,3 +179,11 @@ with one blank line between the two parts of a prose draft. This changes only
 preview/Word paragraph layout; the same source paragraph and history stay
 in the editor. Save the option as part of the checked paragraph revision, or
 uncheck it to rejoin. EPUB source structure is not modified by this option.
+
+### Export an EPUB with the optional Persian font
+
+For plain TXT projects, choose **EPUB with Vazirmatn font** in Publication
+to save `exports/manuscript-vazirmatn.epub`. Both font weights and their
+license travel with the file, with no network fetch. Existing EPUB projects
+keep their original typography and assets with the plain **EPUB** option.
+Readers can still override the publisher font in their app.

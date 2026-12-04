@@ -7,8 +7,10 @@ commit `83629f877e8f084cc07b47030b5d3a0ff06c76ec`, in
 Verify all three upstream files with `sha256sum -c SHA256SUMS` from this
 directory (or `shasum -a 256 -c SHA256SUMS` on macOS).
 
-The faces are intended only for the explicit private preview font option.
-They are not installed on the system, fetched at runtime, or added to DOCX,
-EPUB, or PDF output. Protected left-to-right text uses the reader's existing
-system fallback. See [the controlled font probe](../../../../../docs/research/cycle-14-vazirmatn-font-probe.md)
+The faces are used by the explicit private preview font option and the
+optional authored EPUB edition for plain TXT projects. That edition bundles
+both unmodified faces and the original OFL notice; it does not change the
+default EPUB or inject fonts into imported EPUBs. The faces are not installed
+on the system, fetched at runtime, or added to DOCX or PDF. Protected
+left-to-right text retains the reader's serif fallback. See [the controlled font probe](../../../../../docs/research/cycle-14-vazirmatn-font-probe.md)
 for layout evidence and the open exact Persian PDF copy/search gate.

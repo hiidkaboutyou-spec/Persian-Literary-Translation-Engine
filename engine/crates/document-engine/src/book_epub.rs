@@ -1,6 +1,9 @@
 //! Reflowable Persian EPUB authored from canonical, already translated Book IR.
 //! Source-aware EPUB import/rebuild is a separate path and never uses this.
-use crate::{BookBlock, BookIr, DocumentError, HeadingBlock, InlineRun, TextDirection};
+use crate::book_html::{VAZIRMATN_BOLD, VAZIRMATN_LICENSE, VAZIRMATN_REGULAR};
+use crate::{
+    BookBlock, BookFontProfile, BookIr, DocumentError, HeadingBlock, InlineRun, TextDirection,
+};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipWriter};
@@ -9,10 +12,32 @@ const START: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 const XHTML: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="fa" lang="fa" dir="rtl">"#;
 const CSS: &str = "body {text-align:start; line-height:1.75} p {white-space:pre-wrap} .scene-break {text-align:center; margin:1.5em 0}";
 
+const EMBEDDED_CSS: &str = r#"
+@font-face {font-family:"Vazirmatn NL"; src:url("fonts/Vazirmatn-NL-Regular.woff2") format("woff2"); font-weight:400; font-style:normal}
+@font-face {font-family:"Vazirmatn NL"; src:url("fonts/Vazirmatn-NL-Bold.woff2") format("woff2"); font-weight:700; font-style:normal}
+body {font-family:"Vazirmatn NL", serif}
+bdi[dir=ltr] {font-family:serif}
+"#;
+const EMBEDDED_FACES: [(&str, &[u8]); 2] = [
+    ("fonts/Vazirmatn-NL-Regular.woff2", VAZIRMATN_REGULAR),
+    ("fonts/Vazirmatn-NL-Bold.woff2", VAZIRMATN_BOLD),
+];
+const STYLESHEET: &str = r#"<link rel="stylesheet" href="book.css" type="text/css"/>"#;
+
 /// Construct the complete EPUB before the project replaces an export file.
 /// `modified` is the latest persisted book revision time, not the current
 /// export time, so regeneration of the same book is byte reproducible.
 pub fn render_persian_book_epub(book: &BookIr, modified: &str) -> Result<Vec<u8>, DocumentError> {
+    render_persian_book_epub_with_font(book, modified, BookFontProfile::System)
+}
+
+/// Author the same reflowable book with an explicit optional, local font profile.
+pub fn render_persian_book_epub_with_font(
+    book: &BookIr,
+    modified: &str,
+    font_profile: BookFontProfile,
+) -> Result<Vec<u8>, DocumentError> {
+    let embed_font = font_profile == BookFontProfile::Vazirmatn;
     book.validate()
         .map_err(|error| invalid(format!("invalid Book IR: {error:?}")))?;
     let timestamp = modified.as_bytes();
@@ -93,7 +118,28 @@ pub fn render_persian_book_epub(book: &BookIr, modified: &str) -> Result<Vec<u8>
         ),
         CompressionMethod::Deflated,
     )?;
-    entry(&mut zip, "EPUB/book.css", CSS, CompressionMethod::Deflated)?;
+    let css = if embed_font {
+        format!("{CSS}{EMBEDDED_CSS}")
+    } else {
+        CSS.into()
+    };
+    entry(&mut zip, "EPUB/book.css", &css, CompressionMethod::Deflated)?;
+    if embed_font {
+        entry(
+            &mut zip,
+            "META-INF/Vazirmatn-OFL.txt",
+            VAZIRMATN_LICENSE,
+            CompressionMethod::Deflated,
+        )?;
+        for (face, bytes) in EMBEDDED_FACES {
+            entry_bytes(
+                &mut zip,
+                &format!("EPUB/{face}"),
+                bytes,
+                CompressionMethod::Stored,
+            )?;
+        }
+    }
 
     let mut package = format!(
         r#"{START}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="fa"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">urn:literary-engine:book:{}"#,
@@ -113,8 +159,18 @@ pub fn render_persian_book_epub(book: &BookIr, modified: &str) -> Result<Vec<u8>
     }
     write!(package, r#"<meta property="dcterms:modified">{modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="style" href="book.css" media-type="text/css"/>"#).unwrap();
 
+    if embed_font {
+        for (index, (face, _)) in EMBEDDED_FACES.iter().enumerate() {
+            write!(
+                package,
+                r#"<item id="font-{index}" href="{face}" media-type="font/woff2"/>"#
+            )
+            .unwrap();
+        }
+    }
+    let nav_stylesheet = if embed_font { STYLESHEET } else { "" };
     let mut nav = format!(
-        r#"{START}{XHTML}<head><title>فهرست فصل‌ها</title></head><body><nav epub:type="toc" id="toc"><h1>فهرست فصل‌ها</h1><ol>"#
+        r#"{START}{XHTML}<head><title>فهرست فصل‌ها</title>{nav_stylesheet}</head><body><nav epub:type="toc" id="toc"><h1>فهرست فصل‌ها</h1><ol>"#
     );
     let mut spine = String::from(r#"<spine page-progression-direction="rtl">"#);
     for (index, range) in starts.windows(2).enumerate() {
@@ -137,7 +193,9 @@ pub fn render_persian_book_epub(book: &BookIr, modified: &str) -> Result<Vec<u8>
 
         let mut html = format!("{START}{XHTML}<head><title>");
         heading_label(&mut html, heading);
-        html.push_str(r#"</title><link rel="stylesheet" href="book.css" type="text/css"/></head><body><section epub:type="chapter">"#);
+        html.push_str("</title>");
+        html.push_str(STYLESHEET);
+        html.push_str(r#"</head><body><section epub:type="chapter">"#);
         for block in blocks {
             let (tag, runs) = match block {
                 BookBlock::ChapterHeading(h) => (
@@ -283,6 +341,15 @@ fn entry(
     data: &str,
     method: CompressionMethod,
 ) -> Result<(), DocumentError> {
+    entry_bytes(zip, name, data.as_bytes(), method)
+}
+
+fn entry_bytes(
+    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    name: &str,
+    data: &[u8],
+    method: CompressionMethod,
+) -> Result<(), DocumentError> {
     zip.start_file(
         name,
         SimpleFileOptions::default()
@@ -291,7 +358,7 @@ fn entry(
             .unix_permissions(0o644),
     )
     .map_err(DocumentError::Zip)?;
-    zip.write_all(data.as_bytes())?;
+    zip.write_all(data)?;
     Ok(())
 }
 
