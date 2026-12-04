@@ -49,7 +49,7 @@ function setup(invoke) {
   const select = (name, data) => vm.runInContext(
     `state.projectRoot = ${JSON.stringify(name)}; state.projectSelectionEpoch++; renderSnapshot(${JSON.stringify(data)});`, ctx,
   );
-  return { click, element, select, intervals };
+  return { click, element, select, intervals, ctx };
 }
 
 test("late analysis from another book cannot replace the selected book or its publishing details", async () => {
@@ -165,4 +165,80 @@ test("the selected book still receives completion and old polling cannot roll it
   assert.equal(h.element("progress-label").textContent, "completed · 3/3");
   assert.equal(h.element("notice").textContent, "Translation run completed.");
   assert.equal(h.intervals.size, 0);
+});
+
+test("an older status read cannot clear the previous-copy warning from a saved edit", async () => {
+  const request = deferred();
+  const old = {...snapshot("Book A"),status:"exported",
+    export:{format:"docx",relative_path:"old.docx",exists:true,stale:false}};
+  const h = setup(command => {
+    assert.equal(command,"open_project");
+    return request.promise;
+  });
+  h.select("/book-a",old);
+  const reading = h.click("refresh-project");
+  vm.runInContext('markPublicationOlder("/book-a")',h.ctx);
+  assert.equal(vm.runInContext("state.snapshot.export.stale",h.ctx),true);
+  request.resolve(old);
+  await reading;
+  assert.equal(vm.runInContext("state.snapshot.export.stale",h.ctx),true);
+});
+
+test("a late status error does not replace the message from a newer successful refresh", async () => {
+  const older = deferred(), newer = deferred();
+  let requests = 0;
+  const h = setup(command => {
+    assert.equal(command,"open_project");
+    return (++requests === 1 ? older : newer).promise;
+  });
+  h.select("/book-a",snapshot("Book A"));
+  const first = h.click("refresh-project"), second = h.click("refresh-project");
+  newer.resolve(snapshot("Fresh status"));
+  await second;
+  older.reject(new Error("Earlier refresh failed."));
+  await first;
+  assert.equal(h.element("current-project").textContent,"Fresh status");
+  assert.doesNotMatch(h.element("notice").textContent,/Earlier refresh failed/);
+});
+
+test("a fresh explicit export clears a stale warning, despite an older pending read", async () => {
+  const older = deferred(), after = deferred();
+  let reads = 0;
+  const previous = {...snapshot("Book A"),status:"ready_to_export",
+    export:{format:"docx",relative_path:"old.docx",exists:true,stale:true}};
+  const current = {...snapshot("Book A"),status:"exported",
+    export:{format:"docx",relative_path:"fresh.docx",exists:true,stale:false}};
+  const h = setup(command => {
+    if (command === "export_project") return current.export;
+    assert.equal(command,"open_project");
+    return (++reads === 1 ? older : after).promise;
+  });
+  h.select("/book-a",previous);
+  const oldRead = h.click("refresh-project"), exporting = h.click("export-project");
+  await new Promise(setImmediate);
+  after.resolve(current);
+  await exporting;
+  older.resolve(previous);
+  await oldRead;
+  assert.equal(vm.runInContext("state.snapshot.export.stale",h.ctx),false);
+  assert.equal(h.element("export-result").textContent,"fresh.docx");
+});
+
+test("saved changes also supersede an export-status read, keeping the generated file untouched", async () => {
+  const status = deferred();
+  const previous = {...snapshot("Book A"),status:"exported",
+    export:{format:"docx",relative_path:"old.docx",exists:true,stale:false}};
+  const h = setup(command => {
+    if (command === "export_project") return previous.export;
+    assert.equal(command,"open_project");
+    return status.promise;
+  });
+  h.select("/book-a",previous);
+  const exporting = h.click("export-project");
+  await new Promise(setImmediate);
+  vm.runInContext('markPublicationOlder("/book-a")',h.ctx);
+  status.resolve(previous);
+  await exporting;
+  assert.equal(vm.runInContext("state.snapshot.export.stale",h.ctx),true);
+  assert.equal(h.element("export-result").textContent,"");
 });

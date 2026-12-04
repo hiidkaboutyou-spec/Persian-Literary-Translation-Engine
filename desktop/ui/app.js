@@ -25,6 +25,7 @@ const state = {
   publicationMetadata: null,
   publicationMetadataBusy: false,
   projectSelectionEpoch: 0,
+  snapshotRequestEpoch: 0,
   editorTransferBusy: false,
   chapterEditor: null,
   chapterWritePending: false,
@@ -206,6 +207,7 @@ function publicationSnapshotValue(record) {
 
 function markPublicationOlder(projectRoot) {
   if (state.projectRoot !== projectRoot) return;
+  state.snapshotRequestEpoch++;
   $("export-result").textContent = "";
   const snapshot = state.snapshot;
   if (!snapshot?.export || snapshot.export.stale) return;
@@ -219,6 +221,8 @@ function markPublicationOlder(projectRoot) {
 }
 
 function renderSnapshot(snapshot) {
+  // A rendered authoritative snapshot supersedes older pending status reads.
+  state.snapshotRequestEpoch++;
   state.snapshot = snapshot;
   renderPublicationMetadata(snapshot?.publication_metadata ?? null);
   $("current-project").textContent = snapshot ? snapshot.name : "None";
@@ -290,8 +294,22 @@ async function withProjectResponse(command, args, apply, selection = captureProj
   }
 }
 
-function refreshSnapshot(selection = captureProjectSelection()) {
-  return withProjectResponse("open_project", {}, renderSnapshot, selection);
+async function refreshSnapshot(selection = captureProjectSelection(), onError = null) {
+  if (!selection?.current()) return false;
+  const epoch = ++state.snapshotRequestEpoch;
+  const current = () => selection.current() && epoch === state.snapshotRequestEpoch;
+  try {
+    const snapshot = await invoke("open_project", { projectRoot: selection.projectRoot });
+    if (!current()) return false;
+    renderSnapshot(snapshot);
+    return true;
+  } catch (error) {
+    if (current()) {
+      if (onError) onError(error);
+      else showNotice(errorMessage(error), "error");
+    }
+    return false;
+  }
 }
 
 function renderProgress(progress) {
@@ -1500,12 +1518,8 @@ $("export-project").addEventListener("click", async () => {
       "epub-vazirmatn": "EPUB with Vazirmatn font exported.",
     };
     showNotice(editionNotice[format] ?? record.format.toUpperCase() + " export completed.");
-    try {
-      const snapshot = await invoke("open_project", { projectRoot });
-      if (current()) renderSnapshot(snapshot);
-    } catch (error) {
-      if (current()) showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error");
-    }
+    await refreshSnapshot({ projectRoot, current }, (error) =>
+      showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {
     if (current()) showNotice(errorMessage(error), "error");
   } finally {
