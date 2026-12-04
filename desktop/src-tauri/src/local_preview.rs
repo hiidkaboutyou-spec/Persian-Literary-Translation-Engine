@@ -30,7 +30,12 @@ pub(crate) fn write_new(path: &Path, html: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf, time::SystemTime};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::SystemTime,
+    };
 
     struct Scratch(PathBuf);
 
@@ -40,10 +45,26 @@ mod tests {
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("book-preview-save-{}-{time}", std::process::id()));
-            fs::create_dir(&path).unwrap();
-            Self(path)
+            Self::at(time)
+        }
+
+        fn at(time: u128) -> Self {
+            static NEXT_SCRATCH: AtomicUsize = AtomicUsize::new(0);
+            let root = std::env::temp_dir();
+            for _ in 0..32 {
+                // A coarse wall clock can return the same timestamp to parallel tests.
+                let serial = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+                let path = root.join(format!(
+                    "book-preview-save-{}-{time}-{serial}",
+                    std::process::id()
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(err) => panic!("could not create preview test directory: {err}"),
+                }
+            }
+            panic!("could not reserve a unique preview test directory");
         }
     }
 
@@ -51,6 +72,15 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn scratch_directories_are_independent_with_identical_timestamps() {
+        let first = Scratch::at(0);
+        let second = Scratch::at(0);
+        assert_ne!(first.0, second.0);
+        drop(first);
+        assert!(second.0.is_dir());
     }
 
     #[test]
