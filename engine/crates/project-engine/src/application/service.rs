@@ -86,6 +86,22 @@ pub struct CheckedChapterTitle {
     pub reviewer: Option<String>,
 }
 
+/// A mixed chapter save from one rendered snapshot. Both the changed title
+/// and changed paragraphs commit together, or neither does.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterSave {
+    pub title: CheckedChapterTitle,
+    pub prose: CheckedChapterRevision,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct CheckedChapterSaveCommit {
+    pub title_revision_count: usize,
+    pub saved_paragraphs: usize,
+    pub plain_text_refreshed: bool,
+}
+
 impl CheckedChapterTitle {
     fn validate(&self) -> Result<(), ApplicationError> {
         if self.new_title.len() > 2 * 1024
@@ -750,6 +766,56 @@ impl ApplicationService {
         input.validate()?;
         Self::with_manual_edit_lock(project, sink, |sink| {
             translation_ops::apply_chapter_title(&project.layout, input, sink)
+        })
+    }
+
+    /// Commit the changed title and prose against the same snapshot in one
+    /// checkpoint. Derived text failure is reported after the canonical save.
+    pub fn apply_checked_chapter_save(
+        &self,
+        project: &Project,
+        input: &CheckedChapterSave,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<CheckedChapterSaveCommit, ApplicationError> {
+        let title = &input.title;
+        let prose = &input.prose;
+        title.validate()?;
+        prose.validate()?;
+        if title.project_id != prose.project_id
+            || title.chapter_index != prose.chapter_index
+            || title.chapter_id != prose.chapter_id
+            || title.source_fingerprint != prose.source_fingerprint
+            || title.context_fingerprint != prose.context_fingerprint
+            || title.translation_plan_fingerprint != prose.translation_plan_fingerprint
+            || title.reviewer != prose.reviewer
+        {
+            return Err(ApplicationError::EditConflict);
+        }
+        let drafts = prose
+            .edits
+            .iter()
+            .map(|edit| translation_ops::ManualTranslationDraft {
+                paragraph_id: &edit.paragraph_id,
+                new_text: &edit.new_text,
+                reviewer: prose.reviewer.as_deref(),
+                expected_baseline: Some((&edit.expected_text, edit.expected_revision_count)),
+            })
+            .collect::<Vec<_>>();
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let (title_count, commit) = translation_ops::apply_manual_chapter_edits(
+                &project.layout,
+                prose.chapter_index,
+                Some(title),
+                &drafts,
+                sink,
+            )?;
+            let title_revision_count = title_count
+                .ok_or_else(|| ApplicationError::Internal("missing title save receipt".into()))?;
+            Ok(CheckedChapterSaveCommit {
+                title_revision_count,
+                saved_paragraphs: commit.revisions.len(),
+                plain_text_refreshed: commit.plain_text_refreshed,
+            })
         })
     }
 

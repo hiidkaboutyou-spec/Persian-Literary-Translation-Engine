@@ -49,7 +49,7 @@ pub use pilot_review::{
 };
 pub use service::{
     silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,
-    CheckedChapterTitle, CheckedManualEdit, Project,
+    CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit, Project,
 };
 pub use translation::TranslationConfig;
 
