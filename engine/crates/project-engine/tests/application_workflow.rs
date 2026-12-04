@@ -548,6 +548,52 @@ fn application_manual_edit_survives_docx_and_epub_round_trips() {
 }
 
 #[test]
+fn application_keeps_reviewer_soft_breaks_in_preview_and_word_reimport() {
+    const EDITED: &str = "می‌رود.\n\nگفت: «سلام»\thttps://example.com\nپایان.";
+    let service = ApplicationService;
+    let (project, root) = fresh_project("soft-break-roundtrip");
+    import_manuscript(&project, 3);
+    run_analysis(&project);
+    let approved = approve_all_pending(&project);
+    promote(&project, &approved);
+    start_echo_translation(&project, None);
+    let mut sink = silent_sink();
+
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let target = &chapter.paragraphs[0];
+    service
+        .apply_manual_translation_edit(&project, 0, &target.paragraph_id, EDITED, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let saved = service.get_translated_chapter(&reopened, 0).unwrap();
+    assert_eq!(saved.paragraphs[0].paragraph_id, target.paragraph_id);
+    assert_eq!(saved.paragraphs[0].source, target.source);
+    assert_eq!(saved.paragraphs[0].translated, EDITED);
+    assert_eq!(
+        saved.paragraphs[0].revisions.len(),
+        target.revisions.len() + 1
+    );
+    assert_eq!(&saved.paragraphs[1..], &chapter.paragraphs[1..]);
+
+    let html = service.render_book_preview_html(&reopened).unwrap();
+    assert!(html.contains(&format!("data-block-id=\"{}\"", target.paragraph_id)));
+    assert!(html.contains("می‌رود.\n\nگفت: «سلام»\t"));
+    assert!(html.contains("https://example.com"));
+    assert!(html.contains("\nپایان."));
+    let docx = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let parsed =
+        document_engine::ingest_file(reopened.layout.export_dir.join(docx.relative_path)).unwrap();
+    let paragraphs: Vec<_> = parsed
+        .translation_units()
+        .map(|p| p.original_text.as_str())
+        .collect();
+    assert_eq!(paragraphs.iter().filter(|&&text| text == EDITED).count(), 1);
+    assert_eq!(parsed.chapters.len(), 3);
+}
+
+#[test]
 fn application_rejects_stale_manual_edit_without_writing() {
     use project_engine::application::{ApplicationError, CheckedManualEdit};
 

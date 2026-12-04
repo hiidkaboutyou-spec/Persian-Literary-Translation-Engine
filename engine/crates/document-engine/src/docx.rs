@@ -8,6 +8,9 @@ use crate::parser::{base_source, file_stem_title, BlockKind, ParsedBlock, Parsed
 use crate::{load_document, Document, DocumentError};
 
 pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
+pub(crate) const GENERATED_SOFT_BREAKS_PROFILE: &str = "PLTEBookSoftBreaksV1";
+// Built-in parser signal consumed before the manuscript metadata is returned.
+pub(crate) const SOFT_BREAKS_PARSE_FLAG: &str = "_plte_docx_soft_breaks";
 
 pub fn load_docx_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
     let path = path.as_ref();
@@ -68,11 +71,17 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     let language = core
         .as_deref()
         .and_then(|value| extract_element(value, "dc:language"));
+    // External and previously exported DOCX retain their exact historical
+    // parsing behavior so existing source fingerprints do not change.
+    let preserve_docx_soft_breaks = core
+        .as_deref()
+        .and_then(|value| extract_element(value, "cp:category"))
+        .is_some_and(|profile| profile == GENERATED_SOFT_BREAKS_PROFILE);
     let base = base_source(path, DocumentFormat::Docx);
     let mut blocks = Vec::new();
     let mut duplicate_cover = false;
     for (index, paragraph_xml) in collect_elements(&xml, "w:p").into_iter().enumerate() {
-        let text = extract_docx_text(paragraph_xml);
+        let text = extract_docx_text_with_profile(paragraph_xml, preserve_docx_soft_breaks);
         if text.trim().is_empty() {
             continue;
         }
@@ -113,6 +122,9 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     }
     if let Some(value) = &language {
         metadata.insert("language".into(), value.clone());
+    }
+    if preserve_docx_soft_breaks {
+        metadata.insert(SOFT_BREAKS_PARSE_FLAG.into(), String::new());
     }
     Ok(ParsedDocument {
         title,
@@ -233,6 +245,10 @@ fn find_attribute_value(xml: &str, tag: &str, attribute: &str) -> Option<String>
 }
 
 pub(crate) fn extract_docx_text(xml: &str) -> String {
+    extract_docx_text_with_profile(xml, false)
+}
+
+fn extract_docx_text_with_profile(xml: &str, preserve_docx_soft_breaks: bool) -> String {
     let mut output = String::new();
     let mut cursor = 0;
 
@@ -258,7 +274,10 @@ pub(crate) fn extract_docx_text(xml: &str) -> String {
             }
         } else if tag == "w:tab/" || tag == "w:tab /" {
             output.push('\t');
-        } else if tag == "w:br/" || tag == "w:br /" || tag.starts_with("w:br ") {
+        } else if matches!(tag, "w:br/" | "w:br /")
+            || tag.starts_with("w:br ")
+            || (preserve_docx_soft_breaks && matches!(tag, "w:cr/" | "w:cr /"))
+        {
             output.push('\n');
         }
 

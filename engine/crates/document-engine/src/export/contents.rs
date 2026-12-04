@@ -50,8 +50,9 @@ pub(super) fn document_xml(
             bookmark.name
         )
         .expect("writing to a String cannot fail");
+        let mut previous_cr = false;
         for run in &heading.runs {
-            xml.push_str(&directional_run_xml(run, false));
+            xml.push_str(&directional_run_xml(run, false, &mut previous_cr));
         }
         xml.push_str("</w:hyperlink></w:p>");
     }

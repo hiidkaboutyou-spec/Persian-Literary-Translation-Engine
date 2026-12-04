@@ -137,7 +137,11 @@ fn write_docx_package(
     write_part(
         &mut archive,
         "docProps/core.xml",
-        &core_properties(title),
+        &core_properties(
+            title,
+            matches!(layout, WordLayout::CanonicalBook { .. })
+                && (document.contains("<w:br/>") || document.contains("<w:tab/>")),
+        ),
         deflated,
     )?;
     write_part(&mut archive, "word/styles.xml", &styles, deflated)?;
@@ -200,14 +204,22 @@ fn document_relationships() -> &'static str {
 </Relationships>"#
 }
 
-fn core_properties(title: &str) -> String {
+fn core_properties(title: &str, soft_breaks: bool) -> String {
+    let profile = if soft_breaks {
+        format!(
+            "  <cp:category>{}</cp:category>\n",
+            crate::docx::GENERATED_SOFT_BREAKS_PROFILE
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>{}</dc:title>
   <dc:creator>Persian Literary Translation Engine</dc:creator>
   <dc:language>fa-IR</dc:language>
-</cp:coreProperties>"#,
+{profile}</cp:coreProperties>"#,
         escape_xml(title)
     )
 }
@@ -434,12 +446,17 @@ fn navigation_paragraph_xml(
             mark.id, mark.name
         );
     }
+    let mut previous_cr = false;
     for run in runs {
         let relationship = navigation.and_then(|nav| nav.relationship_id(run));
         if let Some(id) = relationship {
             let _ = write!(xml, "<w:hyperlink r:id=\"{id}\">");
         }
-        xml.push_str(&directional_run_xml(run, relationship.is_some()));
+        xml.push_str(&directional_run_xml(
+            run,
+            relationship.is_some(),
+            &mut previous_cr,
+        ));
         if relationship.is_some() {
             xml.push_str("</w:hyperlink>");
         }
@@ -451,7 +468,7 @@ fn navigation_paragraph_xml(
     xml
 }
 
-fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
+fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -> String {
     let ltr = run.direction == TextDirection::Ltr
         || matches!(&run.protection, RunProtection::Protected(_));
     let language = run
@@ -480,11 +497,48 @@ fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
         let italic = if em { "<w:i/><w:iCs/>" } else { "" };
         let _ = write!(
             xml,
-            "<w:r><w:rPr>{link_style}{bold}{italic}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            escape_xml(text)
+            "<w:r><w:rPr>{link_style}{bold}{italic}{properties}</w:rPr>"
         );
+        word_text_elements(&mut xml, text, previous_cr);
+        xml.push_str("</w:r>");
     });
     xml
+}
+
+// Word needs native controls, not literal tabs/newlines in w:t. Treat CRLF
+// as one soft break even if direction or emphasis changes between the bytes.
+fn word_text_elements(xml: &mut String, text: &str, previous_cr: &mut bool) {
+    fn emit_text(xml: &mut String, text: &str) {
+        let _ = write!(
+            xml,
+            "<w:t xml:space=\"preserve\">{}</w:t>",
+            escape_xml(text)
+        );
+    }
+
+    if text.is_empty() {
+        emit_text(xml, text);
+        return;
+    }
+    let mut start = 0;
+    for (offset, marker) in text.match_indices(['\r', '\n', '\t']) {
+        if offset > start {
+            emit_text(xml, &text[start..offset]);
+            *previous_cr = false;
+        }
+        match marker {
+            "\r" => xml.push_str("<w:br/>"),
+            "\n" if !*previous_cr => xml.push_str("<w:br/>"),
+            "\t" => xml.push_str("<w:tab/>"),
+            _ => {}
+        }
+        *previous_cr = marker == "\r";
+        start = offset + 1;
+    }
+    if start < text.len() {
+        emit_text(xml, &text[start..]);
+        *previous_cr = false;
+    }
 }
 
 fn split_paragraphs(text: &str) -> Vec<&str> {
@@ -665,6 +719,87 @@ mod tests {
             .text
             .contains("می\u{200c}روم به https://example.com؛ تمام."));
         assert!(loaded.text.contains("***"));
+    }
+
+    #[test]
+    fn word_soft_breaks_and_tabs_survive_as_one_rtl_paragraph() {
+        use crate::InlineSpan;
+        let path = temp_docx();
+        let mut book = BookIr::new("book", "نمونه");
+        book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+            id: "h".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("فصل یک")],
+        }));
+        let line1 = InlineRun::persian("می‌رود.\r");
+        let mut rest = InlineRun::persian("\n\nگفت: «سلام»\t");
+        rest.em_spans.push(InlineSpan {
+            start: "\n\n".len(),
+            end: rest.text.len() - 1,
+        });
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p".into(),
+            runs: vec![
+                line1,
+                rest,
+                InlineRun::protected_ltr("https://example.com", ProtectedKind::Url),
+                InlineRun::persian("\rپایان & آغاز."),
+            ],
+        }));
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p2".into(),
+            runs: vec![InlineRun::persian("بندِ مستقل.")],
+        }));
+
+        export_book_ir_persian_docx_with_contents(&path, &book).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        drop(zip);
+        let reopened = crate::ingest_file(&path).unwrap();
+        fs::remove_file(path).unwrap();
+
+        assert_eq!(xml.matches("<w:br/>").count(), 3);
+        assert_eq!(xml.matches("<w:tab/>").count(), 1);
+        assert_eq!(xml.matches("<w:hyperlink r:id=").count(), 1);
+        assert!(xml.contains("<w:i/><w:iCs/><w:rtl/>"));
+        for text in xml.split("<w:t ").skip(1) {
+            let (_, text) = text.split_once('>').unwrap();
+            let (literal, _) = text.split_once("</w:t>").unwrap();
+            assert!(!literal.contains(['\r', '\n', '\t']));
+        }
+        let paragraphs: Vec<_> = reopened
+            .translation_units()
+            .map(|p| p.original_text.as_str())
+            .collect();
+        assert_eq!(
+            paragraphs,
+            [
+                "می‌رود.\n\nگفت: «سلام»\thttps://example.com\nپایان & آغاز.",
+                "بندِ مستقل."
+            ]
+        );
+    }
+
+    #[test]
+    fn word_does_not_change_legacy_docx_source_segmentation() {
+        let path = temp_docx();
+        let body = concat!(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+            "<w:p><w:r><w:t>one</w:t><w:br/><w:t>two</w:t><w:br/><w:br/><w:t>three</w:t></w:r></w:p>",
+            "</w:body></w:document>",
+        );
+        write_docx_package(&path, "Legacy", body, WordLayout::Legacy).unwrap();
+        let parsed = crate::ingest_file(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        let paragraphs: Vec<_> = parsed
+            .translation_units()
+            .map(|p| p.original_text.as_str())
+            .collect();
+        assert_eq!(paragraphs, ["one two", "three"]);
     }
 
     #[test]

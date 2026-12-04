@@ -48,6 +48,15 @@ DOCX is the primary externally editable office format. The exporter must create 
 
 A DOCX exported by the product should be re-importable without losing the canonical chapter/paragraph identity that the application can reasonably preserve.
 
+Within one saved paragraph, explicit line breaks (including two consecutive
+breaks for verse/dialogue) and tabs carry through the browser preview and the
+canonical DOCX without creating new paragraphs. DOCX uses native Word text
+controls. New canonical files containing these controls identify their import
+profile so they can be re-imported without changing paragraph segmentation.
+Existing unmarked Word source files retain their original import behavior.
+CRLF and CR use the same line-break semantics as LF. This is not a paragraph
+split command, EPUB layout support for new breaks, or native Word approval.
+
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates
 `exports/manuscript-with-contents.docx` without replacing the plain DOCX.
