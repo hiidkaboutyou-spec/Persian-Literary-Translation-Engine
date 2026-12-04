@@ -51,7 +51,9 @@ A DOCX exported by the product should be re-importable without losing the canoni
 Within one saved paragraph, explicit line breaks (including two consecutive
 breaks for verse/dialogue) and tabs carry through the browser preview and the
 canonical DOCX without creating new paragraphs. DOCX uses native Word text
-controls and structured re-import keeps the content in a single paragraph.
+controls. New canonical files containing these controls identify their import
+profile so they can be re-imported without changing paragraph segmentation.
+Existing unmarked Word source files retain their original import behavior.
 CRLF and CR use the same line-break semantics as LF. This is not a paragraph
 split command, EPUB layout support for new breaks, or native Word approval.
 

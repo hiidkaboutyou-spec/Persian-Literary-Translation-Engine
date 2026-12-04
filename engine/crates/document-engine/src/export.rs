@@ -137,7 +137,11 @@ fn write_docx_package(
     write_part(
         &mut archive,
         "docProps/core.xml",
-        &core_properties(title),
+        &core_properties(
+            title,
+            matches!(layout, WordLayout::CanonicalBook { .. })
+                && (document.contains("<w:br/>") || document.contains("<w:tab/>")),
+        ),
         deflated,
     )?;
     write_part(&mut archive, "word/styles.xml", &styles, deflated)?;
@@ -200,14 +204,22 @@ fn document_relationships() -> &'static str {
 </Relationships>"#
 }
 
-fn core_properties(title: &str) -> String {
+fn core_properties(title: &str, soft_breaks: bool) -> String {
+    let profile = if soft_breaks {
+        format!(
+            "  <cp:category>{}</cp:category>\n",
+            crate::docx::GENERATED_SOFT_BREAKS_PROFILE
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>{}</dc:title>
   <dc:creator>Persian Literary Translation Engine</dc:creator>
   <dc:language>fa-IR</dc:language>
-</cp:coreProperties>"#,
+{profile}</cp:coreProperties>"#,
         escape_xml(title)
     )
 }
@@ -770,6 +782,24 @@ mod tests {
                 "بندِ مستقل."
             ]
         );
+    }
+
+    #[test]
+    fn word_does_not_change_legacy_docx_source_segmentation() {
+        let path = temp_docx();
+        let body = concat!(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+            "<w:p><w:r><w:t>one</w:t><w:br/><w:t>two</w:t><w:br/><w:br/><w:t>three</w:t></w:r></w:p>",
+            "</w:body></w:document>",
+        );
+        write_docx_package(&path, "Legacy", body, WordLayout::Legacy).unwrap();
+        let parsed = crate::ingest_file(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        let paragraphs: Vec<_> = parsed
+            .translation_units()
+            .map(|p| p.original_text.as_str())
+            .collect();
+        assert_eq!(paragraphs, ["one two", "three"]);
     }
 
     #[test]

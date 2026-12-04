@@ -139,9 +139,14 @@ pub fn legacy_document_identity(path: &Path, title: &str) -> String {
 }
 
 fn build_manuscript(
-    parsed: ParsedDocument,
+    mut parsed: ParsedDocument,
     book_id: Option<&str>,
 ) -> Result<Manuscript, DocumentError> {
+    let preserve_docx_soft_breaks = parsed.source.format == DocumentFormat::Docx
+        && parsed
+            .metadata
+            .remove(crate::docx::SOFT_BREAKS_PARSE_FLAG)
+            .is_some();
     let book_id = match book_id {
         None => legacy_document_identity(&parsed.source.path, &parsed.title),
         Some(id)
@@ -242,7 +247,7 @@ fn build_manuscript(
             for block in scene_blocks {
                 // Each DOCX block is already one native w:p. Soft line breaks
                 // inside it are content; even two in a row are not a new block.
-                let texts = if block.source.format == DocumentFormat::Docx {
+                let texts = if preserve_docx_soft_breaks {
                     vec![block.text]
                 } else {
                     split_paragraph_text(&block.text)
