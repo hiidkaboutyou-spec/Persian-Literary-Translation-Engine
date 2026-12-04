@@ -2516,6 +2516,141 @@ fn epub_source_emphasis_follows_saved_persian_prose_without_inventing_formatting
 }
 
 #[test]
+fn checked_chapter_save_rejects_each_half_then_regenerates_both_together() {
+    use project_engine::application::{
+        ApplicationError, CheckedChapterParagraph, CheckedChapterRevision, CheckedChapterSave,
+    };
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-edit-roundtrip.epub");
+    const ORIGINAL: &str = "Shirin watched from the garden. Shirin remembered the promise.";
+    const EDITED: &str = "شیرین از باغ می‌رود و نامه‌ای می‌نویسد.";
+    const TITLE: &str = "فصل نخست: باغِ روشن";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.epub");
+    std::fs::write(&source, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Atomic Book", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    assert!(before.title_source_block_id.is_some());
+    let paragraph = before
+        .paragraphs
+        .iter()
+        .find(|paragraph| paragraph.source == ORIGINAL)
+        .unwrap();
+    let title = checked_title(&service, &project, TITLE);
+    let edit = CheckedChapterParagraph {
+        paragraph_id: paragraph.paragraph_id.clone(),
+        expected_text: paragraph.translated.clone(),
+        expected_revision_count: paragraph.revisions.len(),
+        new_text: EDITED.into(),
+    };
+    let mut draft = CheckedChapterSave {
+        prose: CheckedChapterRevision {
+            project_id: title.project_id.clone(),
+            chapter_index: title.chapter_index,
+            chapter_id: title.chapter_id.clone(),
+            source_fingerprint: title.source_fingerprint.clone(),
+            context_fingerprint: title.context_fingerprint.clone(),
+            translation_plan_fingerprint: title.translation_plan_fingerprint.clone(),
+            reviewer: title.reviewer.clone(),
+            edits: vec![edit],
+        },
+        title,
+    };
+    let before_history = service.history(&project).unwrap().len();
+    let before_html = service.render_book_preview_html(&project).unwrap();
+    let assert_unchanged = || {
+        assert_eq!(service.get_translated_chapter(&project, 0).unwrap(), before);
+        assert_eq!(service.history(&project).unwrap().len(), before_history);
+        assert_eq!(
+            service.render_book_preview_html(&project).unwrap(),
+            before_html
+        );
+    };
+    draft.title.expected_revision_count += 1;
+    assert!(matches!(
+        service.apply_checked_chapter_save(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    assert_unchanged();
+    draft.title.expected_revision_count -= 1;
+
+    draft.prose.edits[0].expected_revision_count += 1;
+    assert!(matches!(
+        service.apply_checked_chapter_save(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    assert_unchanged();
+    draft.prose.edits[0].expected_revision_count -= 1;
+
+    draft.prose.edits[0].new_text = "پیوند <m7>ساختگی</m7>".into();
+    assert!(matches!(
+        service.apply_checked_chapter_save(&project, &draft, &mut sink),
+        Err(ApplicationError::EditStructureConflict)
+    ));
+    assert_unchanged();
+    draft.prose.edits[0].new_text = EDITED.into();
+
+    draft.prose.chapter_id.push('x');
+    assert!(matches!(
+        service.apply_checked_chapter_save(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    assert_unchanged();
+    draft.prose.chapter_id.pop();
+
+    let receipt = service
+        .apply_checked_chapter_save(&project, &draft, &mut sink)
+        .unwrap();
+    assert_eq!(receipt.title_revision_count, 1);
+    assert_eq!(receipt.saved_paragraphs, 1);
+    assert!(receipt.plain_text_refreshed);
+    assert_eq!(service.history(&project).unwrap().len(), before_history + 2);
+    assert!(matches!(
+        service.apply_checked_chapter_save(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    assert_eq!(service.history(&project).unwrap().len(), before_history + 2);
+
+    let project = ApplicationService::open_project(&root).unwrap();
+    let after = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(after.chapter_id, before.chapter_id);
+    assert_eq!(after.title, before.title);
+    assert_eq!(after.translated_title.as_deref(), Some(TITLE));
+    assert!(after.quality_stale);
+    let after_text = after
+        .paragraphs
+        .iter()
+        .find(|p| p.paragraph_id == paragraph.paragraph_id)
+        .unwrap();
+    assert_eq!(after_text.translated, EDITED);
+    assert_eq!(after_text.source, ORIGINAL);
+    let html = service.render_book_preview_html(&project).unwrap();
+    assert!(html.contains(TITLE) && html.contains(EDITED));
+    for format in ["docx", "epub"] {
+        let artifact = service
+            .export_project_as(&project, format, &mut sink)
+            .unwrap();
+        let exported =
+            document_engine::ingest_file(project.layout.export_dir.join(artifact.relative_path))
+                .unwrap();
+        assert_eq!(exported.chapters[0].title, TITLE, "{format}");
+        assert!(
+            exported
+                .translation_units()
+                .any(|paragraph| paragraph.original_text == EDITED),
+            "{format}"
+        );
+    }
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}
+
+#[test]
 fn epub_source_breaks_survive_saved_prose_in_preview_word_and_epub() {
     const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-break-roundtrip.epub");
     const EDITED: &str = "<m1>می‌رود.<r2/><r3/>گفت: «سلام».<r4/> پایان.</m1>";
