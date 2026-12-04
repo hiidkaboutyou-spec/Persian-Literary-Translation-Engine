@@ -13,6 +13,7 @@ function harness(invoke) {
       append(...children) { this.children.push(...children); },
       replaceChildren(...children) { this.children = children; },
       addEventListener(event, callback) { this.events[event] = callback; },
+      focus() { this.focused = true; },
     };
   }
   const nodes = new Map();
@@ -28,10 +29,10 @@ function harness(invoke) {
     window: { __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {} },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8"), context);
-  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix"}]}] }, null, "/project/a");', context);
+  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix", previous: "نسخهٔ پیشین می‌رسد", new: "بازبینی"}]}] }, null, "/project/a");', context);
   vm.runInContext("$('editor-chapter-index').value = '9'", context);
-  const [, input, save] = nodes.get("paragraph-editor").children[0].children;
-  return { context, nodes, input, save };
+  const [, input, save, restore] = nodes.get("paragraph-editor").children[0].children;
+  return { context, nodes, input, save, restore };
 }
 
 test("a save is bound to the rendered chapter and the submitted text", async () => {
@@ -257,4 +258,90 @@ test("unsaved title alone blocks chapter navigation until confirmed", async () =
   await pending;
   assert.equal(title.value,"عنوانِ ذخیره‌نشده");
   assert.deepEqual(calls,[]);
+});
+
+test("loading the previous text changes only the draft until a checked save", async () => {
+  const calls = [];
+  const {input, save, restore, nodes} = harness(async (name, args) => { calls.push({name, args}); });
+  assert.equal(restore.hidden, false);
+  assert.equal(restore.disabled, false);
+  restore.events.click();
+  assert.equal(input.value, "نسخهٔ پیشین می‌رسد");
+  assert.equal(input.focused, true);
+  assert.match(nodes.get("notice").textContent, /nothing was saved/i);
+  assert.equal(restore.disabled, true);
+  assert.deepEqual(calls, []);
+
+  await save.events.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "apply_manual_edit");
+  assert.equal(calls[0].args.expectedText, "بازبینی");
+  assert.equal(calls[0].args.expectedRevisionCount, 1);
+  assert.equal(calls[0].args.newText, "نسخهٔ پیشین می‌رسد");
+  assert.equal(restore.disabled, false);
+  restore.events.click();
+  assert.equal(input.value, "بازبینی");
+  assert.equal(calls.length, 1);
+});
+
+test("restoring cannot overwrite a draft or act from a different project", () => {
+  const {context, input, restore} = harness(() => assert.fail("draft loading must not invoke IPC"));
+  input.value = "ویرایشِ باز من";
+  input.events.input();
+  assert.equal(restore.disabled, true);
+  restore.events.click();
+  assert.equal(input.value, "ویرایشِ باز من");
+  input.value = "بازبینی";
+  input.events.input();
+  assert.equal(restore.disabled, false);
+  vm.runInContext('state.projectRoot = "/project/b"', context);
+  restore.events.click();
+  assert.equal(input.value, "بازبینی");
+});
+
+test("the first batch save makes its prior text available without overwriting newer typing", async () => {
+  let complete;
+  const {rows, batch} = batchHarness(() => new Promise(resolve => { complete = resolve; }));
+  const [input, , restore] = rows[0];
+  assert.equal(restore.hidden, true);
+  input.value = "ذخیرهٔ اول";
+  const pending = batch.events.click();
+  assert.equal(restore.disabled, true);
+  input.value = "پیش‌نویس دوم";
+  complete({saved_paragraphs:1, plain_text_refreshed:true});
+  await pending;
+  assert.equal(restore.hidden, false);
+  assert.equal(restore.disabled, true);
+  restore.events.click();
+  assert.equal(input.value, "پیش‌نویس دوم");
+  input.value = "ذخیرهٔ اول";
+  input.events.input();
+  assert.equal(restore.disabled, false);
+  restore.events.click();
+  assert.equal(input.value, "اول");
+});
+
+test("a stale write leaves the loaded previous-version draft untouched", async () => {
+  const {input, save, restore} = harness(async () => {
+    throw {code:"edit_conflict", message:"Reload before saving."};
+  });
+  restore.events.click();
+  await save.events.click();
+  assert.equal(input.value, "نسخهٔ پیشین می‌رسد");
+  assert.equal(restore.disabled, true);
+  restore.events.click();
+  assert.equal(input.value, "نسخهٔ پیشین می‌رسد");
+});
+
+test("history that does not match the saved text cannot offer a restore", () => {
+  const {context, nodes} = harness(() => assert.fail("rendering history must not invoke IPC"));
+  vm.runInContext(
+    'renderChapter({chapter_index:3,title:"Test",style_profile:"literary",paragraphs:[{paragraph_id:"stable-id",source:"Original",translated:"کنونی",revisions:[{previous:"قبلی",new:"متن ناهماهنگ"}]}]},null,"/project/a");',
+    context,
+  );
+  const [, input, , restore] = nodes.get("paragraph-editor").children[0].children;
+  assert.equal(restore.hidden, true);
+  assert.equal(restore.disabled, true);
+  restore.events.click();
+  assert.equal(input.value, "کنونی");
 });

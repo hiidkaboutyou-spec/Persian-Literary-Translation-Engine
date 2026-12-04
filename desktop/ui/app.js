@@ -394,6 +394,24 @@ function currentChapterEditor(editor) {
   return editor != null && state.chapterEditor === editor && state.projectRoot === editor.projectRoot;
 }
 
+function canLoadPreviousDraft(editor, row) {
+  return currentChapterEditor(editor) && !state.chapterWritePending && !state.editorTransferBusy
+    && !state.chapterNavigationPending && !editor.batchStale && !row.stale
+    && row.previousText != null && row.previousText !== row.paragraph.translated
+    && row.textarea.value === row.paragraph.translated;
+}
+
+function refreshPreviousDraftControl(editor, row) {
+  row.restore.hidden = row.previousText == null || row.previousText === row.paragraph.translated;
+  row.restore.disabled = !canLoadPreviousDraft(editor, row);
+}
+
+function recordSavedParagraph(row, newText) {
+  row.previousText = row.paragraph.translated.trim() ? row.paragraph.translated : null;
+  row.paragraph.translated = newText;
+  row.revisionCount++;
+}
+
 function refreshChapterSaveControls() {
   const editor = state.chapterEditor;
   const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
@@ -404,6 +422,7 @@ function refreshChapterSaveControls() {
   $("save-chapter-title").disabled = disabled || !editor?.projectId || editor.titleStale;
   for (const row of editor?.rows || []) {
     row.save.disabled = disabled || row.stale;
+    refreshPreviousDraftControl(editor, row);
     // Keep the text selectable while preventing new edits after consent.
     row.textarea.readOnly = state.chapterNavigationPending;
   }
@@ -546,8 +565,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
       },
     });
     for (const {row, new_text} of drafts) {
-      row.paragraph.translated = new_text;
-      row.revisionCount++;
+      recordSavedParagraph(row, new_text);
     }
     if (state.projectRoot === editor.projectRoot) {
       invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
@@ -586,8 +604,26 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     textarea.dir = "rtl";
     textarea.value = paragraph.translated;
     const save = textNode("button", "Save revision");
-    const row = {paragraph, textarea, save, revisionCount: paragraph.revisions.length, stale: false};
+    const restore = textNode("button", "Load previous version as draft");
+    restore.type = "button";
+    restore.title = "Available when the paragraph has no unsaved changes";
+    const savedRevision = paragraph.revisions.at(-1);
+    const previousText = savedRevision?.new === paragraph.translated
+      && typeof savedRevision.previous === "string" && savedRevision.previous.trim()
+      ? savedRevision.previous : null;
+    const row = {
+      paragraph, textarea, save, restore, previousText,
+      revisionCount: paragraph.revisions.length, stale: false,
+    };
     editorState.rows.push(row);
+    textarea.addEventListener("input", () => refreshPreviousDraftControl(editorState, row));
+    restore.addEventListener("click", () => {
+      if (!block.isConnected || !canLoadPreviousDraft(editorState, row)) return;
+      textarea.value = row.previousText;
+      refreshPreviousDraftControl(editorState, row);
+      textarea.focus();
+      visibleChapterSave(editorState, "Previous version loaded as a draft. Nothing was saved.", "info");
+    });
     save.addEventListener("click", async () => {
       if (save.disabled || !block.isConnected || !currentChapterEditor(editorState)) return;
       const expectedText = paragraph.translated;
@@ -607,8 +643,7 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
           newText,
           reviewer: $("reviewer-name").value.trim() || "desktop-user",
         });
-        paragraph.translated = newText;
-        row.revisionCount++;
+        recordSavedParagraph(row, newText);
         if (state.projectRoot === projectRoot) {
           invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
           visibleChapterSave(editorState, "Manual revision saved; quality evidence is now stale until reviewed again.");
@@ -621,7 +656,7 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
         setChapterWritePending(false);
       }
     });
-    block.append(textarea, save);
+    block.append(textarea, save, restore);
     editor.append(block);
     if (paragraph.paragraph_id === focusParagraphId) {
       window.requestAnimationFrame(() => block.scrollIntoView({ block: "center" }));
