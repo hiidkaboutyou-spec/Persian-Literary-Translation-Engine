@@ -5,9 +5,9 @@ use project_engine::application::{
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
     BookParagraphStyle, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
     CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit,
-    DecisionAction, HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary,
-    LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission,
-    PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary, TranslatedChapter,
+    DecisionAction, EditorChapterSnapshot, HistoryEvent, LiteraryReviewArtifactView,
+    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
+    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
     TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
@@ -564,42 +564,52 @@ pub fn get_progress(project_root: String) -> CommandResult<TranslationProgress> 
 }
 
 #[tauri::command]
-pub fn get_translated_chapter(
+pub async fn get_translated_chapter(
     project_root: String,
     chapter_index: usize,
-) -> CommandResult<TranslatedChapter> {
-    let project = load_project(project_root).map_err(payload)?;
-    ApplicationService
-        .get_translated_chapter(&project, chapter_index)
-        .map_err(payload)
+) -> CommandResult<EditorChapterSnapshot> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.get_editor_chapter_snapshot(&project, chapter_index)
+    })
+    .await
 }
 
-#[tauri::command]
-pub fn apply_manual_edit(
-    project_root: String,
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualEditInput {
     chapter_index: usize,
     paragraph_id: String,
     expected_text: String,
     expected_revision_count: usize,
     new_text: String,
     reviewer: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apply_manual_edit(
+    project_root: String,
+    generation: String,
+    input: ManualEditInput,
 ) -> CommandResult<TranslationRevision> {
-    let project = load_project(project_root).map_err(payload)?;
-    let mut sink = VecEventSink::new();
-    ApplicationService
-        .apply_manual_translation_edit_checked(
+    blocking(move || {
+        let project = load_project(project_root)?;
+        let mut sink = VecEventSink::new();
+        ApplicationService.apply_manual_translation_edit_checked_from_generation(
             &project,
             CheckedManualEdit {
-                chapter_index,
-                paragraph_id: &paragraph_id,
-                expected_text: &expected_text,
-                expected_revision_count,
-                new_text: &new_text,
-                reviewer: reviewer.as_deref(),
+                chapter_index: input.chapter_index,
+                paragraph_id: &input.paragraph_id,
+                expected_text: &input.expected_text,
+                expected_revision_count: input.expected_revision_count,
+                new_text: &input.new_text,
+                reviewer: input.reviewer.as_deref(),
             },
+            &generation,
             &mut sink,
         )
-        .map_err(payload)
+    })
+    .await
 }
 
 #[derive(serde::Serialize)]
@@ -611,13 +621,18 @@ pub struct ChapterSaveReceipt {
 #[tauri::command]
 pub async fn apply_chapter_revisions(
     project_root: String,
+    generation: String,
     input: CheckedChapterRevision,
 ) -> CommandResult<ChapterSaveReceipt> {
     blocking(move || {
         let project = load_project(project_root)?;
         let mut sink = VecEventSink::new();
-        let saved =
-            ApplicationService.apply_checked_chapter_revision(&project, &input, &mut sink)?;
+        let saved = ApplicationService.apply_checked_chapter_revision_from_generation(
+            &project,
+            &input,
+            &generation,
+            &mut sink,
+        )?;
         Ok(ChapterSaveReceipt {
             saved_paragraphs: saved.revisions.len(),
             plain_text_refreshed: saved.plain_text_refreshed,
@@ -629,12 +644,18 @@ pub async fn apply_chapter_revisions(
 #[tauri::command]
 pub async fn apply_chapter_save(
     project_root: String,
+    generation: String,
     input: CheckedChapterSave,
 ) -> CommandResult<CheckedChapterSaveCommit> {
     blocking(move || {
         let project = load_project(project_root)?;
         let mut sink = VecEventSink::new();
-        ApplicationService.apply_checked_chapter_save(&project, &input, &mut sink)
+        ApplicationService.apply_checked_chapter_save_from_generation(
+            &project,
+            &input,
+            &generation,
+            &mut sink,
+        )
     })
     .await
 }
@@ -642,12 +663,18 @@ pub async fn apply_chapter_save(
 #[tauri::command]
 pub async fn apply_chapter_title_revision(
     project_root: String,
+    generation: String,
     input: CheckedChapterTitle,
 ) -> CommandResult<usize> {
     blocking(move || {
         let project = load_project(project_root)?;
         let mut sink = VecEventSink::new();
-        ApplicationService.apply_checked_chapter_title(&project, &input, &mut sink)
+        ApplicationService.apply_checked_chapter_title_from_generation(
+            &project,
+            &input,
+            &generation,
+            &mut sink,
+        )
     })
     .await
 }

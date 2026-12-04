@@ -61,7 +61,8 @@ Before a saved title or paragraph edit, the editor verifies the complete
 imported source and current translation plan. A re-import can invalidate
 an old edit even if its chapter text has not changed. The editor keeps
 the draft on rejection; reload a chapter translated for the current source
-before saving it. Re-importing a changed file with the same filename keeps
+before saving it. A desktop window also keeps the source and run it opened.
+An older draft cannot save into a new run merely because its prose is identical. Re-importing a changed file with the same filename keeps
 the previously imported bytes and points the project at a separate
 copy. Re-importing identical bytes reuses the saved copy. After re-importing
 a revision of the same manuscript, run analysis again and explicitly start

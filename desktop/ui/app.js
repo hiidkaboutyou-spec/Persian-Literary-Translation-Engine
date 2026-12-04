@@ -719,6 +719,7 @@ async function saveChapterTitle(editor) {
   try {
     const count = await invoke("apply_chapter_title_revision", {
       projectRoot: editor.projectRoot,
+      generation: editor.chapter.generation,
       input: titleChange(editor, title),
     });
     recordSavedTitle(editor, title, count);
@@ -760,6 +761,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
     };
     const saved = await invoke(titleDirty ? "apply_chapter_save" : "apply_chapter_revisions", {
       projectRoot: editor.projectRoot,
+      generation: editor.chapter.generation,
       input: titleDirty ? { title: titleChange(editor, title), prose } : prose,
     });
     if (titleDirty) recordSavedTitle(editor, title, saved.title_revision_count);
@@ -849,18 +851,22 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
         if (edit.publication_split !== undefined) {
           const receipt = await invoke("apply_chapter_revisions", {
             projectRoot,
+            generation: editorState.chapter.generation,
             input: {...chapterSaveIdentity(editorState), edits: [edit]},
           });
           refreshed = receipt.plain_text_refreshed;
         } else {
           await invoke("apply_manual_edit", {
             projectRoot,
-            chapterIndex: chapter.chapter_index,
-            paragraphId: paragraph.paragraph_id,
-            expectedText,
-            expectedRevisionCount: row.revisionCount,
-            newText,
-            reviewer: $("reviewer-name").value.trim() || "desktop-user",
+            generation: editorState.chapter.generation,
+            input: {
+              chapterIndex: chapter.chapter_index,
+              paragraphId: paragraph.paragraph_id,
+              expectedText,
+              expectedRevisionCount: row.revisionCount,
+              newText,
+              reviewer: $("reviewer-name").value.trim() || "desktop-user",
+            },
           });
         }
         recordSavedParagraph(row, newText, edit.publication_split);

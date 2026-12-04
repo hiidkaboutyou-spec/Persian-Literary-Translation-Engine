@@ -1315,6 +1315,56 @@ pub(super) fn apply_manual_translation_edit_with_expected(
         .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
 }
 
+/// A compare-and-save token, not a credential. Changes to source import,
+/// active run or plan invalidate old windows even when chapter prose is equal.
+pub(super) fn editor_generation(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+) -> Result<String, ApplicationError> {
+    let manifest = super::project::load_manifest(layout)?;
+    let source = manifest
+        .source
+        .as_ref()
+        .ok_or(ApplicationError::NoCheckpoint)?;
+    let progress = load_progress(layout)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if progress.project_id != manifest.project_id
+        || progress.source_fingerprint != source.fingerprint
+        || progress.translation_plan_fingerprint.is_empty()
+    {
+        return Err(ApplicationError::EditBasisConflict(
+            "Translate the chapter for the current source before editing it.",
+        ));
+    }
+    let bytes = serde_json::to_vec(&(
+        "desktop-editor-generation/v1",
+        &manifest.project_id,
+        &source.fingerprint,
+        &source.imported_at,
+        &progress.run_id,
+        &progress.translation_plan_fingerprint,
+        chapter_index,
+    ))
+    .map_err(|error| {
+        ApplicationError::Internal(format!("could not encode editor generation: {error}"))
+    })?;
+    Ok(crate::artifact_integrity::sha256_hex(&bytes))
+}
+
+pub(super) fn check_editor_generation(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    expected: Option<&str>,
+) -> Result<(), ApplicationError> {
+    if let Some(expected) = expected {
+        if expected != editor_generation(layout, chapter_index)? {
+            return Err(ApplicationError::EditBasisConflict(
+                "This chapter was reopened under a different source or translation run. Keep your draft and reload the chapter before saving.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A chapter-local ID and prose fingerprint alone cannot distinguish an
 /// old import (e.g. unchanged chapters with a different byline) or a
 /// superseded translation plan. Verify the complete stored source at save.
