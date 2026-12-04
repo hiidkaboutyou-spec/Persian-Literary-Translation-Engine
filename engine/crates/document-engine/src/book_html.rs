@@ -1,12 +1,19 @@
 //! Offline semantic HTML for the Persian publishing pipeline.
 //!
 //! The renderer consumes Book IR without mutating it. Manuscript text is never
-//! interpreted as markup, and this layer does not load fonts, assets or scripts.
+//! interpreted as markup. There are no external fonts, assets, or scripts.
 
 use crate::{
     BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ProtectedKind, RunProtection,
     TextDirection,
 };
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+const VAZIRMATN_REGULAR: &[u8] =
+    include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Regular.woff2");
+const VAZIRMATN_BOLD: &[u8] = include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Bold.woff2");
+const VAZIRMATN_LICENSE: &str = include_str!("../assets/vazirmatn-nl/OFL.txt");
 
 const STYLE: &str = r#"
 html { color: #202020; background: #fff; }
@@ -90,12 +97,48 @@ pub enum BookChapterLayout {
     PrintBook,
 }
 
+/// Typeface choice for an offline preview; the original system fallback is default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookFontProfile {
+    /// Keep the renderer's existing system serif/fallback behavior.
+    #[default]
+    System,
+    /// Embed the pinned non-Latin Vazirmatn regular and bold WOFF2 faces.
+    Vazirmatn,
+}
+
+/// Bounded layout choices for the same read-only HTML manuscript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BookHtmlOptions {
+    /// Paper sizing and leading for print only; none keeps the browser default.
+    pub print_profile: Option<BookPrintProfile>,
+    /// Typeface for the preview; does not change any export format.
+    pub font_profile: BookFontProfile,
+    /// Whether print preserves continuous flow or opens chapters on new pages.
+    pub chapter_layout: BookChapterLayout,
+}
+
+/// Render from the validated Book IR with explicit offline preview settings.
+/// The optional font is embedded locally and cannot load a remote resource.
+pub fn render_persian_book_html_with_options(
+    book: &BookIr,
+    options: BookHtmlOptions,
+) -> Result<String, BookIrError> {
+    render_html(book, options)
+}
+
 /// Render the same validated Book IR with only print styles specialized.
 pub fn render_persian_book_html_with_print_profile(
     book: &BookIr,
     profile: BookPrintProfile,
 ) -> Result<String, BookIrError> {
-    render_html(book, Some(profile), BookChapterLayout::Continuous)
+    render_html(
+        book,
+        BookHtmlOptions {
+            print_profile: Some(profile),
+            ..BookHtmlOptions::default()
+        },
+    )
 }
 
 /// Render a validated Book IR as a self-contained, read-only HTML document.
@@ -104,7 +147,7 @@ pub fn render_persian_book_html_with_print_profile(
 /// text; they are not turned into active links. Layout here is an offline
 /// baseline, not a paginated PDF or a professional typography profile.
 pub fn render_persian_book_html(book: &BookIr) -> Result<String, BookIrError> {
-    render_html(book, None, BookChapterLayout::Continuous)
+    render_html(book, BookHtmlOptions::default())
 }
 
 /// Add only the explicitly selected print layout to the existing book preview.
@@ -113,16 +156,20 @@ pub fn render_persian_book_html_with_chapter_layout(
     profile: Option<BookPrintProfile>,
     layout: BookChapterLayout,
 ) -> Result<String, BookIrError> {
-    render_html(book, profile, layout)
+    render_html(
+        book,
+        BookHtmlOptions {
+            print_profile: profile,
+            chapter_layout: layout,
+            ..BookHtmlOptions::default()
+        },
+    )
 }
 
-fn render_html(
-    book: &BookIr,
-    profile: Option<BookPrintProfile>,
-    layout: BookChapterLayout,
-) -> Result<String, BookIrError> {
+fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIrError> {
     book.validate()?;
-    let print_book = layout == BookChapterLayout::PrintBook;
+    let profile = options.print_profile;
+    let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
     if print_book && profile.is_none() {
         return Err(BookIrError::PrintBookRequiresPaper);
     }
@@ -147,7 +194,11 @@ fn render_html(
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    html.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">\n");
+    html.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';");
+    if options.font_profile == BookFontProfile::Vazirmatn {
+        html.push_str(" font-src data:;");
+    }
+    html.push_str(" base-uri 'none'; form-action 'none'\">\n");
     html.push_str("<title>");
     escape(&mut html, &book.title);
     html.push_str("</title>\n<style>");
@@ -160,6 +211,9 @@ fn render_html(
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
+    }
+    if options.font_profile == BookFontProfile::Vazirmatn {
+        append_vazirmatn_css(&mut html);
     }
     html.push_str("</style>\n</head>\n<body>\n<main");
     attribute(&mut html, "data-book-id", &book.id);
@@ -272,6 +326,24 @@ fn append_chapter_navigation(html: &mut String, book: &BookIr) {
     html.push_str("</ol>\n</details>\n</nav>\n");
 }
 
+fn append_vazirmatn_css(html: &mut String) {
+    // The pinned, verbatim license travels with any standalone copy of the
+    // embedded font. Never add manuscript data or caller CSS in this section.
+    html.push_str("\n/*\n");
+    html.push_str(VAZIRMATN_LICENSE);
+    html.push_str("\n*/\n");
+    for (weight, asset) in [("400", VAZIRMATN_REGULAR), ("700", VAZIRMATN_BOLD)] {
+        html.push_str("@font-face { font-family: Vazirmatn; src: url(data:font/woff2;base64,");
+        STANDARD.encode_string(asset, html);
+        html.push_str(") format('woff2'); font-weight: ");
+        html.push_str(weight);
+        html.push_str("; font-style: normal; font-display: block; }\n");
+    }
+    html.push_str(
+        "body { font-family: Vazirmatn, serif; }\nbdi[dir=ltr] { font-family: serif; }\n",
+    );
+}
+
 fn append_run(html: &mut String, run: &InlineRun) {
     html.push_str("<bdi");
     attribute(
@@ -367,6 +439,65 @@ mod tests {
             assert!(body.contains("data-block-id=\"p1\""));
             assert!(body.contains("data-protected=\"url\">https://example.com"));
         }
+    }
+
+    #[test]
+    fn opting_into_vazirmatn_embeds_only_the_pinned_faces_and_keeps_body_unchanged() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![
+                InlineRun::persian("می‌رود به "),
+                InlineRun::protected_ltr("https://example.com", ProtectedKind::Url),
+            ],
+        }));
+        let print_profile = BookPrintProfile::LargeReading;
+        let baseline = render_persian_book_html_with_print_profile(&book, print_profile).unwrap();
+        let styled = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_profile: Some(print_profile),
+                font_profile: BookFontProfile::Vazirmatn,
+                ..BookHtmlOptions::default()
+            },
+        )
+        .unwrap();
+
+        let scheme = "url(data:font/woff2;base64,";
+        let data = styled
+            .split(scheme)
+            .skip(1)
+            .map(|part| STANDARD.decode(part.split_once(')').unwrap().0).unwrap())
+            .collect::<Vec<_>>();
+        let assets: [&[u8]; 2] = [
+            include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Regular.woff2"),
+            include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Bold.woff2"),
+        ];
+        assert_eq!(data.len(), assets.len(), "expected two embedded font faces");
+        for (embedded, asset) in data.iter().zip(assets) {
+            assert!(
+                embedded == asset,
+                "embedded font must match its pinned bytes"
+            );
+        }
+        assert!(styled.contains("@page { size: 176mm 250mm;"));
+        assert!(styled.contains("font-weight: 400;"));
+        assert!(styled.contains("font-weight: 700;"));
+        assert!(styled.contains("font-src data:;"));
+        assert!(styled.contains("default-src 'none';"));
+        assert!(styled.contains("bdi[dir=ltr] { font-family: serif; }"));
+        assert!(styled.contains(include_str!("../assets/vazirmatn-nl/OFL.txt")));
+        assert!(!styled.contains("src: url(https:"));
+        assert!(!styled.contains("<script"));
+        assert_eq!(
+            styled.split_once("</head>").unwrap().1,
+            baseline.split_once("</head>").unwrap().1
+        );
+        assert!(!baseline.contains(scheme));
+        assert!(!baseline.contains("font-src data:;"));
+        assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
     }
 
     #[test]
@@ -514,6 +645,23 @@ mod tests {
         assert!(html.contains("break-before: page;"));
         assert!(html.contains("href=\"#book-chapter-63682d31\""));
         assert!(html.contains("id=\"book-chapter-63682d31\""));
+        let with_font = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_profile: paper,
+                font_profile: BookFontProfile::Vazirmatn,
+                chapter_layout: print,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            html.split_once("</head>").unwrap().1,
+            with_font.split_once("</head>").unwrap().1
+        );
+        assert!(with_font.contains("font-src data:;"));
+        assert_eq!(with_font.matches("url(data:font/woff2;base64,").count(), 2);
+        assert!(with_font.contains("counter(page, persian)"));
+        assert!(with_font.contains("@media print { .book-chapters { display: none !important; } }"));
 
         assert_eq!(
             render_persian_book_html_with_chapter_layout(&book, None, print),

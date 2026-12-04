@@ -11,6 +11,7 @@ default = ["bookforge-epub"]
 bookforge-epub = ["dep:bookforge-core", "dep:bookforge-epub", "dep:quick-xml"]
 
 [dependencies]
+base64 = "=0.22.1"
 pdf-extract = "0.12"
 lopdf = "0.42"
 serde = { version = "1", features = ["derive"] }

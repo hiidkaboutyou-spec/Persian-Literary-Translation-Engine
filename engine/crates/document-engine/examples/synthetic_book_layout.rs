@@ -1,18 +1,28 @@
 //! Compact, rights-safe print-book fixture with a nested heading and two chapters.
 use document_engine::{
-    render_persian_book_html_with_chapter_layout, BookBlock, BookChapterLayout, BookIr,
-    BookPrintProfile, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
+    render_persian_book_html_with_options, BookBlock, BookChapterLayout, BookFontProfile,
+    BookHtmlOptions, BookIr, BookPrintProfile, HeadingBlock, InlineRun, ParagraphBlock,
+    ProtectedKind, SceneBreakBlock,
 };
 
 fn main() -> Result<(), String> {
-    let arg = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1);
+    let arg = args
+        .next()
         .ok_or("select compact-paperback or large-reading")?;
     let paper = match arg.as_str() {
         "compact-paperback" => BookPrintProfile::CompactPaperback,
         "large-reading" => BookPrintProfile::LargeReading,
         _ => return Err("select compact-paperback or large-reading".into()),
     };
+    let font_profile = match args.next().as_deref() {
+        None | Some("system") => BookFontProfile::System,
+        Some("vazirmatn") => BookFontProfile::Vazirmatn,
+        _ => return Err("select system or vazirmatn".into()),
+    };
+    if args.next().is_some() {
+        return Err("expected paper profile and optional font profile".into());
+    }
     let heading = |id: &str, level, text| {
         BookBlock::ChapterHeading(HeadingBlock {
             id: id.into(),
@@ -50,10 +60,13 @@ fn main() -> Result<(), String> {
         heading("second", 1, "فصل دوم"),
         paragraph("four", vec![InlineRun::persian("پایانِ باغ روشن.")]),
     ];
-    let html = render_persian_book_html_with_chapter_layout(
+    let html = render_persian_book_html_with_options(
         &book,
-        Some(paper),
-        BookChapterLayout::PrintBook,
+        BookHtmlOptions {
+            print_profile: Some(paper),
+            font_profile,
+            chapter_layout: BookChapterLayout::PrintBook,
+        },
     )
     .map_err(|error| format!("could not prepare synthetic print layout: {error:?}"))?;
     print!("{html}");
