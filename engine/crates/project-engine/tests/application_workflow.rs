@@ -2107,7 +2107,10 @@ fn offline_chapter_bundle_does_not_store_a_valid_edit_beside_broken_epub_structu
     // BookForge's internal marker representation.
     let prose = "شیرین به یادداشت و قول قدیمی فکر می‌کند.";
     let html = service.render_book_preview_html(&project).unwrap();
-    assert!(html.contains(prose), "missing marker-free preview prose");
+    assert!(
+        html.contains("شیرین به یادداشت و <em>قول قدیمی</em> فکر می‌کند."),
+        "missing marker-free preview prose with original emphasis"
+    );
     assert!(html.contains("هیچ چیز جا نماند."));
     assert!(!html.contains("&lt;m2&gt;"));
     let word = service.export_project(&project, &mut sink).unwrap();
@@ -2367,7 +2370,7 @@ fn desktop_epub_title_requires_anchored_source_structure() {
 }
 
 #[test]
-fn epub_source_strong_follows_saved_persian_prose_without_inventing_formatting() {
+fn epub_source_emphasis_follows_saved_persian_prose_without_inventing_formatting() {
     const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-strong-edit.epub");
     const EDITED: &str = "به <m4>یادداشت</m4>، <m1><m2>باغ</m2> و <m3>چراغِ روشن</m3> در https://example.com/rights-safe</m1> و <m5>متن ساده</m5> نگاه می‌کند.";
     const VISIBLE: &str =
@@ -2410,7 +2413,8 @@ fn epub_source_strong_follows_saved_persian_prose_without_inventing_formatting()
     let history = service.history(&project).unwrap();
     let preview = service.render_book_preview_html(&project).unwrap();
     assert_eq!(service.history(&project).unwrap().len(), history.len());
-    assert!(preview.contains("<strong>باغ و چراغِ روشن در </strong>"));
+    assert!(preview.contains("<strong><em>باغ</em></strong><strong> و چراغِ روشن در </strong>"));
+    assert!(!preview.contains("<em>چراغِ روشن</em>"));
     assert!(preview.contains("<strong>https://example.com/rights-safe</strong>"));
     assert!(preview.contains("data-protected=\"url\">https://example.com/<strong>path</strong>"));
     assert!(preview.contains("&lt;strong&gt;"));
@@ -2439,6 +2443,8 @@ fn epub_source_strong_follows_saved_persian_prose_without_inventing_formatting()
     assert!(paragraphs[1].original_text.contains("می‌رود"));
     assert_eq!(paragraphs[0].source.epub_strong_marker_ids.len(), 2);
     assert_eq!(paragraphs[1].source.epub_strong_marker_ids.len(), 1);
+    assert_eq!(paragraphs[0].source.epub_em_marker_ids.len(), 1);
+    assert!(paragraphs[1].source.epub_em_marker_ids.is_empty());
     assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
 
     // A valid repack can keep the same extracted chapter text but no

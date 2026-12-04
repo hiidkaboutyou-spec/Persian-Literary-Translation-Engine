@@ -29,10 +29,14 @@ pub use book_html::{
     BookChapterLayout, BookFontProfile, BookHtmlOptions, BookPrintProfile,
 };
 pub use book_ir::{
-    BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind,
-    RunProtection, SceneBreakBlock, StrongSpan, TextDirection, BOOK_IR_SCHEMA_VERSION,
+    BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, InlineSpan, ParagraphBlock,
+    ProtectedKind, RunProtection, SceneBreakBlock, StrongSpan, TextDirection,
+    BOOK_IR_SCHEMA_VERSION,
 };
-pub use book_ir_adapter::{manuscript_to_book_ir, manuscript_to_book_ir_with_strong_spans};
+pub use book_ir_adapter::{
+    manuscript_to_book_ir, manuscript_to_book_ir_with_inline_spans,
+    manuscript_to_book_ir_with_strong_spans,
+};
 pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;
 pub use epub::load_epub_file;
@@ -43,7 +47,8 @@ pub use epub_export::{
 #[cfg(feature = "bookforge-epub")]
 pub use epub_markers::{
     preserves_epub_paragraph_markers, visible_epub_publication_text,
-    visible_epub_publication_with_strong,
+    visible_epub_publication_with_emphasis, visible_epub_publication_with_strong,
+    EpubEmphasisRanges,
 };
 pub use export::{
     export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents, export_persian_docx,

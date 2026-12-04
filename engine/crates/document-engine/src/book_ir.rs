@@ -57,8 +57,11 @@ impl BookIr {
                 if run.text.is_empty() && matches!(block, BookBlock::Paragraph(_)) {
                     return Err(BookIrError::EmptyInlineRun(id.to_string()));
                 }
-                if !valid_strong_spans(&run.text, &run.strong_spans) {
+                if !valid_inline_spans(&run.text, &run.strong_spans) {
                     return Err(BookIrError::InvalidStrongSpan(id.to_string()));
+                }
+                if !valid_inline_spans(&run.text, &run.em_spans) {
+                    return Err(BookIrError::InvalidEmSpan(id.to_string()));
                 }
             }
         }
@@ -117,24 +120,35 @@ pub struct InlineRun {
     /// Keep them inside a single direction/protection run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strong_spans: Vec<StrongSpan>,
+    /// Nonoverlapping UTF-8 ranges for semantic emphasis, independent of strong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub em_spans: Vec<InlineSpan>,
 }
 
 impl InlineRun {
-    pub(crate) fn for_styled_text(&self, mut visit: impl FnMut(&str, bool)) {
-        if self.strong_spans.is_empty() {
-            visit(&self.text, false);
+    pub(crate) fn for_styled_text(&self, mut visit: impl FnMut(&str, bool, bool)) {
+        if self.strong_spans.is_empty() && self.em_spans.is_empty() {
+            visit(&self.text, false, false);
             return;
         }
+        let mut positions = [0; 2];
+        let tracks = [&self.strong_spans, &self.em_spans];
         let mut position = 0;
-        for span in &self.strong_spans {
-            if position < span.start {
-                visit(&self.text[position..span.start], false);
+        while position < self.text.len() {
+            let mut active = [false; 2];
+            let mut next = self.text.len();
+            for (index, spans) in tracks.iter().enumerate() {
+                let left = &mut positions[index];
+                while spans.get(*left).is_some_and(|span| span.end <= position) {
+                    *left += 1;
+                }
+                if let Some(span) = spans.get(*left) {
+                    active[index] = span.start <= position;
+                    next = next.min(if active[index] { span.end } else { span.start });
+                }
             }
-            visit(&self.text[span.start..span.end], true);
-            position = span.end;
-        }
-        if position < self.text.len() {
-            visit(&self.text[position..], false);
+            visit(&self.text[position..next], active[0], active[1]);
+            position = next;
         }
     }
 
@@ -145,6 +159,7 @@ impl InlineRun {
             protection: RunProtection::Editable,
             lang: Some("fa-IR".to_string()),
             strong_spans: Vec::new(),
+            em_spans: Vec::new(),
         }
     }
 
@@ -155,17 +170,20 @@ impl InlineRun {
             protection: RunProtection::Protected(kind),
             lang: Some("en-US".to_string()),
             strong_spans: Vec::new(),
+            em_spans: Vec::new(),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StrongSpan {
+pub struct InlineSpan {
     pub start: usize,
     pub end: usize,
 }
 
-pub(crate) fn valid_strong_spans(text: &str, spans: &[StrongSpan]) -> bool {
+pub type StrongSpan = InlineSpan;
+
+pub(crate) fn valid_inline_spans(text: &str, spans: &[StrongSpan]) -> bool {
     let mut previous_end = 0;
     spans.iter().all(|span| {
         let valid = previous_end <= span.start
@@ -214,6 +232,7 @@ pub enum BookIrError {
     DuplicateId(String),
     EmptyInlineRun(String),
     InvalidStrongSpan(String),
+    InvalidEmSpan(String),
     PrintBookRequiresPaper,
     PrintBookRequiresTitleAndOpeningChapter,
 }
@@ -221,6 +240,27 @@ pub enum BookIrError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intersecting_roles_do_not_split_the_direction_run() {
+        let mut run = InlineRun::persian("ابجد");
+        run.strong_spans.push(InlineSpan { start: 0, end: 6 });
+        run.em_spans.push(InlineSpan { start: 2, end: 8 });
+        let mut pieces = Vec::new();
+        run.for_styled_text(|value, strong, em| pieces.push((value.to_string(), strong, em)));
+        assert_eq!(
+            pieces,
+            [
+                ("ا".to_string(), true, false),
+                ("بج".to_string(), true, true),
+                ("د".to_string(), false, true),
+            ]
+        );
+        assert_eq!(run.direction, TextDirection::Rtl);
+        assert!(valid_inline_spans(&run.text, &run.em_spans));
+        run.em_spans[0].start = 1;
+        assert!(!valid_inline_spans(&run.text, &run.em_spans));
+    }
 
     #[test]
     fn validated_strong_ranges_use_visible_utf8_bytes_and_keep_old_json_readable() {
@@ -233,7 +273,10 @@ mod tests {
             end: "باغِ".len(),
         });
         let mut pieces = Vec::new();
-        run.for_styled_text(|value, strong| pieces.push((value.to_string(), strong)));
+        run.for_styled_text(|value, strong, em| {
+            assert!(!em);
+            pieces.push((value.to_string(), strong));
+        });
         assert_eq!(
             pieces,
             [("باغِ".to_owned(), true), (" نو".to_owned(), false)]
