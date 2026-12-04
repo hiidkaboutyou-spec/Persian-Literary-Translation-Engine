@@ -229,20 +229,50 @@ function renderSnapshot(snapshot) {
     warnings.append(textNode("div", warning, "warning"));
   });
 
-  if (snapshot.translation) {
-    renderProgress(snapshot.translation);
+  if (snapshot.translation) renderProgress(snapshot.translation);
+}
+
+function renderSelectedProject(snapshot) {
+  // A new book or successfully replaced source must not inherit old progress.
+  if (!snapshot.translation) renderProgress(null);
+  renderSnapshot(snapshot);
+}
+
+function captureProjectSelection() {
+  const projectRoot = state.projectRoot;
+  const epoch = state.projectSelectionEpoch;
+  return projectRoot ? {
+    projectRoot,
+    current: () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch,
+  } : null;
+}
+
+// A native operation can finish after the open book (or its imported source)
+// changed. Its writes belong to the requested root; its UI effects do too.
+async function withProjectResponse(command, args, apply, selection = captureProjectSelection()) {
+  if (!selection?.current()) return false;
+  try {
+    const payload = args === null ? undefined : { ...args, projectRoot: selection.projectRoot };
+    const result = await invoke(command, payload);
+    if (!selection.current()) return false;
+    await apply(result, selection);
+    return selection.current();
+  } catch (error) {
+    if (selection.current()) showNotice(errorMessage(error), "error");
+    return false;
   }
 }
 
-async function refreshSnapshot() {
-  if (!state.projectRoot) return;
-  const projectRoot = state.projectRoot;
-  const epoch = state.projectSelectionEpoch;
-  const snapshot = await call("open_project", { projectRoot });
-  if (state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch) renderSnapshot(snapshot);
+function refreshSnapshot(selection = captureProjectSelection()) {
+  return withProjectResponse("open_project", {}, renderSnapshot, selection);
 }
 
 function renderProgress(progress) {
+  if (!progress) {
+    $("progress-bar").style.width = "0%";
+    $("progress-label").textContent = "Not started";
+    return;
+  }
   const percent = Math.max(0, Math.min(1, Number(progress.percent || 0)));
   $("progress-bar").style.width = (percent * 100).toFixed(1) + "%";
   const completed = progress.completed_chapters ?? 0;
@@ -301,41 +331,43 @@ function translationInput() {
   };
 }
 
-async function pollProgress() {
-  if (!state.projectRoot) return;
+async function pollProgress(selection) {
+  const current = () => selection.current() && state.translationRunning === selection
+    && state.progressTimer !== null;
+  if (!current()) return;
   try {
-    const progress = await invoke("get_progress", { projectRoot: state.projectRoot });
-    renderProgress(progress);
+    const progress = await invoke("get_progress", { projectRoot: selection.projectRoot });
+    if (current()) renderProgress(progress);
   } catch (_) {
     // A progress artifact may not exist during the first instant of a run.
   }
 }
 
-function startProgressPolling() {
+function startProgressPolling(selection) {
   stopProgressPolling();
-  state.progressTimer = window.setInterval(pollProgress, 1000);
+  state.progressTimer = window.setInterval(() => pollProgress(selection), 1000);
 }
 
 function stopProgressPolling() {
-  if (state.progressTimer) {
+  if (state.progressTimer !== null) {
     window.clearInterval(state.progressTimer);
     state.progressTimer = null;
   }
 }
 
 async function runTranslation(command) {
-  if (!state.projectRoot || state.translationRunning) return;
-  state.translationRunning = true;
-  startProgressPolling();
+  const selection = captureProjectSelection();
+  if (!selection || state.translationRunning) return;
+  state.translationRunning = selection;
+  startProgressPolling(selection);
   try {
-    const progress = await call(command, {
-      projectRoot: state.projectRoot,
-      input: translationInput(),
-    });
-    renderProgress(progress);
-    await refreshSnapshot();
-    invalidatePilotUi("Translation changed. Refresh the pilot review before recording another decision.");
-    showNotice(command === "start_translation" ? "Translation run completed." : "Translation resume completed.");
+    await withProjectResponse(command, { input: translationInput() }, async (progress) => {
+      stopProgressPolling();
+      renderProgress(progress);
+      if (!await refreshSnapshot(selection) || !selection.current()) return;
+      invalidatePilotUi("Translation changed. Refresh the pilot review before recording another decision.");
+      showNotice(command === "start_translation" ? "Translation run completed." : "Translation resume completed.");
+    }, selection);
   } finally {
     state.translationRunning = false;
     stopProgressPolling();
@@ -1155,7 +1187,7 @@ $("pick-open-root").addEventListener("click", () => withProjectNavigation("Openi
   invalidatePilotUi("Refresh the pilot review for this project.");
   $("source-path").textContent = "No file selected";
   setProjectEnabled(true);
-  renderSnapshot(snapshot);
+  renderSelectedProject(snapshot);
   showNotice("Project opened.");
 }));
 
@@ -1172,63 +1204,61 @@ $("create-project").addEventListener("click", () => withProjectNavigation("Creat
   state.projectSelectionEpoch += 1;
   $("export-result").textContent = "";
   clearChapterEditor();
+  state.sourcePath = null;
+  $("source-path").textContent = "No file selected";
   invalidatePilotUi("Refresh the pilot review for this project.");
   setProjectEnabled(true);
-  renderSnapshot(snapshot);
+  renderSelectedProject(snapshot);
   showNotice("Project created.");
 }));
 
-$("refresh-project").addEventListener("click", refreshSnapshot);
+$("refresh-project").addEventListener("click", () => refreshSnapshot());
 
-$("pick-import-source").addEventListener("click", async () => {
-  const source = await call("pick_source_file");
+$("pick-import-source").addEventListener("click", () => withProjectResponse("pick_source_file", null, (source) => {
   if (!source) return;
   state.sourcePath = source;
   $("source-path").textContent = source;
   $("import-source").disabled = false;
-});
+}));
 
 $("import-source").addEventListener("click", () => withProjectNavigation("Importing a source", async () => {
   if (!state.projectRoot || !state.sourcePath) return;
-  const projectRoot = state.projectRoot;
-  const snapshot = await invoke("import_book", { projectRoot, sourcePath: state.sourcePath });
-  if (state.projectRoot !== projectRoot) return;
+  const selection = captureProjectSelection();
+  const snapshot = await invoke("import_book", { projectRoot: selection.projectRoot, sourcePath: state.sourcePath });
+  if (!selection.current()) return;
+  state.projectSelectionEpoch += 1;
   clearChapterEditor();
-  renderSnapshot(snapshot);
+  renderSelectedProject(snapshot);
   invalidatePilotUi("Source changed. Complete translation/review, then refresh the pilot workspace.");
   showNotice("Source imported.");
 }));
 
-$("verify-source").addEventListener("click", async () => {
-  const status = await call("verify_source", { projectRoot: state.projectRoot });
+$("verify-source").addEventListener("click", () => withProjectResponse("verify_source", {}, (status) => {
   showNotice("Source verification: " + status, status === "fresh" ? "success" : "error");
-});
+}));
 
-$("run-analysis").addEventListener("click", async () => {
-  renderSnapshot(await call("analyze_project", { projectRoot: state.projectRoot }));
+$("run-analysis").addEventListener("click", () => withProjectResponse("analyze_project", {}, (snapshot) => {
+  renderSnapshot(snapshot);
   showNotice("Deterministic analysis completed.");
-});
+}));
 
-$("run-advanced").addEventListener("click", async () => {
-  const snapshot = await call("run_advanced_analysis", {
-    projectRoot: state.projectRoot,
-    input: {
-      provider: $("advanced-provider").value,
-      model: $("advanced-model").value.trim() || null,
-      maxUnits: numberOrNull("advanced-max"),
-      cache: true,
-    },
-  });
+$("run-advanced").addEventListener("click", () => withProjectResponse("run_advanced_analysis", {
+  input: {
+    provider: $("advanced-provider").value,
+    model: $("advanced-model").value.trim() || null,
+    maxUnits: numberOrNull("advanced-max"),
+    cache: true,
+  },
+}, (snapshot) => {
   renderSnapshot(snapshot);
   showNotice("Advanced analysis completed.");
-});
+}));
 
 $("start-translation").addEventListener("click", () => runTranslation("start_translation"));
 $("resume-translation").addEventListener("click", () => runTranslation("resume_translation"));
-$("pause-translation").addEventListener("click", async () => {
-  await call("request_pause", { projectRoot: state.projectRoot });
+$("pause-translation").addEventListener("click", () => withProjectResponse("request_pause", {}, () => {
   showNotice("Pause requested. The runtime will stop at a safe checkpoint.");
-});
+}));
 
 $("preview-print-profile").addEventListener("change", () => {
   updateBookPreviewControls(Boolean(state.projectRoot));
