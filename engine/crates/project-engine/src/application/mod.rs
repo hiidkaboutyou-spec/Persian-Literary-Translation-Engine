@@ -53,7 +53,8 @@ pub use publication_metadata::{
 };
 pub use service::{
     silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,
-    CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit, Project,
+    CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit,
+    EditorChapterSnapshot, Project,
 };
 pub use translation::TranslationConfig;
 

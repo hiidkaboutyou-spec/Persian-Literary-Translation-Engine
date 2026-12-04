@@ -38,6 +38,15 @@ pub struct Project {
     pub layout: ProjectLayout,
 }
 
+/// The desktop editor receives the persisted chapter and its source/run
+/// generation together, under the same project lock.
+#[derive(Debug, serde::Serialize)]
+pub struct EditorChapterSnapshot {
+    #[serde(flatten)]
+    pub chapter: TranslatedChapter,
+    pub generation: String,
+}
+
 /// A manual edit based on the text and revision history rendered by an editor.
 pub struct CheckedManualEdit<'a> {
     pub chapter_index: usize,
@@ -679,6 +688,20 @@ impl ApplicationService {
         translation_ops::get_translated_chapter(&project.layout, chapter_index)
     }
 
+    pub fn get_editor_chapter_snapshot(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<EditorChapterSnapshot, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "operator-chapter-snapshot")?;
+        let generation = translation_ops::editor_generation(&project.layout, chapter_index)?;
+        let chapter = translation_ops::get_translated_chapter(&project.layout, chapter_index)?;
+        Ok(EditorChapterSnapshot {
+            chapter,
+            generation,
+        })
+    }
+
     pub fn get_translated_text(
         &self,
         project: &Project,
@@ -715,7 +738,32 @@ impl ApplicationService {
         edit: CheckedManualEdit<'_>,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<TranslationRevision, ApplicationError> {
+        self.apply_manual_translation_edit_checked_internal(project, edit, None, sink)
+    }
+
+    pub fn apply_manual_translation_edit_checked_from_generation(
+        &self,
+        project: &Project,
+        edit: CheckedManualEdit<'_>,
+        generation: &str,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<TranslationRevision, ApplicationError> {
+        self.apply_manual_translation_edit_checked_internal(project, edit, Some(generation), sink)
+    }
+
+    fn apply_manual_translation_edit_checked_internal(
+        &self,
+        project: &Project,
+        edit: CheckedManualEdit<'_>,
+        generation: Option<&str>,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<TranslationRevision, ApplicationError> {
         Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::check_editor_generation(
+                &project.layout,
+                edit.chapter_index,
+                generation,
+            )?;
             translation_ops::apply_manual_translation_edit_with_expected(
                 &project.layout,
                 edit.chapter_index,
@@ -737,8 +785,33 @@ impl ApplicationService {
         input: &CheckedChapterRevision,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        self.apply_checked_chapter_revision_internal(project, input, None, sink)
+    }
+
+    pub fn apply_checked_chapter_revision_from_generation(
+        &self,
+        project: &Project,
+        input: &CheckedChapterRevision,
+        generation: &str,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        self.apply_checked_chapter_revision_internal(project, input, Some(generation), sink)
+    }
+
+    fn apply_checked_chapter_revision_internal(
+        &self,
+        project: &Project,
+        input: &CheckedChapterRevision,
+        generation: Option<&str>,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
         input.validate()?;
         Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::check_editor_generation(
+                &project.layout,
+                input.chapter_index,
+                generation,
+            )?;
             let manifest = load_manifest(&project.layout)?;
             if manifest.project_id != input.project_id {
                 return Err(ApplicationError::EditConflict);
@@ -780,8 +853,33 @@ impl ApplicationService {
         input: &CheckedChapterTitle,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<usize, ApplicationError> {
+        self.apply_checked_chapter_title_internal(project, input, None, sink)
+    }
+
+    pub fn apply_checked_chapter_title_from_generation(
+        &self,
+        project: &Project,
+        input: &CheckedChapterTitle,
+        generation: &str,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<usize, ApplicationError> {
+        self.apply_checked_chapter_title_internal(project, input, Some(generation), sink)
+    }
+
+    fn apply_checked_chapter_title_internal(
+        &self,
+        project: &Project,
+        input: &CheckedChapterTitle,
+        generation: Option<&str>,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<usize, ApplicationError> {
         input.validate()?;
         Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::check_editor_generation(
+                &project.layout,
+                input.chapter_index,
+                generation,
+            )?;
             translation_ops::apply_chapter_title(&project.layout, input, sink)
         })
     }
@@ -792,6 +890,26 @@ impl ApplicationService {
         &self,
         project: &Project,
         input: &CheckedChapterSave,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<CheckedChapterSaveCommit, ApplicationError> {
+        self.apply_checked_chapter_save_internal(project, input, None, sink)
+    }
+
+    pub fn apply_checked_chapter_save_from_generation(
+        &self,
+        project: &Project,
+        input: &CheckedChapterSave,
+        generation: &str,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<CheckedChapterSaveCommit, ApplicationError> {
+        self.apply_checked_chapter_save_internal(project, input, Some(generation), sink)
+    }
+
+    fn apply_checked_chapter_save_internal(
+        &self,
+        project: &Project,
+        input: &CheckedChapterSave,
+        generation: Option<&str>,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<CheckedChapterSaveCommit, ApplicationError> {
         let title = &input.title;
@@ -820,6 +938,11 @@ impl ApplicationService {
             })
             .collect::<Vec<_>>();
         Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::check_editor_generation(
+                &project.layout,
+                prose.chapter_index,
+                generation,
+            )?;
             let (title_count, commit) = translation_ops::apply_manual_chapter_edits(
                 &project.layout,
                 prose.chapter_index,
