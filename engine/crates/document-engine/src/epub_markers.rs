@@ -42,6 +42,64 @@ pub fn visible_epub_publication_text<'a>(source: &str, edited: &'a str) -> Optio
     Some(Cow::Owned(visible))
 }
 
+/// Extract exact visible text and the union of verified strong ranges from
+/// the translated marker positions. Roles only come from the original EPUB.
+pub fn visible_epub_publication_with_strong<'a>(
+    source: &str,
+    edited: &'a str,
+    strong_ids: &[String],
+) -> Option<(Cow<'a, str>, Vec<crate::StrongSpan>)> {
+    if strong_ids.is_empty() {
+        return visible_epub_publication_text(source, edited).map(|text| (text, Vec::new()));
+    }
+    if !preserves_epub_paragraph_markers(source, edited) {
+        return None;
+    }
+    let ids = strong_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut visible = String::with_capacity(edited.len());
+    let mut spans = Vec::new();
+    let mut stack = Vec::new();
+    let mut active = 0;
+    let mut beginning = 0;
+    for part in edited.split_inclusive('>') {
+        let Some(start) = part.rfind('<') else {
+            visible.push_str(part);
+            continue;
+        };
+        let token = &part[start..];
+        if let Some(open) = parse_paired_marker_open(token) {
+            visible.push_str(&part[..start]);
+            let emphatic = ids.contains(open.id.as_str());
+            stack.push(emphatic);
+            if emphatic {
+                if active == 0 {
+                    beginning = visible.len();
+                }
+                active += 1;
+            }
+        } else if parse_marker_close(token).is_some() {
+            visible.push_str(&part[..start]);
+            if stack.pop()? {
+                active -= 1;
+                if active == 0 && beginning < visible.len() {
+                    spans.push(crate::StrongSpan {
+                        start: beginning,
+                        end: visible.len(),
+                    });
+                }
+            }
+        } else if parse_empty_marker(token).is_some() {
+            visible.push_str(&part[..start]);
+        } else {
+            visible.push_str(part);
+        }
+    }
+    Some((Cow::Owned(visible), spans))
+}
+
 fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
     let mut markers = Vec::new();
     let mut stack = Vec::new();

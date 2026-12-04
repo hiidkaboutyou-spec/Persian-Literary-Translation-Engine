@@ -408,6 +408,7 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
         },
         protection: RunProtection::Editable,
         lang: Some(if ltr { "en-US" } else { "fa-IR" }.to_string()),
+        strong_spans: Vec::new(),
     }
 }
 
@@ -472,10 +473,16 @@ fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
     } else {
         ""
     };
-    format!(
-        "<w:r><w:rPr>{link_style}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-        escape_xml(&run.text)
-    )
+    let mut xml = String::new();
+    run.for_styled_text(|text, strong| {
+        let emphasis = if strong { "<w:b/><w:bCs/>" } else { "" };
+        let _ = write!(
+            xml,
+            "<w:r><w:rPr>{link_style}{emphasis}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            escape_xml(text)
+        );
+    });
+    xml
 }
 
 fn split_paragraphs(text: &str) -> Vec<&str> {
@@ -656,6 +663,55 @@ mod tests {
             .text
             .contains("می\u{200c}روم به https://example.com؛ تمام."));
         assert!(loaded.text.contains("***"));
+    }
+
+    #[test]
+    fn word_strong_keeps_complex_script_and_one_complete_link_target() {
+        use crate::StrongSpan;
+        let output = temp_docx();
+        let mut persian = InlineRun::persian("به باغِ ");
+        persian.strong_spans.push(StrongSpan {
+            start: "به ".len(),
+            end: "به باغِ".len(),
+        });
+        let mut url = InlineRun::protected_ltr("https://example.com/path", ProtectedKind::Url);
+        url.strong_spans.push(StrongSpan {
+            start: "https://example.com/".len(),
+            end: url.text.len(),
+        });
+        let mut book = BookIr::new("book", "نمونه");
+        book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+            id: "h".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("فصل")],
+        }));
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p".into(),
+            runs: vec![persian, url, InlineRun::persian(" می‌رود.")],
+        }));
+        export_book_ir_persian_docx_with_contents(&output, &book).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&output).unwrap()).unwrap();
+        let mut document = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        let mut rels = String::new();
+        zip.by_name("word/_rels/document.xml.rels")
+            .unwrap()
+            .read_to_string(&mut rels)
+            .unwrap();
+        drop(zip);
+        let reread = load_docx_file(&output).unwrap().text;
+        fs::remove_file(output).unwrap();
+        assert!(reread.contains("به باغِ https://example.com/path می‌رود."));
+        assert!(document.contains("<w:b/><w:bCs/><w:rtl/><w:lang w:val=\"fa-IR\" w:bidi=\"fa-IR\"/></w:rPr><w:t xml:space=\"preserve\">باغِ"));
+        assert_eq!(document.matches("<w:hyperlink r:id=").count(), 1);
+        assert!(document.contains("<w:b/><w:bCs/><w:rtl w:val=\"0\"/><w:lang w:val=\"en-US\"/></w:rPr><w:t xml:space=\"preserve\">path"));
+        assert_eq!(
+            rels.matches("Target=\"https://example.com/path\"").count(),
+            1
+        );
     }
 
     #[test]

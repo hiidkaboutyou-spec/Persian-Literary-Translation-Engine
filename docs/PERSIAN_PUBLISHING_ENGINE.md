@@ -76,10 +76,16 @@ rich or custom labels, landmarks, and legacy NCX stay unchanged.
 For an EPUB-origin project, the shared Book IR used by Word and HTML
 preview publishes the verified visible prose, not BookForge's internal
 markers. The saved editor text and source-aware EPUB export retain those
-markers and restore their source structure. This cross-format projection
-does not reconstruct native Word/HTML formatting, links or notes from
-EPUB markup yet; unrecoverable marker/provenance conflicts block it
-instead of showing a successful-looking output.
+markers and restore their source structure. A paragraph's source
+`strong` role follows the matching saved marker range in HTML and as
+[complex-script and Latin bold in DOCX](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.boldcomplexscript?view=openxml-3.0.1).
+Formatting does not split a protected URL into multiple targets or alter
+its language and direction. The import copy must still match its original
+fingerprint, even when the changed EPUB extracts the same words.
+This does not reconstruct italics, CSS styling, source-specific Word/HTML
+links or notes, or grant a native Word or PDF quality pass. Marker or
+provenance conflicts still block export instead of showing an
+apparently successful result.
 
 ### PDF
 

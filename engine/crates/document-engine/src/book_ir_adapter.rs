@@ -1,9 +1,10 @@
 use crate::book_ir::{
-    BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind,
-    RunProtection, SceneBreakBlock, TextDirection,
+    valid_strong_spans, BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock,
+    ProtectedKind, RunProtection, SceneBreakBlock, StrongSpan, TextDirection,
 };
 use crate::models::{Chapter, Manuscript, Scene};
 use crate::parser::split_paragraph_text;
+use std::collections::BTreeMap;
 
 const DEFAULT_SCENE_BREAK: &str = "***";
 const LEGACY_SCENE_SEPARATOR: &str = "\n\n***\n\n";
@@ -15,6 +16,15 @@ const LEGACY_SCENE_SEPARATOR: &str = "\n\n***\n\n";
 /// chapter/scene identity. Legacy chapters without structured scenes use
 /// ordinal IDs so editing their text cannot silently change block identity.
 pub fn manuscript_to_book_ir(manuscript: &Manuscript) -> Result<BookIr, BookIrError> {
+    manuscript_to_book_ir_with_strong_spans(manuscript, &BTreeMap::new())
+}
+
+/// Add verified byte ranges to visual runs after resolving protected tokens.
+/// The caller provides ranges over visible text, keyed by stable paragraph ID.
+pub fn manuscript_to_book_ir_with_strong_spans(
+    manuscript: &Manuscript,
+    strong_spans: &BTreeMap<String, Vec<StrongSpan>>,
+) -> Result<BookIr, BookIrError> {
     let mut book = BookIr::new(&manuscript.book.id, &manuscript.book.title);
     book.author.clone_from(&manuscript.book.author);
     book.metadata.clone_from(&manuscript.book.metadata);
@@ -36,7 +46,8 @@ pub fn manuscript_to_book_ir(manuscript: &Manuscript) -> Result<BookIr, BookIrEr
                 chapter,
                 &populated_scenes,
                 manuscript.book.language.as_deref(),
-            );
+                strong_spans,
+            )?;
         }
     }
 
@@ -62,7 +73,8 @@ fn push_structured_scenes(
     chapter: &Chapter,
     scenes: &[&Scene],
     language: Option<&str>,
-) {
+    strong_spans: &BTreeMap<String, Vec<StrongSpan>>,
+) -> Result<(), BookIrError> {
     for (scene_index, scene) in scenes.iter().enumerate() {
         if scene_index > 0 {
             book.blocks.push(BookBlock::SceneBreak(SceneBreakBlock {
@@ -78,7 +90,13 @@ fn push_structured_scenes(
         }
 
         for paragraph in &scene.paragraphs {
-            let runs = protected_runs(&paragraph.original_text, language);
+            let mut runs = protected_runs(&paragraph.original_text, language);
+            if let Some(spans) = strong_spans.get(&paragraph.id) {
+                if !valid_strong_spans(&paragraph.original_text, spans) {
+                    return Err(BookIrError::InvalidStrongSpan(paragraph.id.clone()));
+                }
+                add_run_strong_spans(&mut runs, spans);
+            }
             let block = match paragraph.source.heading_level {
                 Some(level @ 2..=9) => BookBlock::ChapterHeading(HeadingBlock {
                     id: paragraph.id.clone(),
@@ -92,6 +110,28 @@ fn push_structured_scenes(
             };
             book.blocks.push(block);
         }
+    }
+    Ok(())
+}
+
+fn add_run_strong_spans(runs: &mut [InlineRun], spans: &[StrongSpan]) {
+    let mut offset = 0;
+    let mut left = 0;
+    for run in runs {
+        let end = offset + run.text.len();
+        while left < spans.len() && spans[left].end <= offset {
+            left += 1;
+        }
+        run.strong_spans.extend(
+            spans[left..]
+                .iter()
+                .take_while(|span| span.start < end)
+                .map(|span| StrongSpan {
+                    start: span.start.max(offset) - offset,
+                    end: span.end.min(end) - offset,
+                }),
+        );
+        offset = end;
     }
 }
 
@@ -128,6 +168,7 @@ fn editable_run(text: String, language: Option<&str>) -> InlineRun {
         direction: TextDirection::Auto,
         protection: RunProtection::Editable,
         lang: language.map(str::to_string),
+        strong_spans: Vec::new(),
     }
 }
 

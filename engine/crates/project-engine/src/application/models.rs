@@ -556,18 +556,55 @@ pub(crate) fn project_id_for(name: &str, canonical_root: &str) -> String {
     format!("project-{:x}", Sha256::digest(identity.as_bytes()))
 }
 
+const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+
+fn update_content_fingerprint(seed: u64, bytes: &[u8]) -> u64 {
+    const FNV_PRIME: u64 = 0x100000001b3;
+    bytes.iter().fold(seed, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)
+    })
+}
+
 /// Cheap content fingerprint (FNV-1a 64-bit) matching CLI conventions.
 pub fn content_fingerprint(bytes: &[u8]) -> String {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-    let hash = bytes.iter().fold(FNV_OFFSET_BASIS, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)
-    });
+    let hash = update_content_fingerprint(FNV_OFFSET_BASIS, bytes);
     format!("fnv1a64-{hash:016x}")
+}
+
+/// Same legacy fingerprint without allocating the complete stored file.
+pub(crate) fn content_fingerprint_reader(mut input: impl std::io::Read) -> std::io::Result<String> {
+    let mut buffer = [0; 16 * 1024];
+    let mut hash = FNV_OFFSET_BASIS;
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(format!("fnv1a64-{hash:016x}")),
+            Ok(n) => hash = update_content_fingerprint(hash, &buffer[..n]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 pub(crate) fn canonical_root(root: &Path) -> String {
     root.canonicalize()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| root.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_fingerprint_matches_the_existing_format_across_read_boundaries() {
+        assert_eq!(
+            content_fingerprint_reader(&b"abc"[..]).unwrap(),
+            "fnv1a64-e71fa2190541574b"
+        );
+        let data = "می‌رود;abc".repeat(9000);
+        assert_eq!(
+            content_fingerprint_reader(data.as_bytes()).unwrap(),
+            content_fingerprint(data.as_bytes())
+        );
+    }
 }
