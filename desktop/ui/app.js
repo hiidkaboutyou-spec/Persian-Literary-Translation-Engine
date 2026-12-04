@@ -518,8 +518,25 @@ function renderChapterMeta(chapter, title) {
   );
 }
 
-$("save-chapter-title").addEventListener("click", async () => {
-  const editor = state.chapterEditor;
+$("save-chapter-title").addEventListener("click", () => saveChapterTitle(state.chapterEditor));
+
+function titleChange(editor, title) {
+  return {
+    ...chapterSaveIdentity(editor),
+    expected_title: editor.savedTitle,
+    expected_revision_count: editor.titleRevisionCount,
+    new_title: title,
+  };
+}
+
+function recordSavedTitle(editor, title, count) {
+  editor.savedTitle = title;
+  editor.titleRevisionCount = count;
+  editor.chapter.translated_title = title;
+  if (currentChapterEditor(editor)) renderChapterMeta(editor.chapter, title);
+}
+
+async function saveChapterTitle(editor) {
   if (!currentChapterEditor(editor) || $("save-chapter-title").disabled) return;
   const title = $("editor-chapter-title").value;
   if (title === editor.savedTitle) return showNotice("No unsaved title change.");
@@ -528,20 +545,12 @@ $("save-chapter-title").addEventListener("click", async () => {
   try {
     const count = await invoke("apply_chapter_title_revision", {
       projectRoot: editor.projectRoot,
-      input: {
-        ...chapterSaveIdentity(editor),
-        expected_title: editor.savedTitle,
-        expected_revision_count: editor.titleRevisionCount,
-        new_title: title,
-      },
+      input: titleChange(editor, title),
     });
-    editor.savedTitle = title;
-    editor.titleRevisionCount = count;
-    editor.chapter.translated_title = title;
+    recordSavedTitle(editor, title, count);
     if (state.projectRoot === editor.projectRoot) {
       invalidatePilotUi("The chapter title changed. Refresh pilot review before inspecting it again.");
     }
-    if (currentChapterEditor(editor)) renderChapterMeta(editor.chapter, title);
     visibleChapterSave(editor, "Chapter title saved.");
   } catch (error) {
     if (error?.code === "edit_conflict") editor.titleStale = true;
@@ -549,7 +558,7 @@ $("save-chapter-title").addEventListener("click", async () => {
   } finally {
     setChapterWritePending(false);
   }
-});
+}
 
 $("save-chapter-revisions").addEventListener("click", async () => {
   const editor = state.chapterEditor;
@@ -563,32 +572,45 @@ $("save-chapter-revisions").addEventListener("click", async () => {
       expected_revision_count: row.revisionCount,
       new_text: row.textarea.value,
     }));
-  if (!drafts.length) return showNotice("No unsaved paragraph changes.");
+  const title = $("editor-chapter-title").value;
+  const titleDirty = title !== editor.savedTitle;
+  if (titleDirty && editor.titleStale) {
+    return showNotice("Copy any unsaved drafts, then reload the stale chapter before saving all.", "error");
+  }
+  if (titleDirty && !title.trim()) return showNotice("Enter a nonempty chapter title.", "error");
+  if (!drafts.length) return titleDirty ? saveChapterTitle(editor) : showNotice("No unsaved changes.");
   if (drafts.length > 64) return showNotice("Save at most 64 changed paragraphs at a time; use individual saves for larger sets.", "error");
   if (drafts.some(({row}) => row.stale)) {
     return showNotice("Copy any unsaved drafts, then reload the stale chapter before saving all.", "error");
   }
   setChapterWritePending(true);
   try {
-    const saved = await invoke("apply_chapter_revisions", {
+    const prose = {
+      ...chapterSaveIdentity(editor),
+      edits: drafts.map(({row, ...edit}) => edit),
+    };
+    const saved = await invoke(titleDirty ? "apply_chapter_save" : "apply_chapter_revisions", {
       projectRoot: editor.projectRoot,
-      input: {
-        ...chapterSaveIdentity(editor),
-        edits: drafts.map(({row, ...edit}) => edit),
-      },
+      input: titleDirty ? { title: titleChange(editor, title), prose } : prose,
     });
+    if (titleDirty) recordSavedTitle(editor, title, saved.title_revision_count);
     for (const {row, new_text} of drafts) {
       recordSavedParagraph(row, new_text);
     }
     if (state.projectRoot === editor.projectRoot) {
       invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
     }
-    const message = saved.saved_paragraphs === 1 ? "One paragraph saved." : saved.saved_paragraphs + " paragraphs saved together.";
+    const message = titleDirty
+      ? `Chapter title and ${saved.saved_paragraphs} paragraph${saved.saved_paragraphs === 1 ? "" : "s"} saved together.`
+      : saved.saved_paragraphs === 1 ? "One paragraph saved." : saved.saved_paragraphs + " paragraphs saved together.";
     visibleChapterSave(editor, saved.plain_text_refreshed
       ? message : message + " The text copy could not refresh; do not retry these saved revisions.",
       saved.plain_text_refreshed ? "success" : "warning");
   } catch (error) {
-    if (error?.code === "edit_conflict") editor.batchStale = true;
+    if (error?.code === "edit_conflict") {
+      editor.batchStale = true;
+      if (titleDirty) editor.titleStale = true;
+    }
     visibleChapterSave(editor, errorMessage(error), "error");
   } finally {
     setChapterWritePending(false);

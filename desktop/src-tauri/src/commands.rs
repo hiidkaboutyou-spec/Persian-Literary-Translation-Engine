@@ -4,11 +4,11 @@ use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
     BookParagraphStyle, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
-    CheckedChapterTitle, CheckedManualEdit, DecisionAction, HistoryEvent,
-    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
-    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
-    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
-    TranslationRevision, VecEventSink,
+    CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit,
+    DecisionAction, HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary,
+    LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission,
+    PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary, TranslatedChapter,
+    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -622,6 +622,19 @@ pub async fn apply_chapter_revisions(
             saved_paragraphs: saved.revisions.len(),
             plain_text_refreshed: saved.plain_text_refreshed,
         })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_chapter_save(
+    project_root: String,
+    input: CheckedChapterSave,
+) -> CommandResult<CheckedChapterSaveCommit> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        let mut sink = VecEventSink::new();
+        ApplicationService.apply_checked_chapter_save(&project, &input, &mut sink)
     })
     .await
 }

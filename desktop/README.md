@@ -147,9 +147,11 @@ support for the separate standalone browser editor.
 After loading a chapter, change **Published chapter title** and use
 **Save title**. This changes the display heading used by the local preview
 and the exported book without renaming the original chapter or its
-checkpoint. **Save all edits** applies only to paragraph edits. A title
-change has its own checked revision history, and a drafts warning also
-covers an unsaved title.
+checkpoint. **Save all edits** writes a changed title and changed paragraphs
+together in a single checked chapter save. If any change is stale or breaks
+the source structure, none of them is saved and all drafts remain visible.
+**Save title** still saves only the title. Title history remains separate
+from paragraph history, and the drafts warning covers both.
 
 Title edits are one nonempty line. An EPUB project needs a real imported
 chapter heading and must preserve its original inline markers. A generated

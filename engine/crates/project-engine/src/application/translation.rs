@@ -1219,7 +1219,30 @@ pub(super) fn apply_chapter_title(
     let stem = chapter_stem(&chapter.title, chapter.index);
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
-    if artifact.chapter_index != input.chapter_index
+    let revision_id = prepare_chapter_title(chapter, &mut artifact, input)?;
+    write_chapter_artifact(layout, &artifact, &stem)?;
+    emit_and_history(
+        layout,
+        &manifest.project_id,
+        sink,
+        None,
+        ProjectEvent::ManualChapterTitleEdit {
+            project_id: manifest.project_id.clone(),
+            chapter_index: input.chapter_index,
+            revision_id,
+        },
+    );
+    Ok(artifact.title_revisions.len())
+}
+
+fn prepare_chapter_title(
+    chapter: &ManuscriptChapter,
+    artifact: &mut TranslatedChapter,
+    input: &super::service::CheckedChapterTitle,
+) -> Result<String, ApplicationError> {
+    if chapter.index != input.chapter_index
+        || chapter.id != input.chapter_id
+        || artifact.chapter_index != input.chapter_index
         || artifact.chapter_id != input.chapter_id
         || artifact.source_fingerprint != input.source_fingerprint
         || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes())
@@ -1266,19 +1289,7 @@ pub(super) fn apply_chapter_title(
     });
     artifact.translated_title = Some(input.new_title.clone());
     artifact.quality_stale = true;
-    write_chapter_artifact(layout, &artifact, &stem)?;
-    emit_and_history(
-        layout,
-        &manifest.project_id,
-        sink,
-        None,
-        ProjectEvent::ManualChapterTitleEdit {
-            project_id: manifest.project_id.clone(),
-            chapter_index: input.chapter_index,
-            revision_id,
-        },
-    );
-    Ok(artifact.title_revisions.len())
+    Ok(revision_id)
 }
 
 pub(super) struct ManualTranslationDraft<'a> {
@@ -1296,12 +1307,30 @@ pub(super) fn apply_manual_translation_edits_with_expected(
     drafts: &[ManualTranslationDraft<'_>],
     sink: &mut dyn ProjectEventSink,
 ) -> Result<super::book_editor::OfflineBookEditCommit, ApplicationError> {
+    Ok(apply_manual_chapter_edits(layout, chapter_index, None, drafts, sink)?.1)
+}
+
+/// Apply a checked title and checked prose to the same in-memory artifact,
+/// then commit once. The caller has already checked the payload pairing and
+/// holds the project lock. Any rejection precedes all writes and events.
+pub(super) fn apply_manual_chapter_edits(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    title: Option<&super::service::CheckedChapterTitle>,
+    drafts: &[ManualTranslationDraft<'_>],
+    sink: &mut dyn ProjectEventSink,
+) -> Result<(Option<usize>, super::book_editor::OfflineBookEditCommit), ApplicationError> {
     if drafts.is_empty() {
         return Err(ApplicationError::Internal(
             "no manual edits requested".into(),
         ));
     }
     let manifest = super::project::load_manifest(layout)?;
+    if title.is_some_and(|input| {
+        input.project_id != manifest.project_id || input.chapter_index != chapter_index
+    }) {
+        return Err(ApplicationError::EditConflict);
+    }
     let project_id = manifest.project_id.clone();
     let manuscript = load_manuscript(layout)?;
     let chapter = manuscript
@@ -1312,6 +1341,9 @@ pub(super) fn apply_manual_translation_edits_with_expected(
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
 
+    let title_revision = title
+        .map(|input| prepare_chapter_title(chapter, &mut artifact, input))
+        .transpose()?;
     let mut revisions = Vec::with_capacity(drafts.len());
     for draft in drafts {
         revisions.push(prepare_manual_revision(
@@ -1328,6 +1360,20 @@ pub(super) fn apply_manual_translation_edits_with_expected(
         &txt_path,
         join_translated(&artifact.paragraphs).as_bytes(),
     );
+    let title_count = title_revision.map(|revision_id| {
+        emit_and_history(
+            layout,
+            &project_id,
+            sink,
+            None,
+            ProjectEvent::ManualChapterTitleEdit {
+                project_id: project_id.clone(),
+                chapter_index,
+                revision_id,
+            },
+        );
+        artifact.title_revisions.len()
+    });
     for revision in &revisions {
         emit_and_history(
             layout,
@@ -1341,10 +1387,13 @@ pub(super) fn apply_manual_translation_edits_with_expected(
             },
         );
     }
-    Ok(super::book_editor::OfflineBookEditCommit {
-        revisions,
-        plain_text_refreshed: mirror_result.is_ok(),
-    })
+    Ok((
+        title_count,
+        super::book_editor::OfflineBookEditCommit {
+            revisions,
+            plain_text_refreshed: mirror_result.is_ok(),
+        },
+    ))
 }
 
 fn prepare_manual_revision(

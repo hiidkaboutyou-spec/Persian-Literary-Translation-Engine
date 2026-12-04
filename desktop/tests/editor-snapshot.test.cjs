@@ -345,3 +345,62 @@ test("history that does not match the saved text cannot offer a restore", () => 
   restore.events.click();
   assert.equal(input.value, "کنونی");
 });
+
+test("Save all commits the title and prose together, and preserves newer typing", async () => {
+  const calls = [];
+  let resolveSave;
+  const { rows, batch, nodes } = batchHarness((name, args) => {
+    calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
+    return new Promise(resolve => { resolveSave = resolve; });
+  });
+  const title = nodes.get("editor-chapter-title");
+  title.value = "فصل نخست";
+  rows[0][0].value = "شیرین می‌رود";
+  const pending = batch.events.click();
+  assert.equal(batch.disabled, true);
+  assert.equal(nodes.get("save-chapter-title").disabled, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "apply_chapter_save");
+  const { prose, title: titleRequest } = calls[0].args.input;
+  assert.equal(prose.project_id, "project-a");
+  assert.equal(prose.chapter_index, 3);
+  assert.equal(titleRequest.translation_plan_fingerprint, prose.translation_plan_fingerprint);
+  assert.equal(titleRequest.expected_title, "Test");
+  assert.equal(titleRequest.expected_revision_count, 0);
+  assert.equal(titleRequest.new_title, "فصل نخست");
+  assert.equal(prose.edits[0].new_text, "شیرین می‌رود");
+  title.value = "فصل نخستِ تازه‌تر";
+  rows[0][0].value = "شیرین بازمی‌گردد";
+  await batch.events.click();
+  assert.equal(calls.length, 1);
+  resolveSave({ title_revision_count: 1, saved_paragraphs: 1, plain_text_refreshed: true });
+  await pending;
+  assert.equal(title.value, "فصل نخستِ تازه‌تر");
+  assert.equal(rows[0][0].value, "شیرین بازمی‌گردد");
+  assert.match(nodes.get("notice").textContent, /title and 1 paragraph saved together/i);
+  const retry = batch.events.click();
+  assert.equal(calls[1].args.input.title.expected_title, "فصل نخست");
+  assert.equal(calls[1].args.input.title.expected_revision_count, 1);
+  assert.equal(calls[1].args.input.prose.edits[0].expected_text, "شیرین می‌رود");
+  assert.equal(calls[1].args.input.prose.edits[0].expected_revision_count, 1);
+  resolveSave({ title_revision_count: 2, saved_paragraphs: 1, plain_text_refreshed: true });
+  await retry;
+});
+
+test("a stale mixed save leaves both drafts and never falls back to two writes", async () => {
+  const calls = [];
+  const { rows, batch, nodes } = batchHarness((name) => {
+    calls.push(name);
+    throw { code: "edit_conflict", message: "Reload the chapter before saving." };
+  });
+  nodes.get("editor-chapter-title").value = "فصل نخست";
+  rows[1][0].value = "پیش‌نویس دوم";
+  await batch.events.click();
+  assert.deepEqual(calls, ["apply_chapter_save"]);
+  assert.equal(nodes.get("editor-chapter-title").value, "فصل نخست");
+  assert.equal(rows[1][0].value, "پیش‌نویس دوم");
+  assert.equal(batch.disabled, true);
+  assert.equal(nodes.get("save-chapter-title").disabled, true);
+  await batch.events.click();
+  assert.equal(calls.length, 1);
+});
