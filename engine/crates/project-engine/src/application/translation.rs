@@ -726,6 +726,32 @@ fn translated_manuscript_for_book_ir(
 // Translation run
 // ---------------------------------------------------------------------------
 
+/// Preserve the prior run as one directory, only on an explicit new start
+/// while the project lock is held. Never overwrite another archived run.
+fn archive_translation_for_new_source(layout: &ProjectLayout) -> Result<(), ApplicationError> {
+    let archive_root = layout.root.join("translation-archive");
+    super::project::ensure_real_storage_directory(&archive_root)?;
+    let timestamp = Utc::now().timestamp_micros();
+    for suffix in 0..32 {
+        let slot = archive_root.join(format!("snapshot-{timestamp}-{suffix}"));
+        match fs::create_dir(&slot) {
+            Ok(()) => {
+                if let Err(error) = fs::rename(&layout.translation_dir, slot.join("run")) {
+                    let _ = fs::remove_dir(&slot);
+                    return Err(error.into());
+                }
+                // The next atomic progress write creates the new directory.
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(ApplicationError::PersistenceFailure(
+        "Could not reserve a place to preserve the previous translation run.".into(),
+    ))
+}
+
 /// Orchestrated translation over all (or a bounded subset of) chapters.
 /// Pause/cancel flags are checked at chapter boundaries — the safest resume
 /// point — and persisted progress is updated after every chapter.
@@ -741,6 +767,16 @@ pub fn run_translation(
         ApplicationError::InvalidProject("project has no imported source".to_string())
     })?;
 
+    // A previous analysis may still be on disk after an explicit re-import.
+    if manifest
+        .analysis
+        .as_ref()
+        .is_none_or(|analysis| analysis.source_fingerprint != source_record.fingerprint)
+    {
+        return Err(ApplicationError::AnalysisFailed(
+            "run analysis for the currently imported source before starting translation".into(),
+        ));
+    }
     // Translation requires deterministic intelligence for chapter context.
     let intelligence = load_deterministic_artifact(layout)?.ok_or_else(|| {
         ApplicationError::AnalysisFailed("run analysis before starting translation".to_string())
@@ -769,7 +805,25 @@ pub fn run_translation(
         &style_profile,
     );
 
-    let mut progress = match (resume, load_progress(layout)?) {
+    let mut previous_progress = load_progress(layout)?;
+    if !resume
+        && previous_progress
+            .as_ref()
+            .is_some_and(|previous| previous.source_fingerprint != source_record.fingerprint)
+    {
+        if fs::File::open(&manuscript.source.path).and_then(content_fingerprint_reader)?
+            != source_record.fingerprint
+        {
+            return Err(ApplicationError::InvalidProject(
+                "the stored source changed; restore the imported copy before starting a new run"
+                    .into(),
+            ));
+        }
+        archive_translation_for_new_source(layout)?;
+        previous_progress = None;
+    }
+
+    let mut progress = match (resume, previous_progress) {
         (true, Some(existing)) => {
             if existing.source_fingerprint == source_record.fingerprint {
                 existing
@@ -1284,6 +1338,96 @@ pub(super) fn apply_manual_translation_edit_with_expected(
         .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
 }
 
+/// A compare-and-save token, not a credential. Changes to source import,
+/// active run or plan invalidate old windows even when chapter prose is equal.
+pub(super) fn editor_generation(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+) -> Result<String, ApplicationError> {
+    let manifest = super::project::load_manifest(layout)?;
+    let source = manifest
+        .source
+        .as_ref()
+        .ok_or(ApplicationError::NoCheckpoint)?;
+    let progress = load_progress(layout)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if progress.project_id != manifest.project_id
+        || progress.source_fingerprint != source.fingerprint
+        || progress.translation_plan_fingerprint.is_empty()
+    {
+        return Err(ApplicationError::EditBasisConflict(
+            "Translate the chapter for the current source before editing it.",
+        ));
+    }
+    let bytes = serde_json::to_vec(&(
+        "desktop-editor-generation/v1",
+        &manifest.project_id,
+        &source.fingerprint,
+        &source.imported_at,
+        &progress.run_id,
+        &progress.translation_plan_fingerprint,
+        chapter_index,
+    ))
+    .map_err(|error| {
+        ApplicationError::Internal(format!("could not encode editor generation: {error}"))
+    })?;
+    Ok(crate::artifact_integrity::sha256_hex(&bytes))
+}
+
+pub(super) fn check_editor_generation(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    expected: Option<&str>,
+) -> Result<(), ApplicationError> {
+    if let Some(expected) = expected {
+        if expected != editor_generation(layout, chapter_index)? {
+            return Err(ApplicationError::EditBasisConflict(
+                "This chapter was reopened under a different source or translation run. Keep your draft and reload the chapter before saving.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A chapter-local ID and prose fingerprint alone cannot distinguish an
+/// old import (e.g. unchanged chapters with a different byline) or a
+/// superseded translation plan. Verify the complete stored source at save.
+fn validate_editor_save_basis(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+    manuscript: &document_engine::Manuscript,
+    chapter: &ManuscriptChapter,
+    artifact: &TranslatedChapter,
+) -> Result<(), ApplicationError> {
+    let source = manifest
+        .source
+        .as_ref()
+        .ok_or(ApplicationError::NoCheckpoint)?;
+    let progress = load_progress(layout)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if progress.project_id != manifest.project_id
+        || progress.source_fingerprint != source.fingerprint
+        || progress.translation_plan_fingerprint.is_empty()
+        || progress.translation_plan_fingerprint != artifact.translation_plan_fingerprint
+        || artifact.chapter_index != chapter.index
+        || artifact.chapter_id != chapter.id
+        || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes())
+    {
+        return Err(ApplicationError::EditBasisConflict(
+            "This chapter belongs to an older source or translation run. Keep your draft and reload a chapter translated for the current source.",
+        ));
+    }
+    let current = fs::File::open(&manuscript.source.path)
+        .and_then(content_fingerprint_reader)
+        .map_err(|_| ApplicationError::EditBasisConflict(
+            "The stored source could not be verified. Keep your draft and restore the imported source before saving.",
+        ))?;
+    if current != source.fingerprint {
+        return Err(ApplicationError::EditBasisConflict(
+            "The stored source changed. Keep your draft and restore the imported copy, or re-import and translate the new source.",
+        ));
+    }
+    Ok(())
+}
+
 /// The caller already owns the project's manual-edit lock.
 pub(super) fn apply_chapter_title(
     layout: &ProjectLayout,
@@ -1303,6 +1447,8 @@ pub(super) fn apply_chapter_title(
     let stem = chapter_stem(&chapter.title, chapter.index);
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+    validate_editor_save_basis(layout, &manifest, &manuscript, chapter, &artifact)?;
+
     let revision_id = prepare_chapter_title(chapter, &mut artifact, input)?;
     write_chapter_artifact(layout, &artifact, &stem)?;
     emit_and_history(
@@ -1425,6 +1571,8 @@ pub(super) fn apply_manual_chapter_edits(
     let stem = chapter_stem(&chapter.title, chapter.index);
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+
+    validate_editor_save_basis(layout, &manifest, &manuscript, chapter, &artifact)?;
 
     let title_revision = title
         .map(|input| prepare_chapter_title(chapter, &mut artifact, input))
@@ -1694,25 +1842,29 @@ pub(super) fn load_publication_manuscript(
         ));
     }
     validate_export_readiness(layout, manifest, &manuscript)?;
-    // EPUB inline roles belong to the imported package, even when changing
-    // an XHTML tag does not change the stored chapter text/marker tokens.
-    if manuscript.source.format == DocumentFormat::Epub {
-        let expected = manifest
-            .source
-            .as_ref()
-            .map(|record| record.fingerprint.as_str());
-        let fingerprint = fs::File::open(&manuscript.source.path)
-            .and_then(content_fingerprint_reader)
-            .map_err(|error| {
-                ApplicationError::ExportUnavailable(format!(
-                    "could not verify the stored EPUB: {error}"
-                ))
-            })?;
-        if expected != Some(fingerprint.as_str()) {
-            return Err(ApplicationError::ExportUnavailable(
-                "the stored EPUB no longer matches the imported package; restore its original copy or reimport before publishing".into(),
-            ));
-        }
+    // Metadata, inline roles, and publication structure can change without
+    // changing any translated chapter's text fingerprint. The actual source
+    // copy is part of the publication basis for every format.
+    let stored = if manuscript.source.format == DocumentFormat::Epub {
+        "EPUB"
+    } else {
+        "source file"
+    };
+    let expected = manifest
+        .source
+        .as_ref()
+        .map(|record| record.fingerprint.as_str());
+    let fingerprint = fs::File::open(&manuscript.source.path)
+        .and_then(content_fingerprint_reader)
+        .map_err(|error| {
+            ApplicationError::ExportUnavailable(format!(
+                "could not verify the stored {stored}: {error}"
+            ))
+        })?;
+    if expected != Some(fingerprint.as_str()) {
+        return Err(ApplicationError::ExportUnavailable(format!(
+            "the stored {stored} no longer matches the imported copy; restore its original copy or reimport before publishing"
+        )));
     }
     Ok(manuscript)
 }
@@ -1749,7 +1901,7 @@ pub(super) fn render_book_preview_html_with_options(
 ) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
-    let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
+    let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
     document_engine::render_persian_book_html_with_options(&book, options).map_err(|error| {
         ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
     })
@@ -1793,10 +1945,21 @@ fn export_publication(
     let normalized = format.trim().to_ascii_lowercase();
     let record = match normalized.as_str() {
         "docx" => export_docx(layout, &manifest, &manuscript, with_word_contents)?,
-        "epub" => export_epub(layout, &manifest, &manuscript)?,
+        "epub" => export_epub(
+            layout,
+            &manifest,
+            &manuscript,
+            document_engine::BookFontProfile::System,
+        )?,
+        "epub-vazirmatn" => export_epub(
+            layout,
+            &manifest,
+            &manuscript,
+            document_engine::BookFontProfile::Vazirmatn,
+        )?,
         other => {
             return Err(ApplicationError::ExportUnavailable(format!(
-                "unsupported export format '{other}'; expected docx or epub"
+                "unsupported export format '{other}'; expected docx, epub, or epub-vazirmatn"
             )))
         }
     };
@@ -1822,15 +1985,16 @@ fn export_publication(
 fn load_translated_book_ir(
     layout: &ProjectLayout,
     manuscript: &document_engine::Manuscript,
-    title: &str,
+    manifest: &super::models::ProjectFile,
 ) -> Result<document_engine::BookIr, ApplicationError> {
-    load_translated_book_ir_for_publication(layout, manuscript, title, false).map(|(book, _)| book)
+    load_translated_book_ir_for_publication(layout, manuscript, manifest, false)
+        .map(|(book, _)| book)
 }
 
 fn load_translated_book_ir_for_publication(
     layout: &ProjectLayout,
     manuscript: &document_engine::Manuscript,
-    title: &str,
+    manifest: &super::models::ProjectFile,
     require_exact_prose: bool,
 ) -> Result<(document_engine::BookIr, Option<chrono::DateTime<Utc>>), ApplicationError> {
     let mut latest_revision = None;
@@ -1875,7 +2039,18 @@ fn load_translated_book_ir_for_publication(
         }
         artifacts.push(artifact);
     }
-    let translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
+    let metadata = manifest
+        .publication_metadata
+        .as_ref()
+        .filter(|_| manuscript.source.format != DocumentFormat::Epub);
+    let title = metadata
+        .and_then(|m| m.title.as_deref())
+        .unwrap_or(&manifest.name);
+    let mut translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
+    if let Some(author) = metadata.and_then(|m| m.author.as_ref()) {
+        translated.manuscript.book.author = Some(author.clone());
+    }
+    latest_revision = latest_revision.max(metadata.map(|m| m.edited_at));
     document_engine::manuscript_to_book_ir_with_inline_spans(
         &translated.manuscript,
         &translated.strong_spans,
@@ -1893,7 +2068,7 @@ fn export_docx(
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
-    let book = load_translated_book_ir(layout, manuscript, &manifest.name)?;
+    let book = load_translated_book_ir(layout, manuscript, manifest)?;
     let relative_path = if with_contents {
         "manuscript-with-contents.docx"
     } else {
@@ -1921,13 +2096,20 @@ fn export_epub(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    font_profile: document_engine::BookFontProfile,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let source = manifest.source.as_ref().ok_or_else(|| {
         ApplicationError::ExportUnavailable("project has no imported source".to_string())
     })?;
     if source.format.eq_ignore_ascii_case("txt") && manuscript.source.format == DocumentFormat::Txt
     {
-        return export_authored_text_epub(layout, manifest, manuscript);
+        return export_authored_text_epub(layout, manifest, manuscript, font_profile);
+    }
+    if font_profile != document_engine::BookFontProfile::System {
+        return Err(ApplicationError::ExportUnavailable(
+            "the Vazirmatn EPUB edition requires a plain TXT source; use plain EPUB export to preserve an imported package"
+                .into(),
+        ));
     }
     if !source.format.eq_ignore_ascii_case("epub") {
         return Err(ApplicationError::ExportUnavailable(
@@ -2035,6 +2217,7 @@ fn export_authored_text_epub(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    font_profile: document_engine::BookFontProfile,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let progress = load_progress(layout)?.ok_or_else(|| {
         ApplicationError::ExportUnavailable("authored EPUB needs complete saved translation".into())
@@ -2050,16 +2233,20 @@ fn export_authored_text_epub(
         ));
     }
     let (book, revision) =
-        load_translated_book_ir_for_publication(layout, manuscript, &manifest.name, true)?;
+        load_translated_book_ir_for_publication(layout, manuscript, manifest, true)?;
     let modified = revision.map_or(progress.updated_at, |date| date.max(progress.updated_at));
-    let bytes = document_engine::render_persian_book_epub(
+    let bytes = document_engine::render_persian_book_epub_with_font(
         &book,
         &modified.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        font_profile,
     )
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
     })?;
-    let relative_path = "manuscript.epub";
+    let relative_path = match font_profile {
+        document_engine::BookFontProfile::System => "manuscript.epub",
+        document_engine::BookFontProfile::Vazirmatn => "manuscript-vazirmatn.epub",
+    };
     super::project::atomic_write_bytes(&layout.export_dir.join(relative_path), &bytes)?;
     Ok(super::models::ExportRecord {
         format: "epub".into(),

@@ -30,7 +30,7 @@ function harness(invoke) {
     window: { __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {} },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8"), context);
-  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix", previous: "نسخهٔ پیشین می‌رسد", new: "بازبینی"}]}] }, null, "/project/a");', context);
+  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ generation:"rendered-generation", chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix", previous: "نسخهٔ پیشین می‌رسد", new: "بازبینی"}]}] }, null, "/project/a");', context);
   vm.runInContext("$('editor-chapter-index').value = '9'", context);
   const [, input, save, restore] = nodes.get("paragraph-editor").children[0].children;
   return { context, nodes, input, save, restore };
@@ -50,17 +50,18 @@ test("a save is bound to the rendered chapter and the submitted text", async () 
   input.value = "ویرایش دوم";
   resolveSave();
   await pending;
-  assert.equal(calls[0].chapterIndex, 3);
+  assert.equal(calls[0].input.chapterIndex, 3);
+  assert.equal(calls[0].generation, "rendered-generation");
   assert.equal(calls[0].projectRoot, "/project/a");
-  assert.equal(calls[0].paragraphId, "stable-id");
-  assert.equal(calls[0].expectedText, "بازبینی");
-  assert.equal(calls[0].expectedRevisionCount, 1);
-  assert.equal(calls[0].newText, "ویرایش اول");
+  assert.equal(calls[0].input.paragraphId, "stable-id");
+  assert.equal(calls[0].input.expectedText, "بازبینی");
+  assert.equal(calls[0].input.expectedRevisionCount, 1);
+  assert.equal(calls[0].input.newText, "ویرایش اول");
   assert.equal(disabledWhileSaving, true);
   await save.events.click();
-  assert.equal(calls[1].expectedText, "ویرایش اول");
-  assert.equal(calls[1].expectedRevisionCount, 2);
-  assert.equal(calls[1].newText, "ویرایش دوم");
+  assert.equal(calls[1].input.expectedText, "ویرایش اول");
+  assert.equal(calls[1].input.expectedRevisionCount, 2);
+  assert.equal(calls[1].input.newText, "ویرایش دوم");
 });
 
 test("rows from a previous project cannot submit edits into the active project", async () => {
@@ -92,7 +93,7 @@ test("a stale edit remains in the textarea without an automatic retry", async ()
 function batchHarness(invoke) {
   const ui = harness(invoke);
   vm.runInContext(
-    'state.snapshot = {project_id:"project-a"}; renderChapter({chapter_index:3, chapter_id:"chapter-a", source_fingerprint:"source-a", context_fingerprint:"context-a", translation_plan_fingerprint:"plan-a", title:"Test", style_profile:"literary", paragraphs:[{paragraph_id:"first",source:"One",translated:"اول",revisions:[]},{paragraph_id:"second",source:"Two",translated:"دوم",revisions:[{}]}]}, null, "/project/a");',
+    'state.snapshot = {project_id:"project-a"}; renderChapter({generation:"batch-generation",chapter_index:3, chapter_id:"chapter-a", source_fingerprint:"source-a", context_fingerprint:"context-a", translation_plan_fingerprint:"plan-a", title:"Test", style_profile:"literary", paragraphs:[{paragraph_id:"first",source:"One",translated:"اول",revisions:[]},{paragraph_id:"second",source:"Two",translated:"دوم",revisions:[{}]}]}, null, "/project/a");',
     ui.context,
   );
   const rows = ui.nodes.get("paragraph-editor").children.map(block => block.children.slice(1));
@@ -117,6 +118,7 @@ test("chapter save submits captured changed rows once and preserves newer typing
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "apply_chapter_revisions");
   assert.equal(calls[0].args.projectRoot, "/project/a");
+  assert.equal(calls[0].args.generation, "batch-generation");
   assert.equal(calls[0].args.input.project_id, "project-a");
   assert.equal(calls[0].args.input.chapter_index, 3);
   assert.deepEqual(calls[0].args.input.edits, [
@@ -128,8 +130,8 @@ test("chapter save submits captured changed rows once and preserves newer typing
   assert.equal(rows[0][0].value, "یک تازه‌تر");
   assert.match(nodes.get("notice").textContent, /text copy could not refresh/i);
   await rows[0][1].events.click();
-  assert.equal(calls[1].args.expectedText, "یک تازه");
-  assert.equal(calls[1].args.expectedRevisionCount, 1);
+  assert.equal(calls[1].args.input.expectedText, "یک تازه");
+  assert.equal(calls[1].args.input.expectedRevisionCount, 1);
 });
 
 test("stale chapter save keeps every draft and requires a fresh chapter load", async () => {
@@ -238,6 +240,7 @@ test("chapter title is saved with its own revision baseline and newer text stays
   finish(1);
   await pending;
   assert.equal(calls[0].name,"apply_chapter_title_revision");
+  assert.equal(calls[0].args.generation,"batch-generation");
   assert.equal(calls[0].args.input.expected_title,"Test");
   assert.equal(calls[0].args.input.expected_revision_count,0);
   assert.equal(calls[0].args.input.new_title,"فصل نخست فارسی");
@@ -276,9 +279,9 @@ test("loading the previous text changes only the draft until a checked save", as
   await save.events.click();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "apply_manual_edit");
-  assert.equal(calls[0].args.expectedText, "بازبینی");
-  assert.equal(calls[0].args.expectedRevisionCount, 1);
-  assert.equal(calls[0].args.newText, "نسخهٔ پیشین می‌رسد");
+  assert.equal(calls[0].args.input.expectedText, "بازبینی");
+  assert.equal(calls[0].args.input.expectedRevisionCount, 1);
+  assert.equal(calls[0].args.input.newText, "نسخهٔ پیشین می‌رسد");
   assert.equal(restore.disabled, false);
   restore.events.click();
   assert.equal(input.value, "بازبینی");
@@ -362,6 +365,7 @@ test("Save all commits the title and prose together, and preserves newer typing"
   assert.equal(nodes.get("save-chapter-title").disabled, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "apply_chapter_save");
+  assert.equal(calls[0].args.generation, "batch-generation");
   const { prose, title: titleRequest } = calls[0].args.input;
   assert.equal(prose.project_id, "project-a");
   assert.equal(prose.chapter_index, 3);
@@ -415,7 +419,7 @@ test("the selected split is a checked structural draft, not an implicit blank-li
   });
   const render = (format, split) => vm.runInContext(
     `state.snapshot = {project_id:"project-a",source:{format:${JSON.stringify(format)}}};
-    renderChapter({chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
+    renderChapter({generation:"split-generation",chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
     context_fingerprint:"context-a",translation_plan_fingerprint:"plan-a",title:"Test",
     paragraphs:[{paragraph_id:"stable-id",source:"One",translated:"اول\\n\\nدوم",publication_split:${split},revisions:[]}]},null,"/project/a");`,context);
   render("epub", false);
@@ -428,6 +432,7 @@ test("the selected split is a checked structural draft, not an implicit blank-li
   const saving = save.events.click();
   assert.equal(toggle.disabled, true);
   assert.equal(calls[0].name, "apply_chapter_revisions");
+  assert.equal(calls[0].args.generation, "split-generation");
   const [draft] = calls[0].args.input.edits;
   assert.equal(draft.publication_split, true);
   assert.equal(draft.expected_text, draft.new_text);

@@ -3054,3 +3054,190 @@ fn authored_epub_refuses_markdown_instead_of_silently_flattening_assets() {
         .export
         .is_none());
 }
+
+#[test]
+fn saved_publication_metadata_is_atomic_reversible_and_shared_by_offline_outputs() {
+    use project_engine::application::{ApplicationError, CheckedPublicationMetadata};
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("sample.txt");
+    let source = b"Chapter 1\n\nThe wind came down the ravine.\n\nChapter 2\n\nThe lamp stayed lit by the wall.\n";
+    std::fs::write(&src, source).unwrap();
+    let path = temp.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&path, "Workspace", Some(&src), &mut sink).unwrap();
+    let initial = service
+        .snapshot(&project)
+        .unwrap()
+        .publication_metadata
+        .unwrap();
+    assert_eq!(initial.basis.revision, 0);
+    assert_eq!(initial.inherited_title, "Workspace");
+    // Omitted persisted field is the backwards-compatible old-manifest shape.
+    assert!(!std::fs::read_to_string(path.join("project.json"))
+        .unwrap()
+        .contains("\"publication_metadata\""));
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let old_epub = project.layout.export_dir.join("manuscript.epub");
+    let previous_epub = std::fs::read(&old_epub).unwrap();
+    let manifest = path.join("project.json");
+    let before_invalid = std::fs::read(&manifest).unwrap();
+    let invalid = service.save_publication_metadata(
+        &project,
+        CheckedPublicationMetadata {
+            basis: initial.basis.clone(),
+            title: Some("Valid paired title".into()),
+            author: Some("Bad\u{ffff}credit".into()),
+        },
+    );
+    assert!(matches!(
+        invalid,
+        Err(ApplicationError::PublicationMetadataUnavailable(_))
+    ));
+    assert_eq!(std::fs::read(&manifest).unwrap(), before_invalid);
+
+    let title = "رمانِ تازه & <نمونه>";
+    let author = "شیرین & سامان";
+    let saved = service
+        .save_publication_metadata(
+            &project,
+            CheckedPublicationMetadata {
+                basis: initial.basis.clone(),
+                title: Some(format!("  {title}  ")),
+                author: Some(author.into()),
+            },
+        )
+        .unwrap();
+    assert_eq!(saved.basis.revision, 1);
+    assert_eq!(saved.title.as_deref(), Some(title));
+    let after_save = std::fs::read(&manifest).unwrap();
+    let stale = service.save_publication_metadata(
+        &project,
+        CheckedPublicationMetadata {
+            basis: initial.basis.clone(),
+            title: Some("Other window".into()),
+            author: None,
+        },
+    );
+    assert!(matches!(
+        stale,
+        Err(ApplicationError::PublicationMetadataConflict)
+    ));
+    assert_eq!(std::fs::read(&manifest).unwrap(), after_save);
+    assert_eq!(std::fs::read(&old_epub).unwrap(), previous_epub);
+    let same = service
+        .save_publication_metadata(
+            &project,
+            CheckedPublicationMetadata {
+                basis: saved.basis.clone(),
+                title: saved.title.clone(),
+                author: saved.author.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(same, saved);
+    assert_eq!(std::fs::read(&manifest).unwrap(), after_save);
+    let reopened = ApplicationService::open_project(&path).unwrap();
+    let snapshot = service.snapshot(&reopened).unwrap();
+    assert!(snapshot.export.is_none());
+    assert_eq!(snapshot.name, "Workspace");
+    assert_eq!(snapshot.publication_metadata, Some(saved.clone()));
+    let chapter_after = service.get_translated_chapter(&reopened, 0).unwrap();
+    assert_eq!(chapter.chapter_id, chapter_after.chapter_id);
+    assert_eq!(
+        chapter.paragraphs[0].paragraph_id,
+        chapter_after.paragraphs[0].paragraph_id
+    );
+    assert_eq!(
+        chapter.paragraphs[0].translated,
+        chapter_after.paragraphs[0].translated
+    );
+
+    let preview = service
+        .render_book_preview_html_with_options(&reopened, Default::default())
+        .unwrap();
+    assert!(preview.contains("<title>رمانِ تازه &amp; &lt;نمونه&gt;</title>"));
+    assert!(preview.contains("شیرین &amp; سامان"));
+    for format in ["docx", "epub"] {
+        let artifact = service
+            .export_project_as(&reopened, format, &mut sink)
+            .unwrap();
+        let exported = reopened.layout.export_dir.join(artifact.relative_path);
+        let book = document_engine::ingest_file(&exported).unwrap().book;
+        assert_eq!(book.title, title);
+        assert_eq!(book.author.as_deref(), Some(author));
+    }
+    let fresh = std::fs::read(&old_epub).unwrap();
+    service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    assert_eq!(std::fs::read(&old_epub).unwrap(), fresh);
+    // An imported EPUB must keep its own package metadata.
+    let attached = ApplicationService::create_project(
+        temp.path().join("from-epub"),
+        "Existing package",
+        Some(&old_epub),
+        &mut sink,
+    )
+    .unwrap();
+    assert!(service
+        .snapshot(&attached)
+        .unwrap()
+        .publication_metadata
+        .is_none());
+    assert!(matches!(
+        service.save_publication_metadata(
+            &attached,
+            CheckedPublicationMetadata {
+                basis: saved.basis.clone(),
+                title: None,
+                author: None
+            }
+        ),
+        Err(ApplicationError::PublicationMetadataUnavailable(_))
+    ));
+
+    let reset = service
+        .save_publication_metadata(
+            &reopened,
+            CheckedPublicationMetadata {
+                basis: saved.basis.clone(),
+                title: None,
+                author: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(reset.basis.revision, 2);
+    assert!(reset.title.is_none() && reset.author.is_none());
+    assert!(matches!(
+        service.save_publication_metadata(
+            &reopened,
+            CheckedPublicationMetadata {
+                basis: initial.basis,
+                title: None,
+                author: None,
+            }
+        ),
+        Err(ApplicationError::PublicationMetadataConflict)
+    ));
+    // Re-importing even the same bytes starts a fresh source basis.
+    service.import_book(&reopened, &src, &mut sink).unwrap();
+    assert!(matches!(
+        service.save_publication_metadata(
+            &reopened,
+            CheckedPublicationMetadata {
+                basis: reset.basis,
+                title: Some(title.into()),
+                author: None,
+            }
+        ),
+        Err(ApplicationError::PublicationMetadataConflict)
+    ));
+    assert_eq!(std::fs::read(&src).unwrap(), source);
+}
