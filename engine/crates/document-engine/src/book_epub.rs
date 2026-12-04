@@ -1,0 +1,396 @@
+//! Reflowable Persian EPUB authored from canonical, already translated Book IR.
+//! Source-aware EPUB import/rebuild is a separate path and never uses this.
+use crate::{BookBlock, BookIr, DocumentError, HeadingBlock, InlineRun, TextDirection};
+use std::fmt::Write as _;
+use std::io::{Cursor, Write};
+use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipWriter};
+
+const START: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
+const XHTML: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="fa" lang="fa" dir="rtl">"#;
+const CSS: &str = "body {text-align:start; line-height:1.75} p {white-space:pre-wrap} .scene-break {text-align:center; margin:1.5em 0}";
+
+/// Construct the complete EPUB before the project replaces an export file.
+/// `modified` is the latest persisted book revision time, not the current
+/// export time, so regeneration of the same book is byte reproducible.
+pub fn render_persian_book_epub(book: &BookIr, modified: &str) -> Result<Vec<u8>, DocumentError> {
+    book.validate()
+        .map_err(|error| invalid(format!("invalid Book IR: {error:?}")))?;
+    let timestamp = modified.as_bytes();
+    if timestamp.len() != 20
+        || !timestamp
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| match index {
+                4 | 7 => *byte == b'-',
+                10 => *byte == b'T',
+                13 | 16 => *byte == b':',
+                19 => *byte == b'Z',
+                _ => byte.is_ascii_digit(),
+            })
+    {
+        return Err(invalid("expected a UTC publication revision timestamp"));
+    }
+    if !valid_text(&book.title)
+        || book.title.trim().is_empty()
+        || book
+            .author
+            .as_deref()
+            .is_some_and(|author| !valid_text(author))
+    {
+        return Err(invalid("invalid EPUB title or author"));
+    }
+
+    let mut starts = Vec::new();
+    for (index, block) in book.blocks.iter().enumerate() {
+        if let BookBlock::ChapterHeading(heading) = block {
+            if heading.level == 1 {
+                starts.push(index);
+            } else if !(2..=6).contains(&heading.level) {
+                return Err(invalid("EPUB heading level must be 1 through 6"));
+            }
+        }
+        let runs = match block {
+            BookBlock::ChapterHeading(heading) => &heading.runs,
+            BookBlock::Paragraph(paragraph) => &paragraph.runs,
+            BookBlock::SceneBreak(scene) => {
+                if scene
+                    .marker
+                    .as_deref()
+                    .is_some_and(|value| !valid_text(value))
+                {
+                    return Err(invalid("invalid EPUB scene break"));
+                }
+                continue;
+            }
+        };
+        if !runs.iter().any(|run| !run.text.trim().is_empty())
+            || runs.iter().any(|run| {
+                !valid_text(&run.text) || run.lang.as_deref().is_some_and(|lang| !valid_lang(lang))
+            })
+        {
+            return Err(invalid("empty EPUB block or unsupported XML text/language"));
+        }
+    }
+    if starts.first() != Some(&0) {
+        return Err(invalid("authored EPUB requires an opening chapter heading"));
+    }
+    starts.push(book.blocks.len());
+
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    // OCF requires mimetype first, uncompressed and without ZIP extra data.
+    entry(
+        &mut zip,
+        "mimetype",
+        "application/epub+zip",
+        CompressionMethod::Stored,
+    )?;
+    entry(
+        &mut zip,
+        "META-INF/container.xml",
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#
+        ),
+        CompressionMethod::Deflated,
+    )?;
+    entry(&mut zip, "EPUB/book.css", CSS, CompressionMethod::Deflated)?;
+
+    let mut package = format!(
+        r#"{START}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="fa"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">urn:literary-engine:book:{}"#,
+        anchor(&book.id)
+    );
+    package.push_str("</dc:identifier><dc:title>");
+    escape(&mut package, &book.title);
+    package.push_str("</dc:title><dc:language>fa</dc:language>");
+    if let Some(author) = book
+        .author
+        .as_ref()
+        .filter(|author| !author.trim().is_empty())
+    {
+        package.push_str("<dc:creator>");
+        escape(&mut package, author);
+        package.push_str("</dc:creator>");
+    }
+    write!(package, r#"<meta property="dcterms:modified">{modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="style" href="book.css" media-type="text/css"/>"#).unwrap();
+
+    let mut nav = format!(
+        r#"{START}{XHTML}<head><title>فهرست فصل‌ها</title></head><body><nav epub:type="toc" id="toc"><h1>فهرست فصل‌ها</h1><ol>"#
+    );
+    let mut spine = String::from(r#"<spine page-progression-direction="rtl">"#);
+    for (index, range) in starts.windows(2).enumerate() {
+        let n = index + 1;
+        let blocks = &book.blocks[range[0]..range[1]];
+        let BookBlock::ChapterHeading(heading) = &blocks[0] else {
+            unreachable!()
+        };
+        let name = format!("chapter-{n}.xhtml");
+        let chapter_id = anchor(&heading.id);
+        write!(
+            package,
+            r#"<item id="chapter-{n}" href="{name}" media-type="application/xhtml+xml"/>"#
+        )
+        .unwrap();
+        write!(spine, r#"<itemref idref="chapter-{n}"/>"#).unwrap();
+        write!(nav, r#"<li><a href="{name}#{chapter_id}">"#).unwrap();
+        heading_label(&mut nav, heading);
+        nav.push_str("</a></li>");
+
+        let mut html = format!("{START}{XHTML}<head><title>");
+        heading_label(&mut html, heading);
+        html.push_str(r#"</title><link rel="stylesheet" href="book.css" type="text/css"/></head><body><section epub:type="chapter">"#);
+        for block in blocks {
+            let (tag, runs) = match block {
+                BookBlock::ChapterHeading(h) => (
+                    ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(h.level - 1)],
+                    &h.runs,
+                ),
+                BookBlock::Paragraph(p) => ("p", &p.runs),
+                BookBlock::SceneBreak(scene) => {
+                    write!(
+                        html,
+                        r#"<p id="{}" class="scene-break">"#,
+                        anchor(&scene.id)
+                    )
+                    .unwrap();
+                    escape(&mut html, scene.marker.as_deref().unwrap_or("***"));
+                    html.push_str("</p>\n");
+                    continue;
+                }
+            };
+            write!(html, r#"<{tag} id="{}">"#, anchor(block.id())).unwrap();
+            for run in runs {
+                append_run(&mut html, run);
+            }
+            writeln!(html, "</{tag}>").unwrap();
+        }
+        html.push_str("</section></body></html>");
+        entry(
+            &mut zip,
+            &format!("EPUB/{name}"),
+            &html,
+            CompressionMethod::Deflated,
+        )?;
+    }
+    spine.push_str("</spine>");
+    package.push_str("</manifest>");
+    package.push_str(&spine);
+    package.push_str("</package>");
+    nav.push_str("</ol></nav></body></html>");
+    entry(
+        &mut zip,
+        "EPUB/nav.xhtml",
+        &nav,
+        CompressionMethod::Deflated,
+    )?;
+    entry(
+        &mut zip,
+        "EPUB/package.opf",
+        &package,
+        CompressionMethod::Deflated,
+    )?;
+    Ok(zip.finish().map_err(DocumentError::Zip)?.into_inner())
+}
+
+fn invalid(message: impl Into<String>) -> DocumentError {
+    DocumentError::InvalidStructure(message.into())
+}
+
+fn valid_text(value: &str) -> bool {
+    value.chars().all(|c| matches!(c, '\t' | '\n' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'))
+}
+
+fn valid_lang(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 63
+        && value.split('-').all(|part| {
+            !part.is_empty() && part.len() <= 8 && part.bytes().all(|c| c.is_ascii_alphanumeric())
+        })
+}
+
+/// An injective XML ID, not dependent on the revision's visible prose.
+fn anchor(id: &str) -> String {
+    let mut result = String::from("b-");
+    for byte in id.bytes() {
+        write!(result, "{byte:02x}").unwrap();
+    }
+    result
+}
+
+fn heading_label(output: &mut String, heading: &HeadingBlock) {
+    for run in &heading.runs {
+        escape(output, &run.text);
+    }
+}
+
+fn append_run(output: &mut String, run: &InlineRun) {
+    let wrap = run.direction != TextDirection::Rtl
+        || run
+            .lang
+            .as_deref()
+            .is_some_and(|lang| lang != "fa" && lang != "fa-IR");
+    if wrap {
+        let direction = match run.direction {
+            TextDirection::Rtl => "rtl",
+            TextDirection::Ltr => "ltr",
+            TextDirection::Auto => "auto",
+        };
+        write!(output, r#"<bdi dir="{direction}""#).unwrap();
+        if let Some(lang) = &run.lang {
+            // valid_lang accepted only a bounded ASCII tag.
+            write!(output, r#" lang="{lang}" xml:lang="{lang}""#).unwrap();
+        }
+        output.push('>');
+    }
+    run.for_styled_text(|text, strong, em| {
+        if strong {
+            output.push_str("<strong>");
+        }
+        if em {
+            output.push_str("<em>");
+        }
+        for (index, line) in text.split('\n').enumerate() {
+            if index != 0 {
+                output.push_str("<br/>");
+            }
+            escape(output, line);
+        }
+        if em {
+            output.push_str("</em>");
+        }
+        if strong {
+            output.push_str("</strong>");
+        }
+    });
+    if wrap {
+        output.push_str("</bdi>");
+    }
+}
+
+fn escape(output: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            _ => output.push(ch),
+        }
+    }
+}
+
+fn entry(
+    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    name: &str,
+    data: &str,
+    method: CompressionMethod,
+) -> Result<(), DocumentError> {
+    zip.start_file(
+        name,
+        SimpleFileOptions::default()
+            .compression_method(method)
+            .last_modified_time(DateTime::default())
+            .unix_permissions(0o644),
+    )
+    .map_err(DocumentError::Zip)?;
+    zip.write_all(data.as_bytes())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HeadingBlock, ParagraphBlock, ProtectedKind};
+    use std::io::Read;
+    use zip::ZipArchive;
+
+    #[test]
+    fn ocf_mime_and_stable_fragment_ids_are_deterministic_and_target_real_blocks() {
+        let mut book = BookIr::new("safe-id", "آزمون & نمونه");
+        book.blocks = vec![
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: "original-chapter:heading".into(),
+                level: 1,
+                runs: vec![InlineRun::persian("فصل <یک>")],
+            }),
+            BookBlock::Paragraph(ParagraphBlock {
+                id: "original:publication-part-2".into(),
+                runs: vec![
+                    InlineRun::persian("می‌رود.\nنشانی "),
+                    InlineRun::protected_ltr("https://example.com/a?b=c&d=e", ProtectedKind::Url),
+                ],
+            }),
+        ];
+        let bytes = render_persian_book_epub(&book, "2026-12-04T12:53:00Z").unwrap();
+        assert_eq!(
+            bytes,
+            render_persian_book_epub(&book, "2026-12-04T12:53:00Z").unwrap()
+        );
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mimetype = zip.by_index(0).unwrap();
+        assert_eq!(mimetype.name().unwrap(), "mimetype");
+        assert_eq!(mimetype.compression(), CompressionMethod::Stored);
+        assert!(mimetype.extra_data().is_none_or(|bytes| bytes.is_empty()));
+        drop(mimetype);
+        let mut read = |name| {
+            let mut s = String::new();
+            zip.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        let chapter = read("EPUB/chapter-1.xhtml");
+        let nav = read("EPUB/nav.xhtml");
+        let package = read("EPUB/package.opf");
+        let id = anchor("original-chapter:heading");
+        assert!(nav.contains(&format!("chapter-1.xhtml#{id}")));
+        assert!(chapter.contains(&format!("id=\"{id}\">فصل &lt;یک&gt;")));
+        assert!(chapter.contains(&format!(
+            "id=\"{}\">می‌رود.<br/>نشانی ",
+            anchor("original:publication-part-2")
+        )));
+        assert!(chapter.contains("dir=\"ltr\""));
+        assert!(chapter.contains("https://example.com/a?b=c&amp;d=e"));
+        assert!(package.contains("آزمون &amp; نمونه"));
+        assert!(package.contains("page-progression-direction=\"rtl\""));
+        assert!(!chapter.contains("<script"));
+        book.blocks[0] = BookBlock::ChapterHeading(HeadingBlock {
+            id: "original-chapter:heading".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("عنوان ویرایش‌شده")],
+        });
+        let mut amended = ZipArchive::new(Cursor::new(
+            render_persian_book_epub(&book, "2026-12-04T12:54:00Z").unwrap(),
+        ))
+        .unwrap();
+        let mut changed_nav = String::new();
+        amended
+            .by_name("EPUB/nav.xhtml")
+            .unwrap()
+            .read_to_string(&mut changed_nav)
+            .unwrap();
+        assert!(changed_nav.contains(&format!("chapter-1.xhtml#{id}")));
+        assert!(changed_nav.contains("عنوان ویرایش‌شده"));
+    }
+
+    #[test]
+    fn refuses_undefined_structure_instead_of_emitting_invalid_xml() {
+        let mut book = BookIr::new("safe", "کتاب");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p".into(),
+            runs: vec![InlineRun::persian("متن")],
+        }));
+        let stamp = "2026-12-04T12:53:00Z";
+        assert!(render_persian_book_epub(&book, stamp).is_err());
+        book.blocks.insert(
+            0,
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: "c".into(),
+                level: 1,
+                runs: vec![InlineRun::persian("\u{0}")],
+            }),
+        );
+        assert!(render_persian_book_epub(&book, stamp).is_err());
+        let BookBlock::ChapterHeading(ref mut heading) = book.blocks[0] else {
+            unreachable!()
+        };
+        heading.runs[0] = InlineRun::persian("فصل");
+        assert!(render_persian_book_epub(&book, "<meta/>").is_err());
+    }
+}

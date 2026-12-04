@@ -2932,3 +2932,125 @@ fn epub_source_breaks_survive_saved_prose_in_preview_word_and_epub() {
     assert_eq!(paragraph.source.epub_em_marker_ids, ["m1"]);
     assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
 }
+
+#[test]
+fn authored_txt_epub_contains_saved_farsi_and_structural_breaks_in_chapter_order() {
+    use project_engine::application::{CheckedChapterParagraph, CheckedChapterRevision};
+    let scope = tempfile::tempdir().unwrap();
+    let src = scope.path().join("synthetic-novel.txt");
+    let source = b"Chapter 1\n\nThe wind came down the ravine.\n\n***\n\nThe lantern stood by the wall.\n\nChapter 2\n\nA clear morning waited beyond the hill.\n";
+    std::fs::write(&src, source).unwrap();
+    let root = scope.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "کتاب & نمونه", Some(&src), &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let first = &chapter.paragraphs[0];
+    let last = &chapter.paragraphs[1];
+    let project_id = service.snapshot(&project).unwrap().project_id;
+    let updated = "از کوه می‌رود.\n\nنشانی https://example.com/rights-safe و مُحَمَّد.";
+    let last_text = "چراغِ روشن\nکنار دیوار.";
+    service
+        .apply_checked_chapter_revision(
+            &project,
+            &CheckedChapterRevision {
+                project_id,
+                chapter_index: 0,
+                chapter_id: chapter.chapter_id,
+                source_fingerprint: chapter.source_fingerprint,
+                context_fingerprint: chapter.context_fingerprint,
+                translation_plan_fingerprint: chapter.translation_plan_fingerprint,
+                reviewer: None,
+                edits: vec![
+                    CheckedChapterParagraph {
+                        paragraph_id: first.paragraph_id.clone(),
+                        expected_text: first.translated.clone(),
+                        expected_revision_count: first.revisions.len(),
+                        new_text: updated.into(),
+                        publication_split: Some(true),
+                    },
+                    CheckedChapterParagraph {
+                        paragraph_id: last.paragraph_id.clone(),
+                        expected_text: last.translated.clone(),
+                        expected_revision_count: last.revisions.len(),
+                        new_text: last_text.into(),
+                        publication_split: None,
+                    },
+                ],
+            },
+            &mut sink,
+        )
+        .unwrap();
+    let artifact = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    assert_eq!(artifact.chapters, 2);
+    let epub = project.layout.export_dir.join(&artifact.relative_path);
+    let before = std::fs::read(&epub).unwrap();
+    let recovered = document_engine::ingest_file(&epub).unwrap();
+    assert_eq!(recovered.book.title, "کتاب & نمونه");
+    assert_eq!(recovered.book.language.as_deref(), Some("fa"));
+    assert_eq!(recovered.chapters.len(), 2);
+    for (chapter, label) in recovered.chapters.iter().zip(["Chapter 1", "Chapter 2"]) {
+        assert_eq!(
+            document_engine::visible_epub_publication_text(&chapter.title, &chapter.title).unwrap(),
+            label
+        );
+    }
+    let visible = recovered.chapters[0]
+        .scenes
+        .iter()
+        .flat_map(|scene| &scene.paragraphs)
+        .map(|p| {
+            document_engine::visible_epub_publication_with_roles(
+                &p.original_text,
+                &p.original_text,
+                &p.source.epub_strong_marker_ids,
+                &p.source.epub_em_marker_ids,
+                &p.source.epub_break_marker_ids,
+            )
+            .unwrap()
+            .0
+            .into_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible,
+        [
+            "از کوه می‌رود.",
+            "نشانی https://example.com/rights-safe و مُحَمَّد.",
+            last_text
+        ]
+    );
+    assert_eq!(recovered.chapters[0].scenes.len(), 2);
+    assert_eq!(std::fs::read(src).unwrap(), source);
+    let reopened = ApplicationService::open_project(root).unwrap();
+    service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    assert_eq!(std::fs::read(epub).unwrap(), before);
+}
+
+#[test]
+fn authored_epub_refuses_markdown_instead_of_silently_flattening_assets() {
+    let (project, _root) = fresh_project("no-lossy-authored-epub");
+    import_manuscript(&project, 1);
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let mut sink = silent_sink();
+    let error = ApplicationService
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("plain TXT source for authored Persian prose"));
+    assert!(!project.layout.export_dir.join("manuscript.epub").exists());
+    assert!(ApplicationService
+        .snapshot(&project)
+        .unwrap()
+        .export
+        .is_none());
+}

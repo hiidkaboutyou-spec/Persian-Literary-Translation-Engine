@@ -1801,6 +1801,16 @@ fn load_translated_book_ir(
     manuscript: &document_engine::Manuscript,
     title: &str,
 ) -> Result<document_engine::BookIr, ApplicationError> {
+    load_translated_book_ir_for_publication(layout, manuscript, title, false).map(|(book, _)| book)
+}
+
+fn load_translated_book_ir_for_publication(
+    layout: &ProjectLayout,
+    manuscript: &document_engine::Manuscript,
+    title: &str,
+    require_exact_prose: bool,
+) -> Result<(document_engine::BookIr, Option<chrono::DateTime<Utc>>), ApplicationError> {
+    let mut latest_revision = None;
     let mut artifacts = Vec::new();
     for chapter in &manuscript.chapters {
         let stem = chapter_stem(&chapter.title, chapter.index);
@@ -1810,6 +1820,36 @@ fn load_translated_book_ir(
                 chapter.index + 1
             ))
         })?;
+        if require_exact_prose {
+            let ids = artifact
+                .paragraphs
+                .iter()
+                .map(|p| p.paragraph_id.as_str())
+                .collect::<BTreeSet<_>>();
+            let source = chapter.scenes.iter().flat_map(|scene| &scene.paragraphs);
+            if ids.is_empty()
+                || ids.len() != artifact.paragraphs.len()
+                || source.clone().count() != ids.len()
+                || !source.into_iter().all(|p| ids.contains(p.id.as_str()))
+            {
+                return Err(ApplicationError::ExportUnavailable(format!(
+                    "chapter {} lacks exact source paragraph identities for authored EPUB",
+                    chapter.index + 1
+                )));
+            }
+            let revision = artifact
+                .title_revisions
+                .iter()
+                .map(|r| r.timestamp)
+                .chain(
+                    artifact
+                        .paragraphs
+                        .iter()
+                        .flat_map(|p| p.revisions.iter().map(|r| r.timestamp)),
+                )
+                .max();
+            latest_revision = latest_revision.max(revision);
+        }
         artifacts.push(artifact);
     }
     let translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
@@ -1821,6 +1861,7 @@ fn load_translated_book_ir(
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
     })
+    .map(|book| (book, latest_revision))
 }
 
 fn export_docx(
@@ -1860,9 +1901,13 @@ fn export_epub(
     let source = manifest.source.as_ref().ok_or_else(|| {
         ApplicationError::ExportUnavailable("project has no imported source".to_string())
     })?;
+    if source.format.eq_ignore_ascii_case("txt") && manuscript.source.format == DocumentFormat::Txt
+    {
+        return export_authored_text_epub(layout, manifest, manuscript);
+    }
     if !source.format.eq_ignore_ascii_case("epub") {
         return Err(ApplicationError::ExportUnavailable(
-            "EPUB export requires an EPUB source so original XHTML, navigation, CSS, fonts, links, and assets can be preserved"
+            "EPUB export requires an EPUB source for structure-preserving round trip or a plain TXT source for authored Persian prose"
                 .to_string(),
         ));
     }
@@ -1954,6 +1999,46 @@ fn export_epub(
     Ok(super::models::ExportRecord {
         format: "epub".to_string(),
         relative_path: "manuscript.epub".to_string(),
+        chapters: manuscript.chapters.len(),
+        created_at: Utc::now(),
+    })
+}
+
+/// Authored exports deliberately admit only plain TXT. Do not silently flatten
+/// Markdown assets, Word layouts, or EPUB package contents through this path.
+fn export_authored_text_epub(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+    manuscript: &document_engine::Manuscript,
+) -> Result<super::models::ExportRecord, ApplicationError> {
+    let progress = load_progress(layout)?.ok_or_else(|| {
+        ApplicationError::ExportUnavailable("authored EPUB needs complete saved translation".into())
+    })?;
+    if !progress
+        .target_language
+        .split('-')
+        .next()
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("fa"))
+    {
+        return Err(ApplicationError::ExportUnavailable(
+            "authored EPUB is only available for Persian translations".into(),
+        ));
+    }
+    let (book, revision) =
+        load_translated_book_ir_for_publication(layout, manuscript, &manifest.name, true)?;
+    let modified = revision.map_or(progress.updated_at, |date| date.max(progress.updated_at));
+    let bytes = document_engine::render_persian_book_epub(
+        &book,
+        &modified.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )
+    .map_err(|error| {
+        ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
+    })?;
+    let relative_path = "manuscript.epub";
+    super::project::atomic_write_bytes(&layout.export_dir.join(relative_path), &bytes)?;
+    Ok(super::models::ExportRecord {
+        format: "epub".into(),
+        relative_path: relative_path.into(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
     })
