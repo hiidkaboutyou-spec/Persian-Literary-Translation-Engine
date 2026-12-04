@@ -185,13 +185,20 @@ cargo run -p literary-engine -- project export ../project/my-book
 After translation is complete, generate a read-only local browser preview:
 
 ```bash
-cargo run --quiet -p literary-engine -- project preview-html ../project/my-book > ../output/preview.html
+cargo run --quiet -p literary-engine -- project preview-html ../project/my-book --output ../output/preview.html
 ```
 
 Open the file locally. It contains the translated manuscript (including current
-manual edits), so do not upload or commit it. To preview print layout in the
-browser, add `--print-profile compact-paperback` (A5) or
-`--print-profile large-reading` (ISO B5) after the project directory. This only
+manual edits), so do not upload or commit it.
+Choose a private, non-synced directory and a new filename ending in `.html`.
+With `--output`, the command refuses to overwrite an existing destination
+and writes no manuscript HTML to the terminal. The file is created with
+owner-only permissions on Unix; on other systems its permissions depend
+on the destination directory. Omit `--output` to keep streaming HTML to
+standard output for scripts.
+
+To preview print layout in the browser, add `--print-profile compact-paperback`
+(A5) or `--print-profile large-reading` (ISO B5) after the project directory. This only
 changes print styling; the on-screen manuscript and default command are
 unchanged. Add `--font-profile vazirmatn` to embed the licensed Persian
 preview fonts offline, or leave the option out for system fonts. The typography
@@ -252,7 +259,7 @@ compare the source and Persian, and download the changed paragraphs as one chapt
 ```bash
 literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html
 literary-engine project editor-apply ./my-book ./book-edits-c1.json
-literary-engine project preview-html ./my-book > ./updated-preview.html
+literary-engine project preview-html ./my-book --output ./updated-preview.html
 literary-engine project export ./my-book --export-format docx
 ```
 

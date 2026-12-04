@@ -17,6 +17,7 @@ use project_engine::application::{
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +73,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -663,7 +664,7 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] > preview.html";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--output <new .html>]";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
@@ -673,6 +674,7 @@ fn preview_html(
     let mut profile = None;
     let mut layout = None;
     let mut font_profile = None;
+    let mut destination = None;
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
             return Err(USAGE.to_string());
@@ -699,6 +701,13 @@ fn preview_html(
                     _ => return Err(format!("unknown font profile; {USAGE}")),
                 });
             }
+            "--output" if destination.is_none() => {
+                let path = Path::new(value);
+                if !has_html_extension(path) {
+                    return Err("preview output must end in .html".into());
+                }
+                destination = Some(path);
+            }
             _ => return Err(USAGE.to_string()),
         }
     }
@@ -720,10 +729,40 @@ fn preview_html(
             },
         )
         .map_err(|error| format!("preview failed: {error}"))?;
+    if let Some(path) = destination {
+        return write_new_local_html(path, &html, "preview");
+    }
     std::io::stdout()
         .lock()
         .write_all(html.as_bytes())
         .map_err(|error| format!("could not write HTML preview: {error}"))
+}
+
+fn has_html_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
+}
+
+fn write_new_local_html(path: &Path, html: &str, kind: &str) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("could not create {kind} file without overwriting: {error}"))?;
+    if let Err(error) = file
+        .write_all(html.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        // Do not unlink by name: a concurrent local rename could put a different
+        // file at that path. The message warns this new file may be incomplete.
+        return Err(format!("{kind} file may be incomplete: {error}"));
+    }
+    Ok(())
 }
 
 fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
