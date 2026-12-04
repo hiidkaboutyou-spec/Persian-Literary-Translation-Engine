@@ -1,0 +1,31 @@
+name: Cycle 14 Word Review Structure
+
+on:
+  pull_request:
+    paths:
+      - 'tools/word-review/**'
+      - '.github/workflows/cycle14-word-review.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/word-review/**'
+      - '.github/workflows/cycle14-word-review.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cycle14-word-review-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-structural-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check structural comparator on synthetic packages only
+        run: python3 -B -m unittest discover -s tools/word-review -v
