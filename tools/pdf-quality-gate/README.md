@@ -60,6 +60,33 @@ Visually inspect all rendered pages independently. Current browser
 printing can pass every structural check and still block on text.
 See the [multi-page measurements](../../docs/research/cycle-14-pdf-vector-text-layer.md).
 
+## Check the book-style print layout
+
+With a CLI that supports both `--font-profile vazirmatn` and
+`--chapter-layout print-book`, add `--print-book` to the fixture builder.
+It uses the same saved edits and emits independently fixed review
+expectations for each paper size. Nothing about the slower text gate is
+relaxed.
+
+```bash
+work=/tmp/persian-print-book-synthetic-test
+python3 "$tool/make-fixtures.py" /absolute/path/to/literary-engine "$work" --print-book
+# Run for compact-paperback and large-reading.
+profile=compact-paperback
+unshare --user --map-current-user --net "$(command -v node)" \
+  "$tool/print-fixture.mjs" "$chrome" "$work/$profile.html" "$work/$profile.pdf"
+unshare --user --map-current-user --net "$(command -v node)" \
+  "$tool/review.mjs" "$chrome" "$pdfjs" "$work/$profile.pdf" \
+  "$work/$profile-review.json"
+```
+
+In this mode, the review checks the physical sheet dimensions on each
+page, no bottom-center folio on the cover, Persian-numbered bottom-center
+folios on later pages, and the actual PDF outline destinations of the
+cover and both chapter openings. The raster review and searchable-text
+checks stay separate. A PDF that looks right but copies the wrong Persian
+characters still reports `blocked`.
+
 `node --test tools/pdf-quality-gate/contract.test.mjs` checks the
 decision contract using only Node's standard library. The isolated
 Chrome/Poppler experiment is deliberately not a runtime dependency
