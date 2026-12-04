@@ -2119,3 +2119,112 @@ fn offline_chapter_bundle_does_not_store_a_valid_edit_beside_broken_epub_structu
     let stored = service.offline_book_editor_chapter(&project, 0).unwrap();
     assert!(stored.paragraphs[0].translated.contains("<m2>یادداشت</m2>"));
 }
+
+#[test]
+fn desktop_chapter_save_rejects_stale_or_invalid_batches_before_publishing() {
+    use project_engine::application::{
+        ApplicationError, CheckedChapterParagraph, CheckedChapterRevision,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.md");
+    write_manuscript(&source, 2, false);
+    let mut sink = silent_sink();
+    let service = ApplicationService;
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Book", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, Some(1));
+    assert!(
+        service.get_translated_chapter(&project, 1).is_err(),
+        "the second chapter must not have a checkpoint when the editor saves"
+    );
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    let history = service.history(&project).unwrap().len();
+    let mut draft = CheckedChapterRevision {
+        project_id: service.snapshot(&project).unwrap().project_id,
+        chapter_index: before.chapter_index,
+        chapter_id: before.chapter_id.clone(),
+        source_fingerprint: before.source_fingerprint.clone(),
+        context_fingerprint: before.context_fingerprint.clone(),
+        translation_plan_fingerprint: before.translation_plan_fingerprint.clone(),
+        reviewer: Some("local editor".into()),
+        edits: before
+            .paragraphs
+            .iter()
+            .zip(["شیرین به خانه می‌رود.", "فرهاد دیروز برگشت."])
+            .map(|(paragraph, edit)| CheckedChapterParagraph {
+                paragraph_id: paragraph.paragraph_id.clone(),
+                expected_text: paragraph.translated.clone(),
+                expected_revision_count: paragraph.revisions.len(),
+                new_text: edit.into(),
+            })
+            .collect(),
+    };
+    assert_eq!(draft.edits.len(), 2);
+
+    draft.context_fingerprint.push('x');
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    draft.context_fingerprint = before.context_fingerprint.clone();
+    draft.edits[1].expected_revision_count += 1;
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    draft.edits[1].expected_revision_count -= 1;
+    draft.edits[1].new_text.push('\0');
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&project, &draft, &mut sink),
+        Err(ApplicationError::InvalidProject(_))
+    ));
+    draft.edits[1].new_text.pop();
+    let second_id = draft.edits[1].paragraph_id.clone();
+    draft.edits[1].paragraph_id = draft.edits[0].paragraph_id.clone();
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&project, &draft, &mut sink),
+        Err(ApplicationError::InvalidProject(_))
+    ));
+    draft.edits[1].paragraph_id = second_id;
+    assert_eq!(service.history(&project).unwrap().len(), history);
+    assert_eq!(service.get_translated_chapter(&project, 0).unwrap(), before);
+
+    let saved = service
+        .apply_checked_chapter_revision(&project, &draft, &mut sink)
+        .unwrap();
+    assert_eq!(saved.revisions.len(), 2);
+    assert!(saved.plain_text_refreshed);
+    assert!(saved
+        .revisions
+        .iter()
+        .all(|revision| revision.reviewer.as_deref() == Some("local editor")));
+    assert_eq!(service.history(&project).unwrap().len(), history + 2);
+    assert!(matches!(
+        service.apply_checked_chapter_revision(&project, &draft, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+
+    service
+        .resume_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+    assert!(service.get_translated_chapter(&project, 1).is_ok());
+    let project = ApplicationService::open_project(project.layout.root).unwrap();
+    let preview = service.render_book_preview_html(&project).unwrap();
+    let word = service.export_project(&project, &mut sink).unwrap();
+    let word =
+        document_engine::ingest_file(project.layout.export_dir.join(word.relative_path)).unwrap();
+    for edit in &draft.edits {
+        assert!(preview.contains(&edit.new_text));
+        assert!(word.chapters[0].content.contains(&edit.new_text));
+    }
+}

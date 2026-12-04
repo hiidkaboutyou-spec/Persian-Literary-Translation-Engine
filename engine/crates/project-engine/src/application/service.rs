@@ -48,6 +48,79 @@ pub struct CheckedManualEdit<'a> {
     pub reviewer: Option<&'a str>,
 }
 
+/// Direct chapter save from the current desktop chapter snapshot.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterRevision {
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub chapter_id: String,
+    pub source_fingerprint: String,
+    pub context_fingerprint: String,
+    pub translation_plan_fingerprint: String,
+    pub reviewer: Option<String>,
+    pub edits: Vec<CheckedChapterParagraph>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterParagraph {
+    pub paragraph_id: String,
+    pub expected_text: String,
+    pub expected_revision_count: usize,
+    pub new_text: String,
+}
+
+impl CheckedChapterRevision {
+    fn validate(&self) -> Result<(), ApplicationError> {
+        const MAX_DRAFT_BYTES: usize = 2 * 1024 * 1024;
+        const MAX_PARAGRAPH_BYTES: usize = 256 * 1024;
+        let invalid = || {
+            ApplicationError::InvalidProject(
+                "save between 1 and 64 unique, nonempty paragraphs; each is limited to 256 KiB and the whole request to 2 MiB".into(),
+            )
+        };
+        if self.edits.is_empty()
+            || self.edits.len() > 64
+            || self.project_id.is_empty()
+            || self.chapter_id.is_empty()
+            || [
+                &self.project_id,
+                &self.chapter_id,
+                &self.source_fingerprint,
+                &self.context_fingerprint,
+                &self.translation_plan_fingerprint,
+            ]
+            .iter()
+            .any(|field| field.len() > 256)
+            || self
+                .reviewer
+                .as_ref()
+                .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err(invalid());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut total = 0usize;
+        for edit in &self.edits {
+            let bytes = edit.new_text.len();
+            if edit.paragraph_id.is_empty()
+                || edit.paragraph_id.len() > 256
+                || !ids.insert(&edit.paragraph_id)
+                || edit.expected_text.len() > MAX_PARAGRAPH_BYTES
+                || !book_editor::valid_publication_text(&edit.new_text)
+            {
+                return Err(invalid());
+            }
+            total += bytes + edit.expected_text.len();
+            if total > MAX_DRAFT_BYTES {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Sink that writes every event to project history and forwards to the
 /// caller's sink (CLI prints, tests collect).
 struct HistoryForwardingSink<'a> {
@@ -575,6 +648,50 @@ impl ApplicationService {
                 edit.new_text,
                 edit.reviewer,
                 Some((edit.expected_text, edit.expected_revision_count)),
+                sink,
+            )
+        })
+    }
+
+    /// Validate the chapter snapshot and all changed paragraphs under one lock.
+    /// Supports completed translation checkpoints, even when other chapters
+    /// have not yet been translated.
+    pub fn apply_checked_chapter_revision(
+        &self,
+        project: &Project,
+        input: &CheckedChapterRevision,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        input.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != input.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                translation_ops::get_translated_chapter(&project.layout, input.chapter_index)?;
+            if chapter.chapter_index != input.chapter_index
+                || chapter.chapter_id != input.chapter_id
+                || chapter.source_fingerprint != input.source_fingerprint
+                || chapter.context_fingerprint != input.context_fingerprint
+                || chapter.translation_plan_fingerprint != input.translation_plan_fingerprint
+            {
+                return Err(ApplicationError::EditConflict);
+            }
+            let drafts = input
+                .edits
+                .iter()
+                .map(|edit| translation_ops::ManualTranslationDraft {
+                    paragraph_id: &edit.paragraph_id,
+                    new_text: &edit.new_text,
+                    reviewer: input.reviewer.as_deref(),
+                    expected_baseline: Some((&edit.expected_text, edit.expected_revision_count)),
+                })
+                .collect::<Vec<_>>();
+            translation_ops::apply_manual_translation_edits_with_expected(
+                &project.layout,
+                input.chapter_index,
+                &drafts,
                 sink,
             )
         })

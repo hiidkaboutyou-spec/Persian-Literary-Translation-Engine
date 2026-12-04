@@ -108,3 +108,17 @@ No source manuscripts, credentials or project data are included.
 Phase 22 produces a macOS app bundle on Apple Silicon. Public direct distribution still requires an Apple Developer signing identity and notarization credentials. Those secrets are deliberately not embedded in the repository.
 
 The Tauri updater is deferred until an authenticated release endpoint and updater signing key are explicitly configured and tested. A local/session build must never silently weaken that requirement.
+
+### Save directly in the Translation Editor
+
+Load a translated chapter and edit its Persian paragraphs. **Save all edits**
+checks the loaded chapter and every changed paragraph together, then writes
+the canonical chapter once. A stale or invalid draft blocks the entire save
+without clearing any typed text; copy drafts you want to keep before reloading
+a changed chapter. An on-screen draft typed while a save is in progress is
+still yours to save afterwards. Use **Save revision** for a single paragraph.
+
+A chapter save supports up to 64 changed paragraphs per request. It is local
+to the desktop project, needs no editor HTML or edit file, and does not
+publish or approve literary quality. Saving here is not direct-save
+support for the separate standalone browser editor.

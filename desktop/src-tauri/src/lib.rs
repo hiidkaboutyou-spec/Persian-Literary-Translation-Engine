@@ -29,6 +29,7 @@ pub fn run() {
             commands::get_progress,
             commands::get_translated_chapter,
             commands::apply_manual_edit,
+            commands::apply_chapter_revisions,
             commands::get_pilot_audit,
             commands::get_pilot_review_summary,
             commands::record_pilot_review,

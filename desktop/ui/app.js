@@ -16,6 +16,8 @@ const state = {
   editorLoadEpoch: 0,
   previewSaving: false,
   editorTransferBusy: false,
+  chapterEditor: null,
+  chapterWritePending: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -92,14 +94,16 @@ function setProjectEnabled(enabled) {
   $("save-book-preview").disabled = !enabled || state.previewSaving;
   $("preview-print-profile").disabled = !enabled || state.previewSaving;
   updateEditorTransferButtons(enabled);
+  refreshChapterSaveControls();
   $("import-source").disabled = !enabled || !state.sourcePath;
   $("record-pilot-review").disabled = !enabled || !state.pilotTarget;
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
 }
 
 function updateEditorTransferButtons(enabled) {
-  $("save-editor-file").disabled = !enabled || state.editorTransferBusy;
-  $("apply-editor-packet").disabled = !enabled || state.editorTransferBusy;
+  const disabled = !enabled || state.editorTransferBusy || state.chapterWritePending;
+  $("save-editor-file").disabled = disabled;
+  $("apply-editor-packet").disabled = disabled;
 }
 
 function snapshotItem(label, value) {
@@ -362,11 +366,86 @@ async function loadGlossary() {
 
 function clearChapterEditor() {
   state.editorLoadEpoch++;
+  state.chapterEditor = null;
+  refreshChapterSaveControls();
   $("chapter-meta").replaceChildren();
   const editor = $("paragraph-editor");
   editor.className = "paragraph-editor empty-state";
   editor.textContent = "Load a translated chapter.";
 }
+
+function currentChapterEditor(editor) {
+  return editor != null && state.chapterEditor === editor && state.projectRoot === editor.projectRoot;
+}
+
+function refreshChapterSaveControls() {
+  const editor = state.chapterEditor;
+  const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy;
+  $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
+  for (const row of editor?.rows || []) row.save.disabled = disabled || row.stale;
+}
+
+function setChapterWritePending(pending) {
+  state.chapterWritePending = pending;
+  refreshChapterSaveControls();
+  updateEditorTransferButtons(Boolean(state.projectRoot));
+}
+
+function visibleChapterSave(editor, message, kind = "success") {
+  if (!currentChapterEditor(editor)) return;
+  showNotice(message, kind);
+}
+
+$("save-chapter-revisions").addEventListener("click", async () => {
+  const editor = state.chapterEditor;
+  if (!currentChapterEditor(editor) || $("save-chapter-revisions").disabled) return;
+  const drafts = editor.rows
+    .filter(row => row.textarea.value !== row.paragraph.translated)
+    .map(row => ({
+      row,
+      paragraph_id: row.paragraph.paragraph_id,
+      expected_text: row.paragraph.translated,
+      expected_revision_count: row.revisionCount,
+      new_text: row.textarea.value,
+    }));
+  if (!drafts.length) return showNotice("No unsaved paragraph changes.");
+  if (drafts.length > 64) return showNotice("Save at most 64 changed paragraphs at a time; use individual saves for larger sets.", "error");
+  if (drafts.some(({row}) => row.stale)) {
+    return showNotice("Copy any unsaved drafts, then reload the stale chapter before saving all.", "error");
+  }
+  setChapterWritePending(true);
+  try {
+    const saved = await invoke("apply_chapter_revisions", {
+      projectRoot: editor.projectRoot,
+      input: {
+        project_id: editor.projectId,
+        chapter_index: editor.chapter.chapter_index,
+        chapter_id: editor.chapter.chapter_id,
+        source_fingerprint: editor.chapter.source_fingerprint,
+        context_fingerprint: editor.chapter.context_fingerprint,
+        translation_plan_fingerprint: editor.chapter.translation_plan_fingerprint,
+        reviewer: $("reviewer-name").value.trim() || "desktop-user",
+        edits: drafts.map(({row, ...edit}) => edit),
+      },
+    });
+    for (const {row, new_text} of drafts) {
+      row.paragraph.translated = new_text;
+      row.revisionCount++;
+    }
+    if (state.projectRoot === editor.projectRoot) {
+      invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
+    }
+    const message = saved.saved_paragraphs === 1 ? "One paragraph saved." : saved.saved_paragraphs + " paragraphs saved together.";
+    visibleChapterSave(editor, saved.plain_text_refreshed
+      ? message : message + " The text copy could not refresh; do not retry these saved revisions.",
+      saved.plain_text_refreshed ? "success" : "warning");
+  } catch (error) {
+    if (error?.code === "edit_conflict") editor.batchStale = true;
+    visibleChapterSave(editor, errorMessage(error), "error");
+  } finally {
+    setChapterWritePending(false);
+  }
+});
 
 function renderChapter(chapter, focusParagraphId, projectRoot) {
   $("chapter-meta").replaceChildren(
@@ -376,6 +455,8 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
   editor.replaceChildren();
   editor.className = "paragraph-editor";
 
+  const editorState = {chapter, projectRoot, projectId: state.snapshot?.project_id, rows: [], batchStale: false};
+  state.chapterEditor = editorState;
   chapter.paragraphs.forEach((paragraph) => {
     const block = document.createElement("div");
     block.className = paragraph.paragraph_id === focusParagraphId ? "paragraph pilot-focused" : "paragraph";
@@ -384,40 +465,40 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     textarea.className = "translation-text";
     textarea.dir = "rtl";
     textarea.value = paragraph.translated;
-    let revisionCount = paragraph.revisions.length;
     const save = textNode("button", "Save revision");
+    const row = {paragraph, textarea, save, revisionCount: paragraph.revisions.length, stale: false};
+    editorState.rows.push(row);
     save.addEventListener("click", async () => {
-      if (save.disabled || !block.isConnected || state.projectRoot !== projectRoot) return;
+      if (save.disabled || !block.isConnected || !currentChapterEditor(editorState)) return;
       const expectedText = paragraph.translated;
       const newText = textarea.value;
       if (newText === expectedText) {
         showNotice("No text change to save.", "error");
         return;
       }
-      save.disabled = true;
-      let conflict = false;
+      setChapterWritePending(true);
       try {
         await invoke("apply_manual_edit", {
           projectRoot,
           chapterIndex: chapter.chapter_index,
           paragraphId: paragraph.paragraph_id,
           expectedText,
-          expectedRevisionCount: revisionCount,
+          expectedRevisionCount: row.revisionCount,
           newText,
           reviewer: $("reviewer-name").value.trim() || "desktop-user",
         });
         paragraph.translated = newText;
-        revisionCount++;
+        row.revisionCount++;
         if (state.projectRoot === projectRoot) {
           invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
-          if (block.isConnected) showNotice("Manual revision saved; quality evidence is now stale until reviewed again.");
+          visibleChapterSave(editorState, "Manual revision saved; quality evidence is now stale until reviewed again.");
         }
       } catch (error) {
-        conflict = error?.code === "edit_conflict";
-        if (conflict) save.textContent = "Reload chapter to save";
-        if (block.isConnected && state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+        row.stale = error?.code === "edit_conflict";
+        if (row.stale) save.textContent = "Reload chapter to save";
+        visibleChapterSave(editorState, errorMessage(error), "error");
       } finally {
-        save.disabled = conflict;
+        setChapterWritePending(false);
       }
     });
     block.append(textarea, save);
@@ -426,6 +507,7 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
       window.requestAnimationFrame(() => block.scrollIntoView({ block: "center" }));
     }
   });
+  refreshChapterSaveControls();
 }
 
 function renderLiteraryEvidence(evidence) {
@@ -917,9 +999,10 @@ $("save-glossary").addEventListener("click", async () => {
 
 async function withEditorTransfer(action) {
   const projectRoot = state.projectRoot;
-  if (!projectRoot || state.editorTransferBusy) return;
+  if (!projectRoot || state.editorTransferBusy || state.chapterWritePending) return;
   state.editorTransferBusy = true;
   updateEditorTransferButtons(true);
+  refreshChapterSaveControls();
   try {
     await action(projectRoot);
   } catch (error) {
@@ -927,6 +1010,7 @@ async function withEditorTransfer(action) {
   } finally {
     state.editorTransferBusy = false;
     updateEditorTransferButtons(Boolean(state.projectRoot));
+    refreshChapterSaveControls();
   }
 }
 
