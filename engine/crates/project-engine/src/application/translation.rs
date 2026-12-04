@@ -458,8 +458,15 @@ fn epub_book_ir_text<'a>(
     if !is_bookforge_block(location) {
         return Ok(Cow::Borrowed(translated));
     }
-    document_engine::visible_epub_publication_text(original, translated)
-        .ok_or_else(|| conflicting_epub_style_markers(chapter_index))
+    document_engine::visible_epub_publication_with_roles(
+        original,
+        translated,
+        &[],
+        &[],
+        &location.epub_break_marker_ids,
+    )
+    .map(|(text, _)| text)
+    .ok_or_else(|| conflicting_epub_style_markers(chapter_index))
 }
 
 fn conflicting_epub_style_markers(chapter_index: usize) -> ApplicationError {
@@ -567,14 +574,14 @@ fn translated_manuscript_for_book_ir(
                         && (!paragraph.source.epub_strong_marker_ids.is_empty()
                             || !paragraph.source.epub_em_marker_ids.is_empty())
                     {
-                        let (text, spans) =
-                            document_engine::visible_epub_publication_with_emphasis(
-                                &paragraph.original_text,
-                                saved,
-                                &paragraph.source.epub_strong_marker_ids,
-                                &paragraph.source.epub_em_marker_ids,
-                            )
-                            .ok_or_else(|| conflicting_epub_style_markers(chapter.index))?;
+                        let (text, spans) = document_engine::visible_epub_publication_with_roles(
+                            &paragraph.original_text,
+                            saved,
+                            &paragraph.source.epub_strong_marker_ids,
+                            &paragraph.source.epub_em_marker_ids,
+                            &paragraph.source.epub_break_marker_ids,
+                        )
+                        .ok_or_else(|| conflicting_epub_style_markers(chapter.index))?;
                         paragraph.original_text = text.into_owned();
                         if !spans.strong.is_empty() {
                             strong_spans.insert(paragraph.id.clone(), spans.strong);

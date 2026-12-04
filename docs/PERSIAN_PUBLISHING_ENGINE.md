@@ -72,7 +72,12 @@ requires application-level verification.
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
 
-Manual prose edits to an imported EPUB keep the source inline structure.
+Manual prose edits to an imported EPUB keep the source inline structure. A
+source-confirmed XHTML line break also becomes a soft break in the local
+preview and DOCX: a blank line does not create an extra source paragraph.
+Image and other empty anchor markers do not become line breaks. Existing
+projects read these roles from the original EPUB at publication without
+rewriting saved edits, identity, or the source package.
 Move an independent marker pair with its words when Persian syntax requires
 it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or

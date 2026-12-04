@@ -2514,3 +2514,82 @@ fn epub_source_emphasis_follows_saved_persian_prose_without_inventing_formatting
         .to_string()
         .contains("stored EPUB no longer matches"));
 }
+
+#[test]
+fn epub_source_breaks_survive_saved_prose_in_preview_word_and_epub() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-break-roundtrip.epub");
+    const EDITED: &str = "<m1>می‌رود.<r2/><r3/>گفت: «سلام».<r4/> پایان.</m1>";
+    const VISIBLE: &str = "می‌رود.\n\nگفت: «سلام». پایان.";
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("breaks.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&epub, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Source EPUB breaks", None, &mut sink).unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let marked = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("First line."))
+        .unwrap();
+    assert!(
+        marked
+            .source
+            .contains("<m1>First line.<r2/><r3/>Second line."),
+        "{}",
+        marked.source
+    );
+    assert!(marked.source.contains("<r4/>"));
+    assert!(service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &marked.paragraph_id,
+            &EDITED.replace("<r3/>", ""),
+            None,
+            &mut sink
+        )
+        .is_err());
+    service
+        .apply_manual_translation_edit(&project, 0, &marked.paragraph_id, EDITED, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let saved = service.get_translated_chapter(&reopened, 0).unwrap();
+    let edited = saved
+        .paragraphs
+        .iter()
+        .find(|p| p.paragraph_id == marked.paragraph_id)
+        .unwrap();
+    assert_eq!(edited.translated, EDITED);
+    assert_eq!(edited.source_block_id, marked.source_block_id);
+    assert_eq!(edited.revisions.len(), marked.revisions.len() + 1);
+    let html = service.render_book_preview_html(&reopened).unwrap();
+    assert!(html.contains(&format!("<em>{VISIBLE}</em>")));
+    assert!(!html.contains("<r2/>") && !html.contains("<r4/>"));
+
+    let word = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let word =
+        document_engine::ingest_file(reopened.layout.export_dir.join(word.relative_path)).unwrap();
+    assert!(word.translation_units().any(|p| p.original_text == VISIBLE));
+
+    let regenerated = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let restored =
+        document_engine::ingest_file(reopened.layout.export_dir.join(regenerated.relative_path))
+            .unwrap();
+    let paragraph = restored
+        .translation_units()
+        .find(|p| p.original_text == EDITED)
+        .unwrap();
+    assert_eq!(paragraph.source.epub_break_marker_ids, ["r2", "r3"]);
+    assert_eq!(paragraph.source.epub_em_marker_ids, ["m1"]);
+    assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
+}

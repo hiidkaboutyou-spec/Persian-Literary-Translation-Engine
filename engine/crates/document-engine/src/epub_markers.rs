@@ -66,7 +66,20 @@ pub fn visible_epub_publication_with_emphasis<'a>(
     strong_ids: &[String],
     em_ids: &[String],
 ) -> Option<(Cow<'a, str>, EpubEmphasisRanges)> {
-    if strong_ids.is_empty() && em_ids.is_empty() {
+    visible_epub_publication_with_roles(source, edited, strong_ids, em_ids, &[])
+}
+
+/// Also carry source-confirmed XHTML br markers into the visible Book IR,
+/// without granting a new EPUB element to unverified input or rendering
+/// unrelated empty anchors (notes, images) as line breaks.
+pub fn visible_epub_publication_with_roles<'a>(
+    source: &str,
+    edited: &'a str,
+    strong_ids: &[String],
+    em_ids: &[String],
+    break_ids: &[String],
+) -> Option<(Cow<'a, str>, EpubEmphasisRanges)> {
+    if strong_ids.is_empty() && em_ids.is_empty() && break_ids.is_empty() {
         return visible_epub_publication_text(source, edited)
             .map(|text| (text, EpubEmphasisRanges::default()));
     }
@@ -78,6 +91,10 @@ pub fn visible_epub_publication_with_emphasis<'a>(
             .map(String::as_str)
             .collect::<std::collections::BTreeSet<_>>()
     });
+    let breaks = break_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut visible = String::with_capacity(edited.len());
     let mut spans = [Vec::new(), Vec::new()];
     let mut stack = Vec::new();
@@ -117,8 +134,11 @@ pub fn visible_epub_publication_with_emphasis<'a>(
                     }
                 }
             }
-        } else if parse_empty_marker(token).is_some() {
+        } else if let Some(marker) = parse_empty_marker(token) {
             visible.push_str(&part[..start]);
+            if breaks.contains(marker.id.as_str()) {
+                visible.push('\n');
+            }
         } else {
             visible.push_str(part);
         }

@@ -50,6 +50,9 @@ pub struct SourceLocation {
     /// Paired marker IDs for source EPUB semantic em (not presentation-only CSS).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub epub_em_marker_ids: Vec<String>,
+    /// Native XHTML br markers; absent for earlier serialized analysis metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_break_marker_ids: Vec<String>,
     /// Nested DOCX heading level retained on a paragraph, not a chapter boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_level: Option<u8>,
@@ -71,6 +74,7 @@ impl SourceLocation {
             block_id: None,
             epub_strong_marker_ids: Vec::new(),
             epub_em_marker_ids: Vec::new(),
+            epub_break_marker_ids: Vec::new(),
             heading_level: None,
             scene_break_marker: None,
         }
