@@ -575,16 +575,22 @@ pub async fn get_translated_chapter(
     .await
 }
 
-#[tauri::command]
-pub async fn apply_manual_edit(
-    project_root: String,
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualEditInput {
     chapter_index: usize,
-    generation: String,
     paragraph_id: String,
     expected_text: String,
     expected_revision_count: usize,
     new_text: String,
     reviewer: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apply_manual_edit(
+    project_root: String,
+    generation: String,
+    input: ManualEditInput,
 ) -> CommandResult<TranslationRevision> {
     blocking(move || {
         let project = load_project(project_root)?;
@@ -592,12 +598,12 @@ pub async fn apply_manual_edit(
         ApplicationService.apply_manual_translation_edit_checked_from_generation(
             &project,
             CheckedManualEdit {
-                chapter_index,
-                paragraph_id: &paragraph_id,
-                expected_text: &expected_text,
-                expected_revision_count,
-                new_text: &new_text,
-                reviewer: reviewer.as_deref(),
+                chapter_index: input.chapter_index,
+                paragraph_id: &input.paragraph_id,
+                expected_text: &input.expected_text,
+                expected_revision_count: input.expected_revision_count,
+                new_text: &input.new_text,
+                reviewer: input.reviewer.as_deref(),
             },
             &generation,
             &mut sink,

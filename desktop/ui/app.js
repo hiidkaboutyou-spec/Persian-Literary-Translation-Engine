@@ -859,12 +859,14 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
           await invoke("apply_manual_edit", {
             projectRoot,
             generation: editorState.chapter.generation,
-            chapterIndex: chapter.chapter_index,
-            paragraphId: paragraph.paragraph_id,
-            expectedText,
-            expectedRevisionCount: row.revisionCount,
-            newText,
-            reviewer: $("reviewer-name").value.trim() || "desktop-user",
+            input: {
+              chapterIndex: chapter.chapter_index,
+              paragraphId: paragraph.paragraph_id,
+              expectedText,
+              expectedRevisionCount: row.revisionCount,
+              newText,
+              reviewer: $("reviewer-name").value.trim() || "desktop-user",
+            },
           });
         }
         recordSavedParagraph(row, newText, edit.publication_split);

@@ -50,18 +50,18 @@ test("a save is bound to the rendered chapter and the submitted text", async () 
   input.value = "ویرایش دوم";
   resolveSave();
   await pending;
-  assert.equal(calls[0].chapterIndex, 3);
+  assert.equal(calls[0].input.chapterIndex, 3);
   assert.equal(calls[0].generation, "rendered-generation");
   assert.equal(calls[0].projectRoot, "/project/a");
-  assert.equal(calls[0].paragraphId, "stable-id");
-  assert.equal(calls[0].expectedText, "بازبینی");
-  assert.equal(calls[0].expectedRevisionCount, 1);
-  assert.equal(calls[0].newText, "ویرایش اول");
+  assert.equal(calls[0].input.paragraphId, "stable-id");
+  assert.equal(calls[0].input.expectedText, "بازبینی");
+  assert.equal(calls[0].input.expectedRevisionCount, 1);
+  assert.equal(calls[0].input.newText, "ویرایش اول");
   assert.equal(disabledWhileSaving, true);
   await save.events.click();
-  assert.equal(calls[1].expectedText, "ویرایش اول");
-  assert.equal(calls[1].expectedRevisionCount, 2);
-  assert.equal(calls[1].newText, "ویرایش دوم");
+  assert.equal(calls[1].input.expectedText, "ویرایش اول");
+  assert.equal(calls[1].input.expectedRevisionCount, 2);
+  assert.equal(calls[1].input.newText, "ویرایش دوم");
 });
 
 test("rows from a previous project cannot submit edits into the active project", async () => {
@@ -130,8 +130,8 @@ test("chapter save submits captured changed rows once and preserves newer typing
   assert.equal(rows[0][0].value, "یک تازه‌تر");
   assert.match(nodes.get("notice").textContent, /text copy could not refresh/i);
   await rows[0][1].events.click();
-  assert.equal(calls[1].args.expectedText, "یک تازه");
-  assert.equal(calls[1].args.expectedRevisionCount, 1);
+  assert.equal(calls[1].args.input.expectedText, "یک تازه");
+  assert.equal(calls[1].args.input.expectedRevisionCount, 1);
 });
 
 test("stale chapter save keeps every draft and requires a fresh chapter load", async () => {
@@ -279,9 +279,9 @@ test("loading the previous text changes only the draft until a checked save", as
   await save.events.click();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "apply_manual_edit");
-  assert.equal(calls[0].args.expectedText, "بازبینی");
-  assert.equal(calls[0].args.expectedRevisionCount, 1);
-  assert.equal(calls[0].args.newText, "نسخهٔ پیشین می‌رسد");
+  assert.equal(calls[0].args.input.expectedText, "بازبینی");
+  assert.equal(calls[0].args.input.expectedRevisionCount, 1);
+  assert.equal(calls[0].args.input.newText, "نسخهٔ پیشین می‌رسد");
   assert.equal(restore.disabled, false);
   restore.events.click();
   assert.equal(input.value, "بازبینی");
