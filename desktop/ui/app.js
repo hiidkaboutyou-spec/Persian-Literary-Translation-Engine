@@ -1217,9 +1217,11 @@ $("export-project").addEventListener("click", async () => {
     const record = await invoke("export_project", { projectRoot, format });
     if (!current()) return;
     $("export-result").textContent = record.relative_path;
-    showNotice(format === "word-contents"
-      ? "DOCX with contents exported."
-      : record.format.toUpperCase() + " export completed.");
+    const editionNotice = {
+      "word-contents": "DOCX with contents exported.",
+      "epub-vazirmatn": "EPUB with Vazirmatn font exported.",
+    };
+    showNotice(editionNotice[format] ?? record.format.toUpperCase() + " export completed.");
     try {
       const snapshot = await invoke("open_project", { projectRoot });
       if (current()) renderSnapshot(snapshot);

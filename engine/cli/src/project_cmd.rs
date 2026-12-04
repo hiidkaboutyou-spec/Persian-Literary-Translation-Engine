@@ -72,7 +72,7 @@ fn project_help() -> &'static str {
        translate <dir> [--provider echo|auto|openai] [--style-profile literary|adult-intimacy] [--confirm-adult-characters] [--max-chapters <n>]\n\
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
-       export <dir> [--export-format docx|epub] [--word-contents]\n\
+       export <dir> [--export-format docx|epub|epub-vazirmatn] [--word-contents]\n\
        preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
