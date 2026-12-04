@@ -41,6 +41,9 @@ pub struct SourceRecord {
     pub format: String,
     pub fingerprint: String,
     pub size_bytes: u64,
+    /// Identity of the logical manuscript, independent of stored revision paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_manuscript_id: Option<String>,
     pub book_id: String,
     pub title: String,
     pub chapter_count: usize,

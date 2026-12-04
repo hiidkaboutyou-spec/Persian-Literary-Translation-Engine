@@ -703,6 +703,32 @@ fn translated_manuscript_for_book_ir(
 // Translation run
 // ---------------------------------------------------------------------------
 
+/// Preserve the prior run as one directory, only on an explicit new start
+/// while the project lock is held. Never overwrite another archived run.
+fn archive_translation_for_new_source(layout: &ProjectLayout) -> Result<(), ApplicationError> {
+    let archive_root = layout.root.join("translation-archive");
+    super::project::ensure_real_storage_directory(&archive_root)?;
+    let timestamp = Utc::now().timestamp_micros();
+    for suffix in 0..32 {
+        let slot = archive_root.join(format!("snapshot-{timestamp}-{suffix}"));
+        match fs::create_dir(&slot) {
+            Ok(()) => {
+                if let Err(error) = fs::rename(&layout.translation_dir, slot.join("run")) {
+                    let _ = fs::remove_dir(&slot);
+                    return Err(error.into());
+                }
+                // The next atomic progress write creates the new directory.
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(ApplicationError::PersistenceFailure(
+        "Could not reserve a place to preserve the previous translation run.".into(),
+    ))
+}
+
 /// Orchestrated translation over all (or a bounded subset of) chapters.
 /// Pause/cancel flags are checked at chapter boundaries — the safest resume
 /// point — and persisted progress is updated after every chapter.
@@ -718,6 +744,16 @@ pub fn run_translation(
         ApplicationError::InvalidProject("project has no imported source".to_string())
     })?;
 
+    // A previous analysis may still be on disk after an explicit re-import.
+    if manifest
+        .analysis
+        .as_ref()
+        .is_none_or(|analysis| analysis.source_fingerprint != source_record.fingerprint)
+    {
+        return Err(ApplicationError::AnalysisFailed(
+            "run analysis for the currently imported source before starting translation".into(),
+        ));
+    }
     // Translation requires deterministic intelligence for chapter context.
     let intelligence = load_deterministic_artifact(layout)?.ok_or_else(|| {
         ApplicationError::AnalysisFailed("run analysis before starting translation".to_string())
@@ -746,7 +782,25 @@ pub fn run_translation(
         &style_profile,
     );
 
-    let mut progress = match (resume, load_progress(layout)?) {
+    let mut previous_progress = load_progress(layout)?;
+    if !resume
+        && previous_progress
+            .as_ref()
+            .is_some_and(|previous| previous.source_fingerprint != source_record.fingerprint)
+    {
+        if fs::File::open(&manuscript.source.path).and_then(content_fingerprint_reader)?
+            != source_record.fingerprint
+        {
+            return Err(ApplicationError::InvalidProject(
+                "the stored source changed; restore the imported copy before starting a new run"
+                    .into(),
+            ));
+        }
+        archive_translation_for_new_source(layout)?;
+        previous_progress = None;
+    }
+
+    let mut progress = match (resume, previous_progress) {
         (true, Some(existing)) => {
             if existing.source_fingerprint == source_record.fingerprint {
                 existing
@@ -1261,6 +1315,46 @@ pub(super) fn apply_manual_translation_edit_with_expected(
         .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
 }
 
+/// A chapter-local ID and prose fingerprint alone cannot distinguish an
+/// old import (e.g. unchanged chapters with a different byline) or a
+/// superseded translation plan. Verify the complete stored source at save.
+fn validate_editor_save_basis(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+    manuscript: &document_engine::Manuscript,
+    chapter: &ManuscriptChapter,
+    artifact: &TranslatedChapter,
+) -> Result<(), ApplicationError> {
+    let source = manifest
+        .source
+        .as_ref()
+        .ok_or(ApplicationError::NoCheckpoint)?;
+    let progress = load_progress(layout)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if progress.project_id != manifest.project_id
+        || progress.source_fingerprint != source.fingerprint
+        || progress.translation_plan_fingerprint.is_empty()
+        || progress.translation_plan_fingerprint != artifact.translation_plan_fingerprint
+        || artifact.chapter_index != chapter.index
+        || artifact.chapter_id != chapter.id
+        || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes())
+    {
+        return Err(ApplicationError::EditBasisConflict(
+            "This chapter belongs to an older source or translation run. Keep your draft and reload a chapter translated for the current source.",
+        ));
+    }
+    let current = fs::File::open(&manuscript.source.path)
+        .and_then(content_fingerprint_reader)
+        .map_err(|_| ApplicationError::EditBasisConflict(
+            "The stored source could not be verified. Keep your draft and restore the imported source before saving.",
+        ))?;
+    if current != source.fingerprint {
+        return Err(ApplicationError::EditBasisConflict(
+            "The stored source changed. Keep your draft and restore the imported copy, or re-import and translate the new source.",
+        ));
+    }
+    Ok(())
+}
+
 /// The caller already owns the project's manual-edit lock.
 pub(super) fn apply_chapter_title(
     layout: &ProjectLayout,
@@ -1280,6 +1374,8 @@ pub(super) fn apply_chapter_title(
     let stem = chapter_stem(&chapter.title, chapter.index);
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+    validate_editor_save_basis(layout, &manifest, &manuscript, chapter, &artifact)?;
+
     let revision_id = prepare_chapter_title(chapter, &mut artifact, input)?;
     write_chapter_artifact(layout, &artifact, &stem)?;
     emit_and_history(
@@ -1402,6 +1498,8 @@ pub(super) fn apply_manual_chapter_edits(
     let stem = chapter_stem(&chapter.title, chapter.index);
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+
+    validate_editor_save_basis(layout, &manifest, &manuscript, chapter, &artifact)?;
 
     let title_revision = title
         .map(|input| prepare_chapter_title(chapter, &mut artifact, input))

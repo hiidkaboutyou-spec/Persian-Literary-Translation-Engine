@@ -187,7 +187,12 @@ fn derive_status_and_action(
     if !source_fresh {
         return (ProjectStatus::Error, NextAction::ReimportSource);
     }
-    if manifest.analysis.is_none() {
+    if manifest.analysis.as_ref().is_none_or(|analysis| {
+        manifest
+            .source
+            .as_ref()
+            .is_none_or(|source| source.fingerprint != analysis.source_fingerprint)
+    }) {
         return (ProjectStatus::Imported, NextAction::RunAnalysis);
     }
     if review.pending > 0 || review.deferred > 0 {
