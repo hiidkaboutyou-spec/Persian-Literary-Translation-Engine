@@ -55,6 +55,10 @@ pub enum ApplicationError {
     EditConflict,
     #[error("This edit changes EPUB markers for links, notes, or formatting. Keep the markers and edit the prose around them.")]
     EditStructureConflict,
+    #[error("Publication metadata changed since you loaded it. Keep your draft and reload before saving.")]
+    PublicationMetadataConflict,
+    #[error("{0}")]
+    PublicationMetadataUnavailable(String),
     #[error("{0}")]
     OfflineEditorFile(String),
     #[error("review conflict: {0}")]
@@ -97,6 +101,8 @@ impl ApplicationError {
             Self::ProviderAuthenticationFailed(_) => "provider_authentication_failed",
             Self::EditConflict => "edit_conflict",
             Self::EditStructureConflict => "edit_structure_conflict",
+            Self::PublicationMetadataConflict => "publication_metadata_conflict",
+            Self::PublicationMetadataUnavailable(_) => "publication_metadata_unavailable",
             Self::ReviewConflict(_) => "review_conflict",
             Self::OfflineEditorFile(_) => "offline_editor_file",
             Self::ReviewRevisionUnavailable(_) => "review_revision_unavailable",
@@ -135,7 +141,9 @@ impl ApplicationError {
             Self::UnsupportedInputFormat(_) => RecoveryHint::ReimportSource,
             Self::InvalidTranslationConfig(_) => RecoveryHint::None,
             Self::TranslationAlreadyRunning => RecoveryHint::ResumeExistingRun,
-            Self::ExportUnavailable(_) => RecoveryHint::None,
+            Self::ExportUnavailable(_)
+            | Self::PublicationMetadataConflict
+            | Self::PublicationMetadataUnavailable(_) => RecoveryHint::None,
             Self::PersistenceFailure(_) => RecoveryHint::None,
             Self::Internal(_) | Self::OfflineEditorFile(_) => RecoveryHint::None,
         }

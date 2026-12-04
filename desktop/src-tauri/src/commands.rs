@@ -739,6 +739,20 @@ pub fn accept_literary_review_revision(
         .map_err(payload)
 }
 
+#[tauri::command]
+pub async fn save_publication_metadata(
+    project_root: String,
+    edit: project_engine::application::CheckedPublicationMetadata,
+) -> CommandResult<project_engine::application::PublicationMetadataView> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService
+            .save_publication_metadata(&project, edit)
+            .map_err(payload)
+    })
+    .await
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesktopPublicationFormat {

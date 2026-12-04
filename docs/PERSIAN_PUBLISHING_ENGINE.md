@@ -42,6 +42,19 @@ Pre-existing analyzed projects retain the verified identity from their
 original deterministic analysis. Keep that analysis file with the old
 project to preserve its saved translation checkpoints and edits.
 
+### Editable book title and author credit
+
+For non-EPUB sources, **Workflow → Publication** lets an editor save a
+publication title and author together. The saved pair feeds the same Book IR
+that generates local HTML, Word properties and, for plain TXT, authored
+EPUB metadata. Blank fields restore the project title and the source credit
+when present. Saving does not rename the project, edit its source or change
+chapter/paragraph identity. Save rejects stale windows without losing their
+draft, and the previous files remain on disk until explicitly regenerated.
+Re-importing a source resets the optional overrides; imported EPUB packages
+keep their source metadata. The CLI equivalent is `project
+publication-metadata <dir> --title <text> --author <text>`.
+
 ### Target paragraph layout
 
 For a saved paragraph in a text, Markdown or Word project, the local desktop

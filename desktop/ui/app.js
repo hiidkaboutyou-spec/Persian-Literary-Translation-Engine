@@ -16,6 +16,8 @@ const state = {
   editorLoadEpoch: 0,
   previewSaving: false,
   publicationBusy: false,
+  publicationMetadata: null,
+  publicationMetadataBusy: false,
   projectSelectionEpoch: 0,
   editorTransferBusy: false,
   chapterEditor: null,
@@ -104,8 +106,52 @@ function setProjectEnabled(enabled) {
 }
 
 function updatePublicationControls(enabled) {
-  $("export-project").disabled = !enabled || state.publicationBusy;
-  $("export-format").disabled = !enabled || state.publicationBusy;
+  $("export-project").disabled = !enabled || state.publicationBusy || state.publicationMetadataBusy;
+  $("export-format").disabled = !enabled || state.publicationBusy || state.publicationMetadataBusy;
+  updatePublicationMetadataControls();
+}
+
+function publicationMetadataDirty() {
+  const view = state.publicationMetadata?.view;
+  return Boolean(view && (
+    $("publication-title").value !== (view.title ?? "")
+    || $("publication-author").value !== (view.author ?? "")
+  ));
+}
+
+function updatePublicationMetadataControls() {
+  const blocked = !state.publicationMetadata || state.publicationMetadataBusy || state.publicationBusy
+    || state.previewSaving || state.chapterNavigationPending;
+  $("publication-title").disabled = blocked;
+  $("publication-author").disabled = blocked;
+  $("save-publication-metadata").disabled = blocked || !publicationMetadataDirty();
+  $("reload-publication-metadata").disabled = blocked;
+}
+
+function renderPublicationMetadata(view, replaceDraft = false) {
+  const prior = state.publicationMetadata;
+  const sameProject = prior?.epoch === state.projectSelectionEpoch;
+  const sameSource = sameProject && prior?.view.basis.imported_at === view?.basis.imported_at
+    && prior?.view.basis.source_fingerprint === view?.basis.source_fingerprint;
+  if (!replaceDraft && sameProject && publicationMetadataDirty()) return;
+  if (!replaceDraft && sameSource && prior.view.basis.revision > view.basis.revision) return;
+  state.publicationMetadata = view ? { view, epoch: state.projectSelectionEpoch } : null;
+  $("publication-title").value = view?.title ?? "";
+  $("publication-author").value = view?.author ?? "";
+  $("publication-title").placeholder = view?.inherited_title ?? "";
+  $("publication-author").placeholder = "Source credit";
+  $("publication-metadata-status").textContent = view
+    ? "Blank fields use the project title and source credit."
+    : "Import a source other than EPUB to edit these details.";
+  updatePublicationMetadataControls();
+}
+
+function withProjectNavigation(action, navigate) {
+  if (state.publicationMetadataBusy || publicationMetadataDirty()) {
+    showNotice("Save the publication details or reload them before switching projects or importing a source.", "warning");
+    return;
+  }
+  return withChapterNavigation(action, navigate);
 }
 
 function previewHasPaper(profile) {
@@ -113,7 +159,8 @@ function previewHasPaper(profile) {
 }
 
 function updateBookPreviewControls(enabled) {
-  const disabled = !enabled || state.previewSaving;
+  const disabled = !enabled || state.previewSaving || state.publicationMetadataBusy;
+  updatePublicationMetadataControls();
   const hasPaper = previewHasPaper($("preview-print-profile").value);
   $("save-book-preview").disabled = disabled;
   $("preview-print-profile").disabled = disabled;
@@ -143,6 +190,7 @@ function snapshotItem(label, value) {
 
 function renderSnapshot(snapshot) {
   state.snapshot = snapshot;
+  renderPublicationMetadata(snapshot?.publication_metadata ?? null);
   $("current-project").textContent = snapshot ? snapshot.name : "None";
   $("status-pill").textContent = snapshot ? snapshot.status : "No project";
   $("status-pill").className = snapshot ? "status-pill" : "status-pill muted";
@@ -185,8 +233,10 @@ function renderSnapshot(snapshot) {
 
 async function refreshSnapshot() {
   if (!state.projectRoot) return;
-  const snapshot = await call("open_project", { projectRoot: state.projectRoot });
-  renderSnapshot(snapshot);
+  const projectRoot = state.projectRoot;
+  const epoch = state.projectSelectionEpoch;
+  const snapshot = await call("open_project", { projectRoot });
+  if (state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch) renderSnapshot(snapshot);
 }
 
 function renderProgress(progress) {
@@ -487,13 +537,17 @@ function confirmChapterReplacement(action) {
   const titleDirty = currentChapterEditor(editor)
     && $("editor-chapter-title").value !== editor.savedTitle;
   if (!count && !titleDirty) return true;
+  const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : ""]
+    .filter(Boolean).join(" and ");
+  return confirmDiscard(`Unsaved changes in ${fields}. ${action} will discard those changes.`);
+}
+
+function confirmDiscard(detail) {
   const dialog = $("discard-editor-drafts");
   if (typeof dialog.showModal !== "function") {
     throw new Error("This app could not confirm discarding drafts. Save the edits before continuing.");
   }
-  const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : ""]
-    .filter(Boolean).join(" and ");
-  $("discard-editor-detail").textContent = `Unsaved changes in ${fields}. ${action} will discard those changes.`;
+  $("discard-editor-detail").textContent = detail;
   dialog.returnValue = "";
   return new Promise((resolve, reject) => {
     const onClose = () => resolve(dialog.returnValue === "discard");
@@ -514,6 +568,7 @@ async function withChapterNavigation(action, navigate) {
     return;
   }
   state.chapterNavigationPending = true;
+  updatePublicationMetadataControls();
   refreshChapterSaveControls();
   updateEditorTransferButtons(Boolean(state.projectRoot));
   try {
@@ -522,6 +577,7 @@ async function withChapterNavigation(action, navigate) {
     showNotice(errorMessage(error), "error");
   } finally {
     state.chapterNavigationPending = false;
+    updatePublicationMetadataControls();
     refreshChapterSaveControls();
     updateEditorTransferButtons(Boolean(state.projectRoot));
   }
@@ -1084,7 +1140,7 @@ document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => setView(button.dataset.view));
 });
 
-$("pick-open-root").addEventListener("click", () => withChapterNavigation("Opening a project", async () => {
+$("pick-open-root").addEventListener("click", () => withProjectNavigation("Opening a project", async () => {
   const root = await invoke("pick_project_folder");
   if (!root) return;
   const snapshot = await invoke("open_project", { projectRoot: root });
@@ -1100,7 +1156,7 @@ $("pick-open-root").addEventListener("click", () => withChapterNavigation("Openi
   showNotice("Project opened.");
 }));
 
-$("create-project").addEventListener("click", () => withChapterNavigation("Creating a project", async () => {
+$("create-project").addEventListener("click", () => withProjectNavigation("Creating a project", async () => {
   const root = await invoke("pick_project_folder");
   if (!root) return;
   const name = $("new-project-name").value.trim() || "Untitled Translation";
@@ -1129,7 +1185,7 @@ $("pick-import-source").addEventListener("click", async () => {
   $("import-source").disabled = false;
 });
 
-$("import-source").addEventListener("click", () => withChapterNavigation("Importing a source", async () => {
+$("import-source").addEventListener("click", () => withProjectNavigation("Importing a source", async () => {
   if (!state.projectRoot || !state.sourcePath) return;
   const projectRoot = state.projectRoot;
   const snapshot = await invoke("import_book", { projectRoot, sourcePath: state.sourcePath });
@@ -1177,7 +1233,7 @@ $("preview-print-profile").addEventListener("change", () => {
 
 $("save-book-preview").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
-  if (!projectRoot || state.previewSaving) return;
+  if (!projectRoot || state.previewSaving || state.publicationMetadataBusy) return;
   const profile = $("preview-print-profile").value || "browser-default";
   const font = $("preview-font").value || "system";
   const chapterLayout = previewHasPaper(profile)
@@ -1201,9 +1257,73 @@ $("save-book-preview").addEventListener("click", async () => {
   }
 });
 
+for (const id of ["publication-title", "publication-author"]) {
+  $(id).addEventListener("input", updatePublicationMetadataControls);
+}
+$("save-publication-metadata").addEventListener("click", async () => {
+  const view = state.publicationMetadata?.view;
+  const projectRoot = state.projectRoot;
+  const epoch = state.projectSelectionEpoch;
+  const current = () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch;
+  if (!view || !projectRoot || state.publicationMetadataBusy || state.publicationBusy || state.previewSaving
+    || state.chapterNavigationPending || !publicationMetadataDirty()) return;
+  const edit = {
+    basis: view.basis,
+    title: $("publication-title").value || null,
+    author: $("publication-author").value || null,
+  };
+  state.publicationMetadataBusy = true;
+  updatePublicationControls(Boolean(state.projectRoot));
+  updateBookPreviewControls(Boolean(state.projectRoot));
+  try {
+    const saved = await invoke("save_publication_metadata", { projectRoot, edit });
+    if (!current()) return;
+    renderPublicationMetadata(saved, true);
+    if (saved.basis.revision !== edit.basis.revision) {
+      $("export-result").textContent = "";
+      if (state.snapshot) renderSnapshot({ ...state.snapshot, publication_metadata: saved, export: null });
+      showNotice("Publication details saved. Regenerate any older exports.");
+    } else {
+      showNotice("Publication details were already saved.");
+    }
+  } catch (error) {
+    if (current()) showNotice(errorMessage(error), "error");
+  } finally {
+    state.publicationMetadataBusy = false;
+    updatePublicationControls(Boolean(state.projectRoot));
+    updateBookPreviewControls(Boolean(state.projectRoot));
+  }
+});
+
+$("reload-publication-metadata").addEventListener("click", async () => {
+  const projectRoot = state.projectRoot;
+  const epoch = state.projectSelectionEpoch;
+  if (!projectRoot || state.publicationMetadataBusy || state.publicationBusy || state.previewSaving
+    || state.chapterNavigationPending) return;
+  state.publicationMetadataBusy = true;
+  updatePublicationControls(Boolean(state.projectRoot));
+  updateBookPreviewControls(Boolean(state.projectRoot));
+  try {
+    if (publicationMetadataDirty()
+      && !await confirmDiscard("Reloading the saved publication details will discard the draft title and author.")) return;
+    const snapshot = await invoke("open_project", { projectRoot });
+    if (state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch) {
+      renderPublicationMetadata(snapshot.publication_metadata ?? null, true);
+    }
+  } catch (error) {
+    if (state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch) {
+      showNotice(errorMessage(error), "error");
+    }
+  } finally {
+    state.publicationMetadataBusy = false;
+    updatePublicationControls(Boolean(state.projectRoot));
+    updateBookPreviewControls(Boolean(state.projectRoot));
+  }
+});
+
 $("export-project").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
-  if (!projectRoot || state.publicationBusy) return;
+  if (!projectRoot || state.publicationBusy || state.publicationMetadataBusy) return;
   const epoch = state.projectSelectionEpoch;
   const current = () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch;
   const format = $("export-format").value;

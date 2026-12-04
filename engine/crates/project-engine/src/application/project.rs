@@ -568,6 +568,7 @@ pub fn create_project(
         canon_fingerprint: String::new(),
         translation: None,
         export: None,
+        publication_metadata: None,
     };
     save_manifest(&layout, &manifest)?;
     append_history(
