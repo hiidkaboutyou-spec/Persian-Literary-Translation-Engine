@@ -351,6 +351,33 @@ fn resolve_target(
             .map(|paragraph| paragraph.translated.as_str()),
     );
 
+    let structural_revisions = translated
+        .paragraphs
+        .iter()
+        .flat_map(|paragraph| {
+            paragraph.revisions.iter().filter_map(|revision| {
+                revision
+                    .publication_split_change
+                    .as_ref()
+                    .map(|_| revision.revision_id.as_str())
+            })
+        })
+        .collect::<Vec<_>>();
+    // Preserve all historical fingerprints when a chapter has never had a
+    // structural save. A split and join cannot revive a previous sign-off.
+    let translation_fingerprint = if structural_revisions.is_empty() {
+        translation_fingerprint
+    } else {
+        fingerprint_segments(
+            [
+                "paragraph-publication-layout-v1",
+                translation_fingerprint.as_str(),
+            ]
+            .into_iter()
+            .chain(structural_revisions),
+        )
+    };
+
     Ok(TargetSnapshot {
         target: target.clone(),
         target_id: stable_target_id(

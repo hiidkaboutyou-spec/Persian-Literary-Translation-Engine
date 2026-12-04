@@ -90,6 +90,8 @@ main { padding: 24px 30px 60px; min-width: 0; }
 .paragraph-editor { display: grid; gap: 15px; }
 .paragraph { border-top: 1px solid var(--border); padding-top: 14px; }
 .paragraph:first-child { border-top: 0; }
+.publication-split { display: flex; align-items: baseline; gap: 7px; margin-top: 8px; }
+.publication-split input { width: auto; margin: 0; flex: none; }
 .source-text { white-space: pre-wrap; color: var(--muted); line-height: 1.55; margin-bottom: 8px; }
 .translation-text { min-height: 115px; direction: rtl; text-align: right; line-height: 1.8; }
 .evidence { white-space: pre-wrap; overflow: auto; max-height: 560px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-size: 12px; }

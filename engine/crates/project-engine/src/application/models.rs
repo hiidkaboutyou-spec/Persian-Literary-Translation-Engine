@@ -359,6 +359,9 @@ pub struct TranslatedParagraph {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_block_id: Option<String>,
     pub translated: String,
+    /// One source review target may become two target paragraphs at its explicit blank line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publication_split: bool,
     /// `provider` or `manual`.
     pub origin: String,
     pub revisions: Vec<TranslationRevision>,
@@ -379,9 +382,17 @@ pub struct TranslationRevision {
     pub paragraph_id: String,
     pub previous: String,
     pub new: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_split_change: Option<PublicationSplitChange>,
     pub origin: String,
     pub reviewer: Option<String>,
     pub timestamp: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicationSplitChange {
+    pub previous: bool,
+    pub new: bool,
 }
 
 // ---------------------------------------------------------------------------
