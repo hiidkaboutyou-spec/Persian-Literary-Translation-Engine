@@ -131,11 +131,12 @@ jumping from the review workspace asks before discarding on-screen drafts.
 navigation leaves it available too. Drafts are not stored across app quit.
 
 For a paragraph with revision history, choose **Load previous version as
-draft** to bring back the text from directly before its most recent save.
-It is available only when that paragraph has no unsaved changes. This only
-changes the visible draft: choose **Save revision** or **Save all edits**
-to actually restore the text as a new checked revision. Older history is
-not erased, and a conflicting save still requires a reload.
+draft** to bring back the text and two-paragraph setting from directly before
+its most recent save. This also works when that save changed only the split.
+The button is available only when the paragraph has no unsaved changes.
+Nothing is written until you choose **Save revision** or **Save all edits**,
+which records a new checked revision. Older history is not changed, and a
+conflicting save still requires a reload.
 
 A chapter save supports up to 64 changed paragraphs per request. It is local
 to the desktop project, needs no editor HTML or edit file, and does not

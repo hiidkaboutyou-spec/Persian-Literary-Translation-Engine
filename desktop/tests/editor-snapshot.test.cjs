@@ -442,3 +442,96 @@ test("the selected split is a checked structural draft, not an implicit blank-li
   [, , , , label] = nodes.get("paragraph-editor").children[0].children;
   assert.equal(label.children[0].checked, true);
 });
+
+test("restoring a layout-only revision loads the prior split as an unsaved draft", async () => {
+  const calls = [];
+  const {context, nodes} = harness(async (name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    return {plain_text_refreshed:true};
+  });
+  const prose = "گفت: اول.\n\nبعد به ویراستار نوشت.";
+  const chapter = {chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
+    context_fingerprint:"context-a",translation_plan_fingerprint:"plan-a",title:"Test",
+    paragraphs:[{paragraph_id:"stable-id",source:"One",translated:prose,publication_split:true,
+      revisions:[{previous:prose,new:prose,publication_split_change:{previous:false,new:true}}]}]};
+  vm.runInContext(
+    `state.snapshot = {project_id:"project-a",source:{format:"docx"}};
+    renderChapter(${JSON.stringify(chapter)},null,"/project/a");`,context);
+  const [, input, save, restore, label] = nodes.get("paragraph-editor").children[0].children;
+  const [toggle] = label.children;
+  assert.equal(restore.hidden, false);
+  assert.equal(restore.disabled, false);
+  input.value = "پیش‌نویس بازبینی";
+  input.events.input();
+  assert.equal(restore.disabled, true);
+  restore.events.click();
+  assert.equal(input.value, "پیش‌نویس بازبینی");
+  assert.equal(toggle.checked, true);
+  input.value = prose;
+  input.events.input();
+  restore.events.click();
+  assert.equal(calls.length, 0);
+  assert.equal(input.value, prose);
+  assert.equal(toggle.checked, false);
+  await save.events.click();
+  assert.deepEqual(calls.map(call => call.name), ["apply_chapter_revisions"]);
+  assert.deepEqual(calls[0].args.input.edits, [{paragraph_id:"stable-id",expected_text:prose,
+    expected_revision_count:1,new_text:prose,publication_split:false}]);
+  assert.equal(restore.disabled, false);
+  restore.events.click();
+  assert.equal(calls.length, 1);
+  assert.equal(toggle.checked, true);
+});
+
+test("restoring text and layout together does not inherit the latest joined layout", async () => {
+  const calls = [];
+  const {context, nodes} = harness(async (name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    return {plain_text_refreshed:true};
+  });
+  const split = "آغاز فصل.\n\nادامهٔ فصل.";
+  const joined = "متن یکپارچهٔ تازه.";
+  const chapter = {chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
+    context_fingerprint:"context-a",translation_plan_fingerprint:"plan-a",title:"Test",
+    paragraphs:[{paragraph_id:"stable-id",source:"One",translated:joined,
+      revisions:[{previous:split,new:joined,publication_split_change:{previous:true,new:false}}]}]};
+  vm.runInContext(
+    `state.snapshot = {project_id:"project-a",source:{format:"md"}};
+    renderChapter(${JSON.stringify(chapter)},null,"/project/a");`,context);
+  const [, input, , restore, label] = nodes.get("paragraph-editor").children[0].children;
+  restore.events.click();
+  assert.equal(calls.length, 0);
+  assert.equal(input.value, split);
+  assert.equal(label.children[0].checked, true);
+  await nodes.get("save-chapter-revisions").events.click();
+  assert.deepEqual(calls.map(call => call.name), ["apply_chapter_revisions"]);
+  assert.deepEqual(calls[0].args.input.edits, [{paragraph_id:"stable-id",expected_text:joined,
+    expected_revision_count:1,new_text:split,publication_split:true}]);
+});
+
+test("restoring legacy text keeps unchanged split state and ignores noncurrent history", () => {
+  const {context,nodes} = harness(async () => { throw new Error("restore must not write"); });
+  const latest = "آغاز تازه.\n\nپایان.";
+  const prior = "آغاز.\n\nپایان.";
+  function render(newText, change, format = "txt") {
+    const chapter = {chapter_index:3,title:"Test", paragraphs:[{paragraph_id:"stable-id",
+      source:"One",translated:latest,publication_split:true,
+      revisions:[{previous:prior,new:newText,...(change && {publication_split_change:change})}]}]};
+    vm.runInContext(
+      `state.snapshot = {project_id:"project-a",source:{format:${JSON.stringify(format)}}};
+      renderChapter(${JSON.stringify(chapter)},null,"/project/a");`,context);
+    return nodes.get("paragraph-editor").children[0].children;
+  }
+  let [, input, , restore, label] = render(latest);
+  restore.events.click();
+  assert.equal(input.value, prior);
+  assert.equal(label.children[0].checked, true);
+  [, input, , restore] = render("not the current text");
+  assert.equal(restore.hidden, true);
+  restore.events.click();
+  assert.equal(input.value, latest);
+  [, input, , restore] = render(latest, {previous:true,new:false});
+  assert.equal(restore.hidden, true);
+  restore.events.click();
+  assert.equal(input.value, latest);
+});
