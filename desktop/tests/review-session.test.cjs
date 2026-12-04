@@ -180,3 +180,29 @@ test("keep editing preserves the current book and its unsaved review decision", 
   assert.equal(h.byId("pilot-note").value, "یادداشت ناتمام");
   assert.equal(h.byId("pilot-outcome").value, "needs_revision");
 });
+
+test("accepting a literary edit marks only its own previous export as outdated", async () => {
+  const snapshot = '({name:"Current",status:"exported",review:{total:0,pending:0},canon:{characters:0,glossary_entries:0},warnings:[],export:{stale:false}})';
+  for (const changeBook of [false,true]) {
+    const h = harness();
+    vm.runInContext("state.snapshot = "+snapshot, h.ctx);
+    const load = h.click("load-literary-review");
+    h.next("get_literary_review").resolve(sample("Book A only"));
+    await load;
+    const accept = h.byId("literary-output").children[2].children.at(-1).events.click();
+    const write = h.next("accept_literary_review_revision");
+    assert.equal(write.args.projectRoot, "/book/a");
+    if (changeBook) {
+      await h.click("pick-open-root");
+      vm.runInContext("state.snapshot = "+snapshot, h.ctx);
+      h.byId("export-result").textContent = "Book B last output";
+    }
+    write.resolve({});
+    await new Promise(setImmediate);
+    if (!changeBook) h.next("get_literary_review").resolve({...sample("Book A updated"), stale:true});
+    await accept;
+    assert.equal(vm.runInContext("state.snapshot.export.stale", h.ctx), !changeBook);
+    if (changeBook) assert.equal(h.byId("export-result").textContent, "Book B last output");
+    assert.equal(h.pending.length, 0);
+  }
+});

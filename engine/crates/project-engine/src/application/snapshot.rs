@@ -124,7 +124,8 @@ fn export_summary(manifest: &ProjectFile, layout: &ProjectLayout) -> Option<Expo
         relative_path: record.relative_path.clone(),
         chapters: record.chapters,
         created_at: record.created_at,
-        exists: layout.export_dir.join(&record.relative_path).exists(),
+        exists: layout.export_dir.join(&record.relative_path).is_file(),
+        stale: record.stale,
     })
 }
 
@@ -206,7 +207,7 @@ fn derive_status_and_action(
             TranslationState::Paused => (ProjectStatus::Paused, NextAction::ResumeTranslation),
             TranslationState::Completed => {
                 if let Some(export) = export {
-                    if export.exists {
+                    if export.exists && !export.stale {
                         (ProjectStatus::Exported, NextAction::None)
                     } else {
                         (ProjectStatus::ReadyToExport, NextAction::Export)

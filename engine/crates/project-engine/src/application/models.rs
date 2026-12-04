@@ -116,6 +116,9 @@ pub struct ExportRecord {
     pub relative_path: String,
     pub chapters: usize,
     pub created_at: DateTime<Utc>,
+    /// The file is the last export but no longer represents every saved edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,6 +273,8 @@ pub struct ExportSummary {
     pub chapters: usize,
     pub created_at: DateTime<Utc>,
     pub exists: bool,
+    #[serde(default)]
+    pub stale: bool,
 }
 
 // ---------------------------------------------------------------------------
