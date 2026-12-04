@@ -17,6 +17,14 @@ access. The project still checks paragraph revisions and rejects a stale or
 wrong-project packet as a unit. Apply does not discard unsaved text currently
 typed into the desktop editor. Copy those drafts before reloading the chapter.
 
+## Switch books during a workflow operation
+
+Switching books does not cancel a native operation the desktop already
+started. Its analysis, translation and source verification remain tied to
+the selection that started them. Late responses, progress and errors cannot
+replace the newly selected book's workflow or publication details, even
+when reopening the same folder or importing a replacement source.
+
 ## Architecture
 
 ```text
