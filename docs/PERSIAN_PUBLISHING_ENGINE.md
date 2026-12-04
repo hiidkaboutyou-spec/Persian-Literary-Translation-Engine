@@ -134,6 +134,15 @@ PDF is a publication/final-render format, not a reliable rich-editing source for
 
 The PDF export should preserve selectable/searchable Persian Unicode text, embedded fonts, correct BiDi shaping, links, bookmarks where practical, and professional book pagination.
 
+### Publication source verification
+
+Preview and export verify the project's copied source against the original
+import, even when a change leaves the translated paragraphs identical.
+This prevents a same-length edit to the source credit, formatting, or
+structure from silently changing the book. Restore the original copy or
+explicitly re-import the new source before regenerating. A rejected
+publication leaves the previous files intact.
+
 ### Local preview navigation
 
 A standalone preview with multiple chapters offers a collapsible screen-only
