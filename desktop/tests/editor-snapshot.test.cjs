@@ -158,3 +158,63 @@ test("finished chapter write cannot replace another project's editor or notice",
   assert.equal(nodes.get("notice").textContent, "Project B");
   assert.equal(batch.disabled, true);
 });
+
+function draftModal(ui) {
+  const dialog = vm.runInContext('$("discard-editor-drafts")', ui.context);
+  let prompts = 0;
+  dialog.showModal = () => { prompts++; };
+  return {
+    respond(value) {
+      dialog.returnValue = value;
+      dialog.events.close?.();
+    },
+    count: () => prompts,
+  };
+}
+
+test("keeping drafts stops a chapter reload, including repeated clicks", async () => {
+  const calls = [];
+  const ui = batchHarness((name, args) => { calls.push({name, args}); });
+  const modal = draftModal(ui);
+  ui.rows[0][0].value = "متنِ ذخیره‌نشده";
+  const request = ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(), 1);
+  assert.equal(ui.rows[0][0].readOnly, true);
+  await ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(), 1);
+  modal.respond("keep");
+  await request;
+  assert.deepEqual(calls, []);
+  assert.equal(ui.rows[0][0].value, "متنِ ذخیره‌نشده");
+  assert.equal(ui.rows[0][0].readOnly, false);
+});
+
+test("discard authorizes only the promised reload and retains text if it fails", async () => {
+  const calls = [];
+  const ui = batchHarness(async (name, args) => { calls.push({name,args}); throw new Error("Cannot load this chapter"); });
+  const modal = draftModal(ui);
+  ui.rows[0][0].value = "پیش‌نویسِ من";
+  const request = ui.nodes.get("load-chapter").events.click();
+  assert.equal(calls.length, 0);
+  modal.respond("discard");
+  await request;
+  assert.deepEqual(calls.map(x=>x.name), ["get_translated_chapter"]);
+  assert.equal(ui.rows[0][0].value, "پیش‌نویسِ من");
+  assert.equal(ui.rows[0][0].readOnly, false);
+  assert.match(ui.nodes.get("notice").textContent, /Cannot load/);
+});
+
+test("unsaved drafts block changing the project source until discard", async () => {
+  const calls = [];
+  const ui = batchHarness((name, args) => { calls.push({name,args}); });
+  const modal = draftModal(ui);
+  vm.runInContext('state.sourcePath = "/synthetic/replacement.md";',ui.context);
+  ui.rows[1][0].value = "نشانهٔ جدید";
+  const request = ui.nodes.get("import-source").events.click();
+  assert.equal(modal.count(), 1);
+  assert.equal(calls.length, 0);
+  modal.respond("");
+  await request;
+  assert.deepEqual(calls, []);
+  assert.equal(ui.rows[1][0].value, "نشانهٔ جدید");
+});

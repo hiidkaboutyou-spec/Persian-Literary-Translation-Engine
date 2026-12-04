@@ -117,6 +117,10 @@ the canonical chapter once. A stale or invalid draft blocks the entire save
 without clearing any typed text; copy drafts you want to keep before reloading
 a changed chapter. An on-screen draft typed while a save is in progress is
 still yours to save afterwards. Use **Save revision** for a single paragraph.
+Loading a chapter, opening or creating a project, importing a source, or
+jumping from the review workspace asks before discarding on-screen drafts.
+**Keep editing** or Escape leaves the text untouched. Failed or canceled
+navigation leaves it available too. Drafts are not stored across app quit.
 
 A chapter save supports up to 64 changed paragraphs per request. It is local
 to the desktop project, needs no editor HTML or edit file, and does not
