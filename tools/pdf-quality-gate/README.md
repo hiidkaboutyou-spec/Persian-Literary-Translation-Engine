@@ -58,7 +58,9 @@ Exit codes: **0** means this fixture passed every measured check;
 review could not complete. All are distinct from a release decision.
 Visually inspect all rendered pages independently. Current browser
 printing can pass every structural check and still block on text.
-See the [multi-page measurements](../../docs/research/cycle-14-pdf-vector-text-layer.md).
+See the [multi-page measurements](../../docs/research/cycle-14-pdf-vector-text-layer.md). The
+[run-boundary comparison](../../docs/research/cycle-14-pdf-vector-text-layer.md#run-boundary-spacing-a-narrower-fix-not-a-passing-pdf)
+separates exact clipboard, search, and independent extraction results.
 
 ## Check the book-style print layout
 
