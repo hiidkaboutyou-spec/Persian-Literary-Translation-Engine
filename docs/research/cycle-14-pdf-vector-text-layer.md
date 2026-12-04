@@ -346,3 +346,58 @@ The absent control still reported zero matches. Both profiles are
 blocked, notwithstanding the successful pagination and link targets. The raster review also
 showed short carryover pages in the larger type profile; these
 fixed paper/numbering checks do not qualify editorial page balance.
+
+## Logical text in the writer is not interoperable clipboard text
+
+Two more writer implementations used the **same 29 saved synthetic
+paragraph revisions**, re-read from the project with
+`make-fixtures.py --comparison-inputs`. The inputs were not renderer
+retyped examples. Both used the static regular face of full Vazirmatn
+v33.003 (upstream commit `83629f877e8f084cc07b47030b5d3a0ff06c76ec`;
+TTF SHA-256 `b69fd4c680b8f3f225feabcc655a2c585d97627b8f5f5c0f9985e894069f3a56`).
+Use of the full face here only keeps the Latin control in the same font;
+this is not a proposed change to the application's preview font policy.
+
+* [rtl-pdf 0.1.0](https://github.com/aland-omed/rtl-pdf) positions
+  BiDi-resolved runs and adds line-level `/ActualText`. It did not
+  produce tags or an outline for these inputs.
+* [pdfnative 1.9.0](https://github.com/Nizoka/pdfnative) was exercised
+  with tagged output, tagged output with `actualText: false`, and
+  untagged output with its default run-level replacement text. The
+  PDF/A-2u setting was a writer option, not a conformance claim
+  verified by this experiment.
+
+Each mode was run on A5, ISO B5 and a wide control (420×595, 499×709
+and 700×1200 pt, respectively). Content, page sizes, 40 pt margins
+and the 1.5 body line-height multiplier were kept fixed across modes;
+page counts were 4/2/2. Chapters and headings were left to each
+engine's pagination, so this is not the physical print-book layout
+test. Both packages were isolated developer probes, installed by a
+lockfile with scripts disabled and rendered without external network
+access. Neither is used by the product or its CI.
+
+| Writer arms (same result at all three widths) | Clipboard | PDF.js Find | Poppler | All three | pdfnative's own extractor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rtl-pdf, per-line replacement text | 4/10 | 5/10 | 5/10 | 4/10 | 10/10 |
+| pdfnative tagged with or without the run option | 4/10 | 4/10 | 5/10 | 4/10 | 10/10 |
+| pdfnative untagged | 4/10 | 4/10 | 4/10 | 4/10 | 9/10 |
+
+The pinned PDF.js 6.5.438 and Chromium 158 harness used trusted Copy,
+the expected page, and the same exact strings as
+[the book diagnostic](../../tools/pdf-quality-gate/README.md).
+Independent extraction used Poppler 25.03.0. All negative controls
+passed. In every arm the mixed URL/email sentence, the half-space,
+kasra and stacked marks failed the three-way intersection. Even the
+wide control did not rescue these examples. Tagged pdfnative outputs
+passed the measured tag, outline, and embedded Unicode-font checks,
+but PDF.js/Poppler still disagreed with the writer's own extraction.
+Poppler raster review of both papers in the tagged pdfnative and
+rtl-pdf modes (12 pages at 85 dpi) also showed visibly scattered Latin
+letters in the tagged pdfnative experiment and a chapter heading left
+at the foot of a page in rtl-pdf's B5 layout.
+
+Do not adopt either as an alternate PDF writer on this evidence, use
+producer-side extraction as a quality pass, or weaken the exact
+clipboard and independent-reader gates. This rules out a drop-in
+writer replacement for these controls; it does not rule out a
+different future text-layer design.
