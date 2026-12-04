@@ -10,6 +10,8 @@ pub mod epub;
 pub mod epub_export;
 #[cfg(feature = "bookforge-epub")]
 mod epub_markers;
+#[cfg(feature = "bookforge-epub")]
+mod epub_nav_labels;
 pub mod export;
 pub mod models;
 pub mod parser;
@@ -32,7 +34,10 @@ pub use book_ir_adapter::manuscript_to_book_ir;
 pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;
 pub use epub::load_epub_file;
-pub use epub_export::{export_translated_epub, EpubBlockTranslation, EpubExportReport};
+pub use epub_export::{
+    export_translated_epub, export_translated_epub_with_chapter_labels, EpubBlockTranslation,
+    EpubExportReport,
+};
 #[cfg(feature = "bookforge-epub")]
 pub use epub_markers::{preserves_epub_paragraph_markers, visible_epub_publication_text};
 pub use export::{

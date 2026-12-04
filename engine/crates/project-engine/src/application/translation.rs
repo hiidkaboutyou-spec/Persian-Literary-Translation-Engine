@@ -1607,6 +1607,7 @@ fn export_epub(
     }
 
     let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut revised_headings = Vec::new();
     for chapter in &manuscript.chapters {
         let stem = chapter_stem(&chapter.title, chapter.index);
         let artifact = load_chapter_artifact(layout, &stem)?.ok_or_else(|| {
@@ -1632,6 +1633,9 @@ fn export_epub(
                 .entry(block_id.clone())
                 .or_default()
                 .push(translated_title.clone());
+            if !artifact.title_revisions.is_empty() {
+                revised_headings.push(block_id.clone());
+            }
         }
         for source_paragraph in chapter
             .scenes
@@ -1675,11 +1679,12 @@ fn export_epub(
         .collect::<Vec<_>>();
     let source_path = layout.root.join(&source.stored_relative_path);
     let output = layout.export_dir.join("manuscript.epub");
-    document_engine::export_translated_epub(
+    document_engine::export_translated_epub_with_chapter_labels(
         &source_path,
         &output,
         &manifest.target_language,
         &translations,
+        &revised_headings,
     )
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("EPUB round-trip export failed: {error}"))

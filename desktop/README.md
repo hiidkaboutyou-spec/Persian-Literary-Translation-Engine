@@ -139,6 +139,8 @@ covers an unsaved title.
 Title edits are one nonempty line. An EPUB project needs a real imported
 chapter heading and must preserve its original inline markers. A generated
 EPUB section label without an anchored heading cannot be renamed through
-this control. The EPUB's separate source navigation labels stay unchanged;
-the editable heading in the chapter itself is updated. This is not a
-chapter reordering, manuscript renaming or fidelity approval tool.
+this control. The chapter heading is updated, along with a matching plain
+EPUB 3 contents label when it points at the chapter file itself. Custom
+labels, formatted labels, subchapter fragments, and legacy NCX stay as
+they were. This is not a chapter reordering, manuscript renaming or
+fidelity approval tool.
