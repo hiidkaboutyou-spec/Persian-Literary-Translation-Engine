@@ -126,3 +126,19 @@ A chapter save supports up to 64 changed paragraphs per request. It is local
 to the desktop project, needs no editor HTML or edit file, and does not
 publish or approve literary quality. Saving here is not direct-save
 support for the separate standalone browser editor.
+
+### Edit a chapter's published title
+
+After loading a chapter, change **Published chapter title** and use
+**Save title**. This changes the display heading used by the local preview
+and the exported book without renaming the original chapter or its
+checkpoint. **Save all edits** applies only to paragraph edits. A title
+change has its own checked revision history, and a drafts warning also
+covers an unsaved title.
+
+Title edits are one nonempty line. An EPUB project needs a real imported
+chapter heading and must preserve its original inline markers. A generated
+EPUB section label without an anchored heading cannot be renamed through
+this control. The EPUB's separate source navigation labels stay unchanged;
+the editable heading in the chapter itself is updated. This is not a
+chapter reordering, manuscript renaming or fidelity approval tool.

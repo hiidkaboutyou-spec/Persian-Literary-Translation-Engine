@@ -218,3 +218,43 @@ test("unsaved drafts block changing the project source until discard", async () 
   assert.deepEqual(calls, []);
   assert.equal(ui.rows[1][0].value, "نشانهٔ جدید");
 });
+
+test("chapter title is saved with its own revision baseline and newer text stays typed", async () => {
+  const calls = [];
+  let finish;
+  const ui = batchHarness((name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    if (calls.length > 1) return Promise.resolve(2);
+    return new Promise(resolve => {finish = resolve;});
+  });
+  const title = ui.nodes.get("editor-chapter-title");
+  const save = ui.nodes.get("save-chapter-title");
+  title.value = "فصل نخست فارسی";
+  const pending = save.events.click();
+  assert.equal(ui.batch.disabled, true);
+  title.value = "نامِ تازه‌تر";
+  finish(1);
+  await pending;
+  assert.equal(calls[0].name,"apply_chapter_title_revision");
+  assert.equal(calls[0].args.input.expected_title,"Test");
+  assert.equal(calls[0].args.input.expected_revision_count,0);
+  assert.equal(calls[0].args.input.new_title,"فصل نخست فارسی");
+  assert.equal(title.value,"نامِ تازه‌تر");
+  await save.events.click();
+  assert.equal(calls[1].args.input.expected_title,"فصل نخست فارسی");
+  assert.equal(calls[1].args.input.expected_revision_count,1);
+});
+
+test("unsaved title alone blocks chapter navigation until confirmed", async () => {
+  const calls = [];
+  const ui = batchHarness((name,args) => {calls.push({name,args});});
+  const modal = draftModal(ui);
+  const title = ui.nodes.get("editor-chapter-title");
+  title.value = "عنوانِ ذخیره‌نشده";
+  const pending = ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(),1);
+  modal.respond("keep");
+  await pending;
+  assert.equal(title.value,"عنوانِ ذخیره‌نشده");
+  assert.deepEqual(calls,[]);
+});

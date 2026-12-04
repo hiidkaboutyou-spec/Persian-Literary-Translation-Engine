@@ -9,8 +9,8 @@
 use super::analysis::{load_deterministic_artifact, load_manuscript};
 use super::error::ApplicationError;
 use super::models::{
-    content_fingerprint, ProjectEvent, ProjectEventSink, TranslatedChapter, TranslatedParagraph,
-    TranslationProgress, TranslationRevision, TranslationState,
+    content_fingerprint, ChapterTitleRevision, ProjectEvent, ProjectEventSink, TranslatedChapter,
+    TranslatedParagraph, TranslationProgress, TranslationRevision, TranslationState,
 };
 use super::project::{emit_and_history, ProjectLayout};
 use super::review::load_canon;
@@ -949,6 +949,7 @@ pub fn run_translation(
             style_profile: style_profile.id().to_string(),
             title_source_block_id: chapter.source.block_id.clone(),
             translated_title,
+            title_revisions: Vec::new(),
             paragraphs: align_paragraphs(chapter, &output.quality_review),
             quality_stale: false,
         };
@@ -1156,6 +1157,87 @@ pub(super) fn apply_manual_translation_edit_with_expected(
         .revisions
         .pop()
         .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
+}
+
+/// The caller already owns the project's manual-edit lock.
+pub(super) fn apply_chapter_title(
+    layout: &ProjectLayout,
+    input: &super::service::CheckedChapterTitle,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<usize, ApplicationError> {
+    let manifest = super::project::load_manifest(layout)?;
+    if manifest.project_id != input.project_id {
+        return Err(ApplicationError::EditConflict);
+    }
+    let manuscript = load_manuscript(layout)?;
+    let chapter = manuscript
+        .chapters
+        .get(input.chapter_index)
+        .filter(|chapter| chapter.id == input.chapter_id)
+        .ok_or(ApplicationError::EditConflict)?;
+    let stem = chapter_stem(&chapter.title, chapter.index);
+    let mut artifact =
+        load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if artifact.chapter_index != input.chapter_index
+        || artifact.chapter_id != input.chapter_id
+        || artifact.source_fingerprint != input.source_fingerprint
+        || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes())
+        || artifact.context_fingerprint != input.context_fingerprint
+        || artifact.translation_plan_fingerprint != input.translation_plan_fingerprint
+        || artifact.title_revisions.len() != input.expected_revision_count
+    {
+        return Err(ApplicationError::EditConflict);
+    }
+    let previous = artifact
+        .translated_title
+        .as_deref()
+        .unwrap_or(&artifact.title);
+    if previous != input.expected_title {
+        return Err(ApplicationError::EditConflict);
+    }
+    if previous == input.new_title {
+        return Err(ApplicationError::InvalidProject(
+            "the chapter title has not changed".into(),
+        ));
+    }
+    // Source-aware EPUB changes may only target its real source heading,
+    // with the exact existing marker tree still present.
+    if chapter.source.format == DocumentFormat::Epub
+        && (chapter.source.block_id.is_none()
+            || chapter.source.block_id != artifact.title_source_block_id
+            || !document_engine::preserves_epub_paragraph_markers(&chapter.title, &input.new_title))
+    {
+        return Err(ApplicationError::EditStructureConflict);
+    }
+    let revision_id = content_fingerprint(
+        format!(
+            "chapter-title\0{}\0{}\0{}\0{}",
+            chapter.id, input.expected_revision_count, previous, input.new_title
+        )
+        .as_bytes(),
+    );
+    artifact.title_revisions.push(ChapterTitleRevision {
+        revision_id: revision_id.clone(),
+        previous: previous.to_owned(),
+        new: input.new_title.clone(),
+        reviewer: input.reviewer.clone(),
+        timestamp: Utc::now(),
+    });
+    artifact.translated_title = Some(input.new_title.clone());
+    artifact.quality_stale = true;
+    write_chapter_artifact(layout, &artifact, &stem)?;
+    emit_and_history(
+        layout,
+        &manifest.project_id,
+        sink,
+        None,
+        ProjectEvent::ManualChapterTitleEdit {
+            project_id: manifest.project_id.clone(),
+            chapter_index: input.chapter_index,
+            revision_id,
+        },
+    );
+    Ok(artifact.title_revisions.len())
 }
 
 pub(super) struct ManualTranslationDraft<'a> {
@@ -1688,6 +1770,7 @@ mod phase22_provider_tests {
             style_profile: "literary".to_string(),
             title_source_block_id: None,
             translated_title: Some("فصل یک".to_string()),
+            title_revisions: Vec::new(),
             paragraphs,
             quality_stale: false,
         }

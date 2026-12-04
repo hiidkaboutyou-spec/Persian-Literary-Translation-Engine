@@ -71,6 +71,49 @@ pub struct CheckedChapterParagraph {
     pub new_text: String,
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterTitle {
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub chapter_id: String,
+    pub source_fingerprint: String,
+    pub context_fingerprint: String,
+    pub translation_plan_fingerprint: String,
+    pub expected_title: String,
+    pub expected_revision_count: usize,
+    pub new_title: String,
+    pub reviewer: Option<String>,
+}
+
+impl CheckedChapterTitle {
+    fn validate(&self) -> Result<(), ApplicationError> {
+        if self.new_title.len() > 2 * 1024
+            || self.expected_title.len() > 8 * 1024
+            || !book_editor::valid_publication_text(&self.new_title)
+            || self.new_title.chars().any(char::is_control)
+            || [
+                &self.project_id,
+                &self.chapter_id,
+                &self.source_fingerprint,
+                &self.context_fingerprint,
+                &self.translation_plan_fingerprint,
+            ]
+            .iter()
+            .any(|field| field.len() > 256)
+            || self
+                .reviewer
+                .as_ref()
+                .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err(ApplicationError::InvalidProject(
+                "a title edit must be a nonempty single line of at most 2 KiB with a valid snapshot".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl CheckedChapterRevision {
     fn validate(&self) -> Result<(), ApplicationError> {
         const MAX_DRAFT_BYTES: usize = 2 * 1024 * 1024;
@@ -694,6 +737,19 @@ impl ApplicationService {
                 &drafts,
                 sink,
             )
+        })
+    }
+
+    /// Save a published display title without renaming any source checkpoint.
+    pub fn apply_checked_chapter_title(
+        &self,
+        project: &Project,
+        input: &CheckedChapterTitle,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<usize, ApplicationError> {
+        input.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::apply_chapter_title(&project.layout, input, sink)
         })
     }
 

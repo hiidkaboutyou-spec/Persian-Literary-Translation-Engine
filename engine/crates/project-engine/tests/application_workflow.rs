@@ -2228,3 +2228,140 @@ fn desktop_chapter_save_rejects_stale_or_invalid_batches_before_publishing() {
         assert!(word.chapters[0].content.contains(&edit.new_text));
     }
 }
+
+fn checked_title(
+    service: &ApplicationService,
+    project: &project_engine::application::Project,
+    new_title: &str,
+) -> project_engine::application::CheckedChapterTitle {
+    let chapter = service.get_translated_chapter(project, 0).unwrap();
+    project_engine::application::CheckedChapterTitle {
+        project_id: service.snapshot(project).unwrap().project_id,
+        chapter_index: chapter.chapter_index,
+        chapter_id: chapter.chapter_id,
+        source_fingerprint: chapter.source_fingerprint,
+        context_fingerprint: chapter.context_fingerprint,
+        translation_plan_fingerprint: chapter.translation_plan_fingerprint,
+        expected_title: chapter.translated_title.unwrap_or(chapter.title),
+        expected_revision_count: chapter.title_revisions.len(),
+        new_title: new_title.into(),
+        reviewer: Some("local editor".into()),
+    }
+}
+
+#[test]
+fn desktop_chapter_title_preserves_identity_and_regenerates_word_and_preview() {
+    use project_engine::application::ApplicationError;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.md");
+    write_manuscript(&source, 2, false);
+    let mut sink = silent_sink();
+    let service = ApplicationService;
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Book", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    let preview_before = service.render_book_preview_html(&project).unwrap();
+    let history = service.history(&project).unwrap().len();
+    let new_title = "ایوانِ خانه می‌درخشد";
+    let stale = checked_title(&service, &project, new_title);
+    let source_title = stale.expected_title.clone();
+
+    let mut invalid = checked_title(&service, &project, "دو\nسطر");
+    assert!(matches!(
+        service.apply_checked_chapter_title(&project, &invalid, &mut sink),
+        Err(ApplicationError::InvalidProject(_))
+    ));
+    invalid.new_title = new_title.into();
+    invalid.chapter_id.push('x');
+    assert!(matches!(
+        service.apply_checked_chapter_title(&project, &invalid, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+    assert_eq!(service.history(&project).unwrap().len(), history);
+    assert_eq!(service.get_translated_chapter(&project, 0).unwrap(), before);
+
+    assert_eq!(
+        service
+            .apply_checked_chapter_title(&project, &stale, &mut sink)
+            .unwrap(),
+        1
+    );
+    let project = ApplicationService::open_project(project.layout.root).unwrap();
+    let saved = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(saved.chapter_id, before.chapter_id);
+    assert_eq!(saved.title, before.title);
+    assert_eq!(saved.paragraphs, before.paragraphs);
+    assert!(saved.quality_stale);
+    assert_eq!(
+        saved.title_revisions[0].reviewer.as_deref(),
+        Some("local editor")
+    );
+    let html = service.render_book_preview_html(&project).unwrap();
+    assert!(html.contains(new_title));
+    let fragments = |text: &str| {
+        text.split("href=\"#book-chapter-")
+            .skip(1)
+            .map(|p| p.split('"').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fragments(&html), fragments(&preview_before));
+    let word = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let word =
+        document_engine::ingest_file(project.layout.export_dir.join(word.relative_path)).unwrap();
+    assert_eq!(word.chapters[0].title, new_title);
+
+    let revert = checked_title(&service, &project, &source_title);
+    assert_eq!(
+        service
+            .apply_checked_chapter_title(&project, &revert, &mut sink)
+            .unwrap(),
+        2
+    );
+    assert!(matches!(
+        service.apply_checked_chapter_title(&project, &stale, &mut sink),
+        Err(ApplicationError::EditConflict)
+    ));
+}
+
+#[test]
+fn desktop_epub_title_requires_anchored_source_structure() {
+    use project_engine::application::ApplicationError;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.epub");
+    std::fs::write(&source, include_bytes!("fixtures/cycle14-inline-edit.epub")).unwrap();
+    let mut sink = silent_sink();
+    let service = ApplicationService;
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Book", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    assert!(before.title_source_block_id.is_some());
+    let mut draft = checked_title(&service, &project, "عنوان <m7>ساختگی</m7>");
+    assert!(matches!(
+        service.apply_checked_chapter_title(&project, &draft, &mut sink),
+        Err(ApplicationError::EditStructureConflict)
+    ));
+    assert_eq!(service.get_translated_chapter(&project, 0).unwrap(), before);
+    draft.new_title = "فصل یک: روشنایی".into();
+    assert_eq!(
+        service
+            .apply_checked_chapter_title(&project, &draft, &mut sink)
+            .unwrap(),
+        1
+    );
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let epub =
+        document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
+    assert_eq!(epub.chapters[0].title, draft.new_title);
+}
