@@ -20,6 +20,23 @@ pub struct BookEditorChapter {
     pub paragraphs: Vec<BookEditorParagraph>,
 }
 
+/// A private live-editor view built from one verified chapter read.
+#[derive(Debug, Serialize)]
+pub struct BookEditorLiveChapter {
+    #[serde(flatten)]
+    pub chapter: BookEditorChapter,
+    pub title_basis: BookEditorTitleBasis,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BookEditorTitleBasis {
+    pub chapter_id: String,
+    pub source_fingerprint: String,
+    pub context_fingerprint: String,
+    pub translation_plan_fingerprint: String,
+    pub expected_revision_count: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct BookEditorParagraph {
     pub paragraph_id: String,
@@ -177,6 +194,23 @@ pub(super) fn snapshot(
         chapter_index: chapter.chapter_index,
         title: chapter.translated_title.unwrap_or(chapter.title),
         paragraphs,
+    })
+}
+
+pub(super) fn live_snapshot(
+    manifest: &ProjectFile,
+    chapter: TranslatedChapter,
+) -> Result<BookEditorLiveChapter, ApplicationError> {
+    let title_basis = BookEditorTitleBasis {
+        chapter_id: chapter.chapter_id.clone(),
+        source_fingerprint: chapter.source_fingerprint.clone(),
+        context_fingerprint: chapter.context_fingerprint.clone(),
+        translation_plan_fingerprint: chapter.translation_plan_fingerprint.clone(),
+        expected_revision_count: chapter.title_revisions.len(),
+    };
+    Ok(BookEditorLiveChapter {
+        chapter: snapshot(manifest, chapter)?,
+        title_basis,
     })
 }
 

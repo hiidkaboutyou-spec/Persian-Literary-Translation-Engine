@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ویرایش محلی کتاب</title>
+<link rel="stylesheet" href="/editor.css">
+<script src="/editor.js" defer></script>
+</head>
+<body><main>
+<h1>ویرایش محلی کتاب</h1>
+<p>این صفحه فقط تا وقتی برنامهٔ محلی باز است به این فصل دسترسی دارد.</p>
+<h2 id="chapter" dir="auto"></h2>
+<div class="title-edit">
+<label for="title-draft">عنوان فصل</label>
+<input id="title-draft" dir="auto" type="text" autocomplete="off" disabled>
+<button id="save-title" type="button" disabled>ذخیرهٔ عنوان</button>
+<button id="discard-title" type="button" disabled>حذف تغییر عنوان</button>
+<p id="title-status" role="status"></p>
+</div>
+<label for="paragraph">انتخاب بند</label>
+<select id="paragraph" disabled></select>
+<div class="content">
+<section><h3>متن مبنا</h3><p id="source" dir="auto"></p></section>
+<section><h3><label for="draft">متن فارسی</label></h3><textarea id="draft" dir="rtl" disabled></textarea></section>
+</div>
+<button id="save" type="button" disabled>ذخیره در پروژه</button>
+<button id="discard" type="button" disabled>حذف تغییر این بند</button>
+<p id="status" role="status">دارم فصل را باز می‌کنم…</p>
+<p><button id="close-session" type="button" disabled>پایان نشست مرورگر</button></p>
+<p id="session-status" role="status"></p>
+</main></body></html>

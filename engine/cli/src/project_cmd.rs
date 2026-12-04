@@ -6,6 +6,8 @@
 //! engine crates itself here, so `literary-engine project ...` behavior cannot
 //! drift from what the desktop app will do.
 
+#[cfg(feature = "local-browser-editor-probe")]
+mod browser_editor_probe;
 mod offline_editor;
 
 use crate::OutputFormat;
@@ -40,6 +42,8 @@ pub fn run_project(args: &[String], format: &OutputFormat) -> Result<()> {
         "progress" => progress(&service, rest, format),
         "export" => export(&service, rest),
         "preview-html" => preview_html(&service, rest, format),
+        #[cfg(feature = "local-browser-editor-probe")]
+        "editor-probe" => browser_editor_probe::serve(&service, rest),
         "editor-html" => offline_editor::write_html(&service, rest),
         "editor-apply" => offline_editor::apply(&service, rest),
         "history" => history(&service, rest, format),
