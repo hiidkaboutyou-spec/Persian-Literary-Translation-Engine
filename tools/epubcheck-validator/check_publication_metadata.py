@@ -13,6 +13,7 @@ from check_saved_editor_epub import DC, OPF, assert_valid, require
 SOURCE = "Chapter 1\n\nThe wind came down the ravine.\n\nChapter 2\n\nThe lamp stayed lit by the wall.\n"
 TITLE = "رمانِ تازه & <نمونه>"
 AUTHOR = "شیرین & سامان"
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 class BookPreview(HTMLParser):
@@ -65,7 +66,30 @@ def exercise(binary, tmp):
         props = ET.fromstring(book.read("docProps/core.xml"))
         require((props.findtext(f"{DC}title"), props.findtext(f"{DC}creator")) == (TITLE, AUTHOR),
                 "Word title or creator did not match")
-        require(b"TOC" in book.read("word/document.xml"), "Word contents disappeared")
+        raw = book.read("word/document.xml")
+        require(b"TOC" in raw, "Word contents disappeared")
+        body = ET.fromstring(raw).find(f"{W}body")
+        require(body is not None, "Word has no document body")
+        expected = [("PLTECoverTitle", TITLE), ("PLTECoverCredit", AUTHOR)]
+        first = list(body)[:2]
+        require(all(p.tag == f"{W}p" for p in first), "cover is not two actual Word paragraphs")
+        actual = [
+            (p.find(f"{W}pPr/{W}pStyle").get(f"{W}val"),
+             "".join(t.text or "" for t in p.iter(f"{W}t")))
+            for p in first
+        ]
+        require(actual == expected, "visible editable Word cover did not match saved title and credit")
+        styles = ET.fromstring(book.read("word/styles.xml"))
+        cover = [style for style in styles.findall(f"{W}style")
+                 if style.get(f"{W}styleId") in dict(expected)]
+        require(len(cover) == 2, "Word cover styles are missing")
+        for style in cover:
+            expected_props = {"jc": "center", "outlineLvl": "9"}
+            for prop, value in expected_props.items():
+                entry = style.find(f"{W}pPr/{W}{prop}")
+                require(entry is not None and entry.get(f"{W}val") == value,
+                        f"Word cover has incorrect {prop}")
+            require(style.find(f"{W}pPr/{W}bidi") is not None, "Word cover lost RTL")
     cli("export", project, "--export-format", "epub")
     epub = project / "exports/manuscript.epub"
     data = epub.read_bytes()
@@ -79,6 +103,10 @@ def exercise(binary, tmp):
 
     cli("publication-metadata", project, "--title", "", "--author", "")
     require(epub.read_bytes() == data, "metadata save prematurely overwrote the export")
+    cli("export", project, "--word-contents")
+    with ZipFile(word) as book:
+        require(b"PLTECoverCredit" not in book.read("word/document.xml"),
+                "clearing an uncredited book left a spurious author byline")
     cli("export", project, "--export-format", "epub")
     assert_valid(epub)
     with ZipFile(epub) as book:

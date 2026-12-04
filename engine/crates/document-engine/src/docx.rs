@@ -9,6 +9,10 @@ use crate::{load_document, Document, DocumentError};
 
 pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
 pub(crate) const GENERATED_SOFT_BREAKS_PROFILE: &str = "PLTEBookSoftBreaksV1";
+pub(crate) const GENERATED_CREDIT_PROFILE: &str = "PLTEBookCoverCreditV1";
+pub(crate) const GENERATED_CREDIT_AND_BREAKS_PROFILE: &str = "PLTEBookCoverCreditSoftBreaksV1";
+pub(crate) const GENERATED_COVER_TITLE_STYLE: &str = "PLTECoverTitle";
+pub(crate) const GENERATED_COVER_CREDIT_STYLE: &str = "PLTECoverCredit";
 // Built-in parser signal consumed before the manuscript metadata is returned.
 pub(crate) const SOFT_BREAKS_PARSE_FLAG: &str = "_plte_docx_soft_breaks";
 
@@ -73,10 +77,19 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .and_then(|value| extract_element(value, "dc:language"));
     // External and previously exported DOCX retain their exact historical
     // parsing behavior so existing source fingerprints do not change.
-    let preserve_docx_soft_breaks = core
+    let profile = core
         .as_deref()
-        .and_then(|value| extract_element(value, "cp:category"))
-        .is_some_and(|profile| profile == GENERATED_SOFT_BREAKS_PROFILE);
+        .and_then(|value| extract_element(value, "cp:category"));
+    let preserve_docx_soft_breaks = matches!(
+        profile.as_deref(),
+        Some(GENERATED_SOFT_BREAKS_PROFILE | GENERATED_CREDIT_AND_BREAKS_PROFILE)
+    );
+    let verify_generated_cover = matches!(
+        profile.as_deref(),
+        Some(GENERATED_CREDIT_PROFILE | GENERATED_CREDIT_AND_BREAKS_PROFILE)
+    );
+    let mut exact_cover_title = false;
+    let mut exact_cover_credit = false;
     let base = base_source(path, DocumentFormat::Docx);
     let mut blocks = Vec::new();
     let mut duplicate_cover = false;
@@ -88,6 +101,13 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         let style = find_attribute_value(paragraph_xml, "w:pStyle", "w:val")
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if verify_generated_cover {
+            if index == 0 && style.eq_ignore_ascii_case(GENERATED_COVER_TITLE_STYLE) {
+                exact_cover_title = core_title.as_deref() == Some(text.trim());
+            } else if index == 1 && style.eq_ignore_ascii_case(GENERATED_COVER_CREDIT_STYLE) {
+                exact_cover_credit = author.as_deref() == Some(text.trim());
+            }
+        }
         if blocks.is_empty()
             && style == "title"
             && core_title
@@ -110,7 +130,11 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     }
     // A standard cover that repeats core metadata is not an extra chapter.
     // Keep a title-only file readable, and never discard a mismatched title.
-    if duplicate_cover && blocks.len() > 1 {
+    if exact_cover_title && exact_cover_credit && blocks.len() > 2 {
+        // Only our first two precisely matching front-matter paragraphs are
+        // redundant; never strip changed or unmarked prose.
+        blocks.drain(..2);
+    } else if duplicate_cover && blocks.len() > 1 {
         blocks.remove(0);
     }
     if blocks.is_empty() {

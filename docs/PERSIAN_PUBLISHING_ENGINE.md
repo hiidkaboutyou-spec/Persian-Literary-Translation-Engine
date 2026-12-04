@@ -46,8 +46,8 @@ project to preserve its saved translation checkpoints and edits.
 
 For non-EPUB sources, **Workflow → Publication** lets an editor save a
 publication title and author together. The saved pair feeds the same Book IR
-that generates local HTML, Word properties and, for plain TXT, authored
-EPUB metadata. Blank fields restore the project title and the source credit
+that generates the local HTML cover, the editable Word cover and properties
+and, for plain TXT, authored EPUB metadata. Blank fields restore the project title and the source credit
 when present. Saving does not rename the project, edit its source or change
 chapter/paragraph identity. Save rejects stale windows without losing their
 draft, and the previous files remain on disk until explicitly regenerated.
