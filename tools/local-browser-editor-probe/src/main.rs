@@ -1,4 +1,4 @@
-//! An opt-in private, single-chapter loopback proof. Not a publishing server.
+//! An opt-in private loopback proof for an explicitly bounded chapter range.
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},
@@ -9,9 +9,10 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use project_engine::application::{
-    ApplicationError, ApplicationService, CheckedChapterTitle, OfflineBookEditBundle, Project,
-    VecEventSink,
+    ApplicationError, ApplicationService, BookEditorLiveChapter, CheckedChapterTitle,
+    OfflineBookEditBundle, Project, VecEventSink,
 };
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -25,6 +26,7 @@ use tokio::{
     time::{timeout, Instant},
 };
 
+const MAX_CHAPTERS: usize = 8;
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
 const MAX_TITLE_REQUEST: usize = 32 * 1024;
 const MAX_SNAPSHOT: usize = 8 * 1024 * 1024;
@@ -45,7 +47,8 @@ enum Action {
 impl Action {
     fn body_limit(self) -> usize {
         match self {
-            Self::Chapter | Self::Close => 2,
+            Self::Chapter => 64,
+            Self::Close => 2,
             Self::Save => MAX_REQUEST,
             Self::SaveTitle => MAX_TITLE_REQUEST,
         }
@@ -108,7 +111,7 @@ struct Session {
     closed: AtomicBool,
     operation: Mutex<()>,
     project_id: String,
-    chapter_index: usize,
+    chapters: Vec<usize>,
     host: String,
     origin: String,
     token: String,
@@ -127,22 +130,77 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-fn serve(service: &ApplicationService, args: &[std::ffi::OsString]) -> Result<()> {
-    let [dir, chapter] = args else {
-        return Err("Usage: local-browser-editor-probe <dir> <1-based chapter>".into());
-    };
-    let chapter_index = chapter
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChapterRequest {
+    chapter_index: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct BrowserSnapshot<'a> {
+    #[serde(flatten)]
+    snapshot: BookEditorLiveChapter,
+    session_chapters: &'a [usize],
+}
+
+fn chapter_number(value: &std::ffi::OsStr) -> Result<usize> {
+    value
         .to_str()
         .and_then(|value| value.parse::<usize>().ok())
         .and_then(|n| n.checked_sub(1))
-        .ok_or("chapter must be a positive number")?;
+        .ok_or_else(|| "chapter must be a positive number".into())
+}
+
+fn selected_chapters(start: usize, last: usize) -> Result<Vec<usize>> {
+    if !last
+        .checked_sub(start)
+        .is_some_and(|delta| delta < MAX_CHAPTERS)
+    {
+        return Err("select an ascending range of at most eight chapters".into());
+    }
+    Ok((start..=last).collect())
+}
+
+fn serve(service: &ApplicationService, args: &[std::ffi::OsString]) -> Result<()> {
+    let (dir, start, last) = match args {
+        [dir, chapter] => (dir, chapter_number(chapter)?, chapter_number(chapter)?),
+        [dir, start, through, last] if through == "--through" => {
+            (dir, chapter_number(start)?, chapter_number(last)?)
+        }
+        _ => return Err(
+            "Usage: local-browser-editor-probe <dir> <1-based chapter> [--through <last chapter>]"
+                .into(),
+        ),
+    };
+    let chapters = selected_chapters(start, last)?;
     let root = ProjectRoot::capture(Path::new(dir))?;
     let project = ApplicationService::open_project(&root.canonical)
         .map_err(|error| error.code().to_owned())?;
-    let project_id = service
-        .offline_book_editor_chapter(&project, chapter_index)
-        .map_err(|error| error.code().to_owned())?
-        .project_id;
+    let mut project_id = None;
+    for &index in &chapters {
+        let snapshot = service
+            .live_book_editor_chapter(&project, index)
+            .map_err(|error| error.code().to_owned())?;
+        if snapshot.chapter.chapter_index != index
+            || project_id
+                .as_ref()
+                .is_some_and(|id| id != &snapshot.chapter.project_id)
+        {
+            return Err("saved chapter identity changed; reopen the editor".into());
+        }
+        if project_id.is_none() {
+            project_id = Some(snapshot.chapter.project_id.clone());
+        }
+        let size = serde_json::to_vec(&BrowserSnapshot {
+            snapshot,
+            session_chapters: &chapters,
+        })
+        .map_err(|_| "could not encode an allowed chapter")?;
+        if size.len() > MAX_SNAPSHOT {
+            return Err("a selected chapter exceeds the browser draft limit".into());
+        }
+    }
+    let project_id = project_id.expect("selected chapter range is nonempty");
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(|_| "could not obtain a private session token")?;
     let mut token = String::with_capacity(64);
@@ -172,7 +230,7 @@ fn serve(service: &ApplicationService, args: &[std::ffi::OsString]) -> Result<()
                 closed: AtomicBool::new(false),
                 operation: Mutex::new(()),
                 project_id,
-                chapter_index,
+                chapters,
                 host,
                 origin,
                 token,
@@ -302,7 +360,7 @@ async fn route(session: Arc<Session>, request: Request<Incoming>) -> Response<Fu
         Ok(Err(_)) => return err(StatusCode::PAYLOAD_TOO_LARGE, "Invalid request size"),
         Err(_) => return err(StatusCode::REQUEST_TIMEOUT, "Request timed out"),
     };
-    if matches!(action, Action::Chapter | Action::Close) && bytes.as_ref() != b"{}" {
+    if matches!(action, Action::Close) && bytes.as_ref() != b"{}" {
         return err(StatusCode::BAD_REQUEST, "Invalid request");
     }
     match tokio::task::spawn_blocking(move || {
@@ -329,12 +387,26 @@ async fn route(session: Arc<Session>, request: Request<Incoming>) -> Response<Fu
         }
         let service = ApplicationService;
         if matches!(action, Action::Chapter) {
-            let chapter =
-                match service.live_book_editor_chapter(&session.project, session.chapter_index) {
-                    Ok(chapter) if chapter.chapter.project_id == session.project_id => chapter,
-                    _ => return err(StatusCode::CONFLICT, "Chapter unavailable"),
-                };
-            return match serde_json::to_vec(&chapter) {
+            let Ok(which) = serde_json::from_slice::<ChapterRequest>(&bytes) else {
+                return err(StatusCode::BAD_REQUEST, "Invalid chapter request");
+            };
+            let index = which.chapter_index.unwrap_or(session.chapters[0]);
+            if !session.chapters.contains(&index) {
+                return err(StatusCode::CONFLICT, "Chapter mismatch");
+            }
+            let chapter = match service.live_book_editor_chapter(&session.project, index) {
+                Ok(chapter)
+                    if chapter.chapter.project_id == session.project_id
+                        && chapter.chapter.chapter_index == index =>
+                {
+                    chapter
+                }
+                _ => return err(StatusCode::CONFLICT, "Chapter unavailable"),
+            };
+            return match serde_json::to_vec(&BrowserSnapshot {
+                snapshot: chapter,
+                session_chapters: &session.chapters,
+            }) {
                 Ok(data) if data.len() <= MAX_SNAPSHOT => {
                     response(StatusCode::OK, "application/json", data)
                 }
@@ -345,7 +417,7 @@ async fn route(session: Arc<Session>, request: Request<Incoming>) -> Response<Fu
             let Ok(title) = serde_json::from_slice::<CheckedChapterTitle>(&bytes) else {
                 return err(StatusCode::BAD_REQUEST, "Invalid title");
             };
-            if title.chapter_index != session.chapter_index
+            if !session.chapters.contains(&title.chapter_index)
                 || title.project_id != session.project_id
                 || title.reviewer.is_some()
             {
@@ -372,7 +444,8 @@ async fn route(session: Arc<Session>, request: Request<Incoming>) -> Response<Fu
         let Ok(packet) = serde_json::from_slice::<OfflineBookEditBundle>(&bytes) else {
             return err(StatusCode::BAD_REQUEST, "Invalid edit");
         };
-        if packet.chapter_index != session.chapter_index || packet.project_id != session.project_id
+        if !session.chapters.contains(&packet.chapter_index)
+            || packet.project_id != session.project_id
         {
             return err(StatusCode::CONFLICT, "Chapter mismatch");
         }
@@ -400,5 +473,22 @@ async fn route(session: Arc<Session>, request: Request<Incoming>) -> Response<Fu
             StatusCode::INTERNAL_SERVER_ERROR,
             "Result unavailable; verify the chapter before retrying",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_small_explicit_ascending_range_is_allowed() {
+        assert_eq!(selected_chapters(3, 3).unwrap(), [3]);
+        assert_eq!(
+            selected_chapters(1, 8).unwrap(),
+            (1..=8).collect::<Vec<_>>()
+        );
+        assert!(selected_chapters(1, 9).is_err());
+        assert!(selected_chapters(8, 1).is_err());
+        assert!(selected_chapters(0, usize::MAX).is_err());
     }
 }

@@ -1,5 +1,7 @@
 "use strict";
 const byId = id => document.getElementById(id);
+const chapterPicker = byId("chapter-picker");
+const chapterNotice = text => { byId("chapter-status").textContent = text; };
 const picker = byId("paragraph"), input = byId("draft"), save = byId("save");
 const discard = byId("discard"), status = byId("status");
 const titleInput = byId("title-draft"), titleSave = byId("save-title");
@@ -15,6 +17,8 @@ const current = () => chapter?.paragraphs[picker.selectedIndex];
 const normalized = text => text.replace(/\r\n?/g, "\n");
 const notice = text => { status.textContent = text; };
 const titleNotice = text => { titleStatus.textContent = text; };
+const canSwitch = () => chapter?.session_chapters.length > 1
+  && !drafts.size && !titleDraft && !busy && !retired && !frozen && !titleFrozen;
 
 async function call(route, payload) {
   const response = await fetch(route, {
@@ -27,6 +31,7 @@ async function call(route, payload) {
 }
 
 function controls() {
+  chapterPicker.disabled = !canSwitch();
   picker.disabled = !current() || busy;
   input.disabled = !current() || busy;
   discard.disabled = !current() || !drafts.has(current().paragraph_id) || busy;
@@ -45,8 +50,17 @@ function show() {
 }
 
 function install(next) {
-  const previous = current()?.paragraph_id;
+  const previous = chapter?.chapter_index === next.chapter_index ? current()?.paragraph_id : undefined;
   chapter = next;
+  byId("chapter-selection").hidden = chapter.session_chapters.length <= 1;
+  chapterPicker.replaceChildren();
+  chapter.session_chapters.forEach(index => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = `فصل ${format.format(index + 1)}`;
+    chapterPicker.append(option);
+  });
+  chapterPicker.value = String(chapter.chapter_index);
   byId("chapter").textContent = chapter.title;
   titleInput.value = titleDraft?.text ?? chapter.title;
   picker.replaceChildren();
@@ -58,6 +72,34 @@ function install(next) {
   });
   show();
 }
+
+function readChapter(chapter_index) {
+  return call("/chapter", JSON.stringify({chapter_index}));
+}
+
+chapterPicker.addEventListener("change", async () => {
+  const index = Number(chapterPicker.value);
+  if (!canSwitch() || !chapter.session_chapters.includes(index) || index === chapter.chapter_index) {
+    if (chapter) chapterPicker.value = String(chapter.chapter_index);
+    return;
+  }
+  busy = true;
+  controls();
+  try {
+    const next = await readChapter(index);
+    if (next.chapter_index !== index || next.project_id !== chapter.project_id) throw new Error("chapter");
+    install(next);
+    notice(current() ? "فصل برای ویرایش آماده است." : "این فصل بند قابل ویرایش ندارد.");
+    titleNotice("");
+    chapterNotice("");
+  } catch {
+    chapterPicker.value = String(chapter.chapter_index);
+    chapterNotice("فصل انتخابی باز نشد. فصل قبلی هنوز باز است.");
+  } finally {
+    busy = false;
+    controls();
+  }
+});
 
 picker.addEventListener("change", show);
 input.addEventListener("input", () => {
@@ -114,7 +156,7 @@ save.addEventListener("click", async () => {
     if (receipt.saved_paragraphs !== edits.length) throw new Error("receipt");
     committed = true;
     drafts.clear();
-    install(await call("/chapter", "{}"));
+    install(await readChapter(chapter.chapter_index));
     notice(receipt.plain_text_refreshed ? "در پروژه ذخیره شد." : "در پروژه ذخیره شد، اما کپی متنی تازه نشد.");
   } catch (error) {
     frozen = true;
@@ -153,7 +195,7 @@ titleSave.addEventListener("click", async () => {
     if (receipt.title_revision_count !== expected) throw new Error("receipt");
     committed = true;
     titleDraft = undefined;
-    install(await call("/chapter", "{}"));
+    install(await readChapter(chapter.chapter_index));
     titleNotice("عنوان در پروژه ذخیره شد.");
   } catch (error) {
     if (String(error.message) === "400" && !committed) {
@@ -182,6 +224,9 @@ closeSession.addEventListener("click", async () => {
     if (result.closed !== true) throw new Error("receipt");
     retired = true;
     chapter = undefined;
+    byId("chapter-selection").hidden = true;
+    chapterPicker.replaceChildren();
+    chapterNotice("");
     picker.replaceChildren();
     byId("chapter").textContent = "";
     titleInput.value = "";
