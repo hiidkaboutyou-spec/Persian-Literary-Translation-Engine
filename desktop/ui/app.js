@@ -9,6 +9,9 @@ const state = {
   translationRunning: false,
   progressTimer: null,
   literaryEvidence: null,
+  literaryRequestEpoch: 0,
+  pilotSummaryEpoch: 0,
+  reviewProjectEpoch: 0,
   pilotSummary: null,
   pilotTarget: null,
   pilotChapter: null,
@@ -149,12 +152,12 @@ function renderPublicationMetadata(view, replaceDraft = false) {
   updatePublicationMetadataControls();
 }
 
-function withProjectNavigation(action, navigate) {
+function withProjectNavigation(action, navigate, changingBook = false) {
   if (state.publicationMetadataBusy || publicationMetadataDirty()) {
     showNotice("Save the publication details or reload them before switching projects or importing a source.", "warning");
     return;
   }
-  return withChapterNavigation(action, navigate);
+  return withChapterNavigation(action, navigate, changingBook);
 }
 
 function previewHasPaper(profile) {
@@ -564,23 +567,28 @@ function refreshChapterSaveControls() {
   }
 }
 
-function confirmChapterReplacement(action) {
+function confirmChapterReplacement(action, changingBook = false) {
   const editor = state.chapterEditor;
   const count = currentChapterEditor(editor)
     ? editor.rows.filter(isChapterRowDirty).length
     : 0;
   const titleDirty = currentChapterEditor(editor)
     && $("editor-chapter-title").value !== editor.savedTitle;
-  if (!count && !titleDirty) return true;
-  const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : ""]
-    .filter(Boolean).join(" and ");
+  const reviewDraft = changingBook && (
+    ($("pilot-outcome").value && $("pilot-outcome").value !== "clear")
+    || ["pilot-note", "pilot-finding-note", "pilot-source-start", "pilot-source-end",
+      "pilot-target-start", "pilot-target-end"].some((id) => $(id).value.trim())
+  );
+  if (!count && !titleDirty && !reviewDraft) return true;
+  const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : "",
+    reviewDraft ? "the pilot review" : ""].filter(Boolean).join(" and ");
   return confirmDiscard(`Unsaved changes in ${fields}. ${action} will discard those changes.`);
 }
 
 function confirmDiscard(detail) {
   const dialog = $("discard-editor-drafts");
   if (typeof dialog.showModal !== "function") {
-    throw new Error("This app could not confirm discarding drafts. Save the edits before continuing.");
+    throw new Error("This app could not confirm discarding drafts. Save them before continuing.");
   }
   $("discard-editor-detail").textContent = detail;
   dialog.returnValue = "";
@@ -596,7 +604,7 @@ function confirmDiscard(detail) {
   });
 }
 
-async function withChapterNavigation(action, navigate) {
+async function withChapterNavigation(action, navigate, changingBook = false) {
   if (state.chapterNavigationPending) return;
   if (state.chapterWritePending || state.editorTransferBusy) {
     showNotice("Wait for the current chapter operation to finish first.", "warning");
@@ -607,7 +615,7 @@ async function withChapterNavigation(action, navigate) {
   refreshChapterSaveControls();
   updateEditorTransferButtons(Boolean(state.projectRoot));
   try {
-    if (await confirmChapterReplacement(action)) await navigate();
+    if (await confirmChapterReplacement(action, changingBook)) await navigate();
   } catch (error) {
     showNotice(errorMessage(error), "error");
   } finally {
@@ -848,8 +856,26 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
   refreshChapterSaveControls();
 }
 
+// Root alone is insufficient: opening the same folder and replacing its
+// imported source both retire the previous review workspace.
+function reviewProject() {
+  const root = state.projectRoot;
+  const epoch = state.reviewProjectEpoch;
+  return { root, current: () => root && root === state.projectRoot && epoch === state.reviewProjectEpoch };
+}
+
+function resetReviewWorkspace(message) {
+  state.reviewProjectEpoch++;
+  state.literaryRequestEpoch++;
+  renderLiteraryEvidence(null);
+  invalidatePilotUi(message);
+  resetPilotFindingForm();
+  $("pilot-outcome").value = "clear";
+}
+
 function renderLiteraryEvidence(evidence) {
   state.literaryEvidence = evidence;
+  const project = reviewProject();
   const output = $("literary-output");
   output.replaceChildren();
   output.className = "list";
@@ -892,20 +918,40 @@ function renderLiteraryEvidence(evidence) {
       row.append(textNode("div", "Suggested replacement: " + suggested, "meta"));
       const accept = textNode("button", "Accept suggested revision");
       accept.addEventListener("click", async () => {
+        if (!project.current() || state.literaryEvidence !== evidence || accept.disabled) return;
         const chapterIndex = Number(artifact.chapter_index);
-        await call("accept_literary_review_revision", {
-          projectRoot: state.projectRoot,
-          chapterIndex,
-          findingId: finding.id,
-          reviewer: $("reviewer-name").value.trim() || "desktop-user",
-        });
-        invalidatePilotUi("Translation changed. Refresh the pilot review and inspect current text again.");
-        showNotice("Suggested paragraph revision accepted. The old review is now stale; re-run review to verify it.");
-        const refreshed = await call("get_literary_review", {
-          projectRoot: state.projectRoot,
-          chapterIndex,
-        });
-        renderLiteraryEvidence(refreshed);
+        const epoch = state.literaryRequestEpoch;
+        const stillShown = () => project.current()
+          && state.literaryEvidence === evidence && epoch === state.literaryRequestEpoch;
+        accept.disabled = true;
+        let saved = false;
+        try {
+          await invoke("accept_literary_review_revision", {
+            projectRoot: project.root,
+            chapterIndex,
+            findingId: finding.id,
+            reviewer: $("reviewer-name").value.trim() || "desktop-user",
+          });
+          saved = true;
+          if (!project.current()) return;
+          invalidatePilotUi("Translation changed. Refresh the pilot review and inspect current text again.");
+          if (!stillShown()) return;
+          // Even if the refresh fails, do not leave the old proposal available.
+          renderLiteraryEvidence({ ...evidence, stale: true });
+          const refreshed = await invoke("get_literary_review", { projectRoot: project.root, chapterIndex });
+          if (project.current() && epoch === state.literaryRequestEpoch) {
+            renderLiteraryEvidence(refreshed);
+            showNotice("Suggested paragraph revision accepted. Re-run review to verify it.");
+          }
+        } catch (error) {
+          if (project.current() && epoch === state.literaryRequestEpoch) {
+            showNotice(saved
+              ? "Revision saved, but evidence could not refresh. Do not retry the revision."
+              : errorMessage(error), saved ? "warning" : "error");
+          }
+        } finally {
+          accept.disabled = false;
+        }
       });
       row.append(accept);
     }
@@ -932,6 +978,7 @@ function clearPilotSelection() {
 }
 
 function invalidatePilotUi(message = "Refresh the pilot review to load current targets.") {
+  state.pilotSummaryEpoch++;
   state.pilotSummary = null;
   clearPilotSelection();
 
@@ -1016,8 +1063,9 @@ function renderPilotContext(targetState, chapter) {
 }
 
 async function selectPilotTarget(targetState) {
-  const selectionEpoch = state.pilotSelectionEpoch + 1;
-  state.pilotSelectionEpoch = selectionEpoch;
+  const project = reviewProject();
+  if (!project.current() || !state.pilotSummary?.targets.includes(targetState)) return;
+  const selectionEpoch = ++state.pilotSelectionEpoch;
   state.pilotTarget = targetState;
   state.pilotChapter = null;
   $("record-pilot-review").disabled = true;
@@ -1026,19 +1074,22 @@ async function selectPilotTarget(targetState) {
   context.className = "pilot-context empty-state";
   context.textContent = "Loading selected target…";
 
-  const targetId = targetState.target_id;
-  const chapter = await call("get_translated_chapter", {
-    projectRoot: state.projectRoot,
-    chapterIndex: targetState.target.chapter_index,
-  });
-
-  if (
-    selectionEpoch !== state.pilotSelectionEpoch
-    || !state.pilotTarget
-    || state.pilotTarget.target_id !== targetId
-  ) {
+  const current = () => project.current() && selectionEpoch === state.pilotSelectionEpoch
+    && state.pilotTarget === targetState;
+  let chapter;
+  try {
+    chapter = await invoke("get_translated_chapter", {
+      projectRoot: project.root,
+      chapterIndex: targetState.target.chapter_index,
+    });
+  } catch (error) {
+    if (current()) {
+      clearPilotSelection();
+      showNotice(errorMessage(error), "error");
+    }
     return;
   }
+  if (!current()) return;
 
   state.pilotChapter = chapter;
   const inspectable = renderPilotContext(targetState, chapter);
@@ -1047,6 +1098,7 @@ async function selectPilotTarget(targetState) {
 }
 
 function renderPilotSummary(summary) {
+  const project = reviewProject();
   state.pilotSummary = summary;
   const audit = summary.audit;
 
@@ -1102,7 +1154,9 @@ function renderPilotSummary(summary) {
     const actions = document.createElement("div");
     actions.className = "actions";
     const inspect = textNode("button", "Inspect");
-    inspect.addEventListener("click", () => selectPilotTarget(targetState));
+    inspect.addEventListener("click", () => {
+      if (project.current() && state.pilotSummary === summary) return selectPilotTarget(targetState);
+    });
     actions.append(inspect);
     row.append(actions);
     list.append(row);
@@ -1110,23 +1164,28 @@ function renderPilotSummary(summary) {
 }
 
 async function loadPilotReview(preserveTargetId = null) {
-  if (!state.projectRoot) return;
-  const maxReviewTargets = nonNegativeNumberOrNull("pilot-max-targets");
-  const summary = await call("get_pilot_review_summary", {
-    projectRoot: state.projectRoot,
-    maxReviewTargets,
-  });
+  const project = reviewProject();
+  if (!project.current()) return false;
+  const epoch = ++state.pilotSummaryEpoch;
+  const current = () => project.current() && epoch === state.pilotSummaryEpoch;
+  let summary;
+  try {
+    summary = await invoke("get_pilot_review_summary", {
+      projectRoot: project.root,
+      maxReviewTargets: nonNegativeNumberOrNull("pilot-max-targets"),
+    });
+  } catch (error) {
+    if (current()) showNotice(errorMessage(error), "error");
+    return false;
+  }
+  if (!current()) return false;
+  const targetId = preserveTargetId || state.pilotTarget?.target_id;
   renderPilotSummary(summary);
 
-  const targetId = preserveTargetId || state.pilotTarget?.target_id;
-  if (targetId) {
-    const refreshed = summary.targets.find((candidate) => candidate.target_id === targetId);
-    if (refreshed) {
-      await selectPilotTarget(refreshed);
-      return;
-    }
-  }
-  clearPilotSelection();
+  const refreshed = targetId && summary.targets.find((candidate) => candidate.target_id === targetId);
+  if (refreshed) await selectPilotTarget(refreshed);
+  else clearPilotSelection();
+  return current();
 }
 
 function buildPilotFindings(outcome) {
@@ -1184,12 +1243,12 @@ $("pick-open-root").addEventListener("click", () => withProjectNavigation("Openi
   $("export-result").textContent = "";
   clearChapterEditor();
   state.sourcePath = null;
-  invalidatePilotUi("Refresh the pilot review for this project.");
+  resetReviewWorkspace("Refresh the pilot review for this project.");
   $("source-path").textContent = "No file selected";
   setProjectEnabled(true);
   renderSelectedProject(snapshot);
   showNotice("Project opened.");
-}));
+}, true));
 
 $("create-project").addEventListener("click", () => withProjectNavigation("Creating a project", async () => {
   const root = await invoke("pick_project_folder");
@@ -1206,11 +1265,11 @@ $("create-project").addEventListener("click", () => withProjectNavigation("Creat
   clearChapterEditor();
   state.sourcePath = null;
   $("source-path").textContent = "No file selected";
-  invalidatePilotUi("Refresh the pilot review for this project.");
+  resetReviewWorkspace("Refresh the pilot review for this project.");
   setProjectEnabled(true);
   renderSelectedProject(snapshot);
   showNotice("Project created.");
-}));
+}, true));
 
 $("refresh-project").addEventListener("click", () => refreshSnapshot());
 
@@ -1228,10 +1287,10 @@ $("import-source").addEventListener("click", () => withProjectNavigation("Import
   if (!selection.current()) return;
   state.projectSelectionEpoch += 1;
   clearChapterEditor();
+  resetReviewWorkspace("Source changed. Complete translation/review, then refresh the pilot workspace.");
   renderSelectedProject(snapshot);
-  invalidatePilotUi("Source changed. Complete translation/review, then refresh the pilot workspace.");
   showNotice("Source imported.");
-}));
+}, true));
 
 $("verify-source").addEventListener("click", () => withProjectResponse("verify_source", {}, (status) => {
   showNotice("Source verification: " + status, status === "fresh" ? "success" : "error");
@@ -1486,64 +1545,90 @@ $("load-chapter").addEventListener("click", () => withChapterNavigation("Loading
   }
 }));
 
-$("run-literary-review").addEventListener("click", async () => {
-  const summary = await call("run_literary_review", {
-    projectRoot: state.projectRoot,
-    input: {
-      provider: $("literary-provider").value,
-      model: $("literary-model").value.trim() || null,
-      semanticAlignment: $("semantic-alignment").checked,
-      maxChapters: numberOrNull("literary-max"),
-    },
-  });
+async function literaryRequest(command, input, render, afterWrite = null) {
+  const project = reviewProject();
+  if (!project.current()) return;
+  const epoch = ++state.literaryRequestEpoch;
+  const current = () => project.current() && epoch === state.literaryRequestEpoch;
+  try {
+    const result = await invoke(command, { projectRoot: project.root, ...input });
+    if (project.current()) afterWrite?.();
+    if (current()) render(result);
+  } catch (error) {
+    if (current()) showNotice(errorMessage(error), "error");
+  }
+}
+
+$("run-literary-review").addEventListener("click", () => literaryRequest("run_literary_review", {
+  input: {
+    provider: $("literary-provider").value,
+    model: $("literary-model").value.trim() || null,
+    semanticAlignment: $("semantic-alignment").checked,
+    maxChapters: numberOrNull("literary-max"),
+  },
+}, (summary) => {
+  state.literaryEvidence = null;
   $("literary-output").className = "list";
   $("literary-output").replaceChildren(
     textNode("strong", "Literary review completed"),
     textNode("div", summary.reviewed_chapters + " chapter(s) reviewed · " + summary.findings + " finding(s)", "meta")
   );
-  invalidatePilotUi("Literary review evidence changed. Refresh the pilot workspace before recording another decision.");
   showNotice("Literary review completed.");
-});
+}, () => invalidatePilotUi("Literary review evidence changed. Refresh the pilot workspace before recording another decision.")));
 
-$("load-literary-review").addEventListener("click", async () => {
-  const chapterIndex = Math.max(0, Number($("literary-chapter-index").value || 1) - 1);
-  const evidence = await call("get_literary_review", {
-    projectRoot: state.projectRoot,
-    chapterIndex,
-  });
-  renderLiteraryEvidence(evidence);
-});
+$("load-literary-review").addEventListener("click", () => literaryRequest("get_literary_review", {
+  chapterIndex: Math.max(0, Number($("literary-chapter-index").value || 1) - 1),
+}, renderLiteraryEvidence));
 
 $("refresh-pilot-review").addEventListener("click", async () => {
-  await loadPilotReview();
-  showNotice("Pilot audit and human review queue refreshed.");
+  if (await loadPilotReview()) showNotice("Pilot audit and human review queue refreshed.");
 });
 
-$("record-pilot-review").addEventListener("click", async () => {
-  if (!state.pilotTarget || !state.pilotChapter) return;
+function pilotSubmission() {
   const outcome = $("pilot-outcome").value;
+  return {
+    reviewer: $("pilot-reviewer").value.trim(),
+    outcome,
+    findings: buildPilotFindings(outcome),
+    note: $("pilot-note").value,
+  };
+}
+
+$("record-pilot-review").addEventListener("click", async () => {
+  const project = reviewProject();
+  if (!project.current() || !state.pilotTarget || !state.pilotChapter || $("record-pilot-review").disabled) return;
   const targetId = state.pilotTarget.target_id;
-  let findings;
+  const selectionEpoch = state.pilotSelectionEpoch;
+  const current = () => project.current() && selectionEpoch === state.pilotSelectionEpoch;
+  let submission;
   try {
-    findings = buildPilotFindings(outcome);
+    submission = pilotSubmission();
   } catch (error) {
     showNotice(errorMessage(error), "error");
     return;
   }
-  await call("record_pilot_review", {
-    projectRoot: state.projectRoot,
-    maxReviewTargets: nonNegativeNumberOrNull("pilot-max-targets"),
-    targetId,
-    submission: {
-      reviewer: $("pilot-reviewer").value.trim(),
-      outcome,
-      findings,
-      note: $("pilot-note").value,
-    },
-  });
-  resetPilotFindingForm();
-  await loadPilotReview(targetId);
-  showNotice("Human pilot review recorded in the local append-only ledger.");
+  $("record-pilot-review").disabled = true;
+  try {
+    await invoke("record_pilot_review", {
+      projectRoot: project.root,
+      maxReviewTargets: nonNegativeNumberOrNull("pilot-max-targets"),
+      targetId,
+      submission,
+    });
+    if (!current()) return;
+    let unchanged = false;
+    try {
+      unchanged = JSON.stringify(pilotSubmission()) === JSON.stringify(submission);
+    } catch { /* A newer incomplete span is a draft too. */ }
+    if (unchanged) resetPilotFindingForm();
+    if (await loadPilotReview(targetId)) {
+      showNotice("Human pilot review recorded in the local append-only ledger.");
+    }
+  } catch (error) {
+    if (current()) showNotice(errorMessage(error), "error");
+  } finally {
+    if (current() && state.pilotChapter) $("record-pilot-review").disabled = false;
+  }
 });
 
 $("open-pilot-editor").addEventListener("click", () => withChapterNavigation("Opening the review chapter", async () => {
