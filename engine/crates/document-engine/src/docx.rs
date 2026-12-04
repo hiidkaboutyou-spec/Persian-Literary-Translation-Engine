@@ -258,7 +258,8 @@ pub(crate) fn extract_docx_text(xml: &str) -> String {
             }
         } else if tag == "w:tab/" || tag == "w:tab /" {
             output.push('\t');
-        } else if tag == "w:br/" || tag == "w:br /" || tag.starts_with("w:br ") {
+        } else if matches!(tag, "w:br/" | "w:br /" | "w:cr/" | "w:cr /") || tag.starts_with("w:br ")
+        {
             output.push('\n');
         }
 

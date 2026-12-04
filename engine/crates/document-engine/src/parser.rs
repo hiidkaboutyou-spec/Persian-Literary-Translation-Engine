@@ -240,7 +240,14 @@ fn build_manuscript(
             let scene_id = stable_id(&[&chapter_id, "scene", &scene_order.to_string()]);
             let mut paragraphs = Vec::new();
             for block in scene_blocks {
-                for original_text in split_paragraph_text(&block.text) {
+                // Each DOCX block is already one native w:p. Soft line breaks
+                // inside it are content; even two in a row are not a new block.
+                let texts = if block.source.format == DocumentFormat::Docx {
+                    vec![block.text]
+                } else {
+                    split_paragraph_text(&block.text)
+                };
+                for original_text in texts {
                     let position = paragraphs.len() + 1;
                     let mut location = block.source.clone();
                     location.chapter = Some(order);
