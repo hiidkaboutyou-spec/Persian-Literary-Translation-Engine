@@ -2,6 +2,21 @@
 
 Phase 22 exposes the existing Rust `ApplicationService` through a thin Tauri 2 desktop shell.
 
+## Edit a chapter in your local browser
+
+In **Translation editor**, enter the chapter number and choose **Save offline
+editor**. Save the private HTML in a local folder and open it in a browser.
+Review and edit one or more paragraphs, then download the chapter's edit
+packet. Back in the same open project, use **Choose and apply edit** and
+select the downloaded JSON. Picking the file applies it; canceling does
+nothing. Use only a packet you created or reviewed.
+
+Both files may contain unpublished book text. Keep them private. This flow
+does not upload manuscripts, start a server, or give the browser direct disk
+access. The project still checks paragraph revisions and rejects a stale or
+wrong-project packet as a unit. Apply does not discard unsaved text currently
+typed into the desktop editor. Copy those drafts before reloading the chapter.
+
 ## Architecture
 
 ```text
