@@ -16,11 +16,13 @@ MAX_CHAPTERS = 500
 MAX_MEMBER_BYTES = 5_000_000
 DROP_TAGS = {"script", "style", "iframe", "object", "embed", "form", "input", "button", "video", "audio"}
 ALLOWED_TAGS = {
-    "p", "div", "span", "section", "article", "blockquote", "pre", "code",
+    "p", "div", "span", "bdi", "section", "article", "blockquote", "pre", "code",
     "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong", "b", "i", "u",
     "ul", "ol", "li", "hr", "br", "sup", "sub", "small",
 }
-ALLOWED_ATTRS = {"dir", "lang", "xml:lang", "class"}
+# Source styles aren't imported. Source classes must not share the reader UI's
+# styling or navigation namespace.
+ALLOWED_ATTRS = {"dir", "lang"}
 
 
 class PreviewError(RuntimeError):
@@ -208,8 +210,8 @@ def _render_html(book_title: str, chapters: list[Chapter], source_sha256: str, l
 * {{ box-sizing: border-box; }}
 body {{ margin:0; background:#f4f1eb; color:#211f1b; font-family: Tahoma, "Noto Naskh Arabic", sans-serif; }}
 header {{ position:sticky; top:0; z-index:10; display:flex; gap:.6rem; align-items:center; padding:.7rem 1rem; background:#fffdf8; border-bottom:1px solid #d8d2c8; }}
-header strong {{ margin-inline-end:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-button, select {{ font:inherit; padding:.45rem .65rem; border:1px solid #bdb5aa; border-radius:.55rem; background:white; }}
+header strong {{ min-width:0; margin-inline-end:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
+button, select {{ font:inherit; max-width:100%; min-width:0; padding:.45rem .65rem; border:1px solid #bdb5aa; border-radius:.55rem; background:white; }}
 main {{ min-height:calc(100vh - 4rem); padding:clamp(1rem, 4vw, 3rem); }}
 .reader {{ max-width:var(--measure); margin:0 auto; background:#fff; padding:clamp(1.4rem, 5vw, 4rem); box-shadow:0 .35rem 2rem #0001; border-radius:.8rem; }}
 .chapter-body {{ font-size:var(--reader-size); line-height:2; overflow-wrap:anywhere; }}
@@ -217,11 +219,13 @@ main {{ min-height:calc(100vh - 4rem); padding:clamp(1rem, 4vw, 3rem); }}
 .chapter-body h1,.chapter-body h2,.chapter-body h3 {{ line-height:1.5; margin:1.5em 0 .7em; }}
 .chapter-body pre,.chapter-body code {{ direction:ltr; unicode-bidi:isolate; font-family:ui-monospace, monospace; }}
 .chapter-body [dir="ltr"] {{ unicode-bidi:isolate; }}
-footer {{ max-width:var(--measure); margin:1rem auto 3rem; display:flex; justify-content:space-between; gap:1rem; color:#6e675e; font-size:.88rem; }}
+footer {{ max-width:var(--measure); margin:1rem auto 3rem; display:flex; flex-wrap:wrap; justify-content:space-between; gap:.5rem 1rem; padding-inline:1rem; color:#6e675e; font-size:.88rem; }}
+footer span {{ min-width:0; overflow-wrap:anywhere; }}
+footer code {{ direction:ltr; unicode-bidi:isolate; }}
 @media (max-width:700px) {{
   header {{ flex-wrap:wrap; }}
   header strong {{ width:100%; }}
-  select {{ flex:1; min-width:10rem; }}
+  select {{ flex:1 1 9rem; width:0; }}
   main {{ padding:.65rem; }}
   .reader {{ border-radius:.35rem; padding:1.15rem; }}
 }}
@@ -237,10 +241,10 @@ footer {{ max-width:var(--measure); margin:1rem auto 3rem; display:flex; justify
   <button id="larger" type="button" aria-label="بزرگ‌تر کردن متن">A+</button>
 </header>
 <main><div class="reader">{sections}</div></main>
-<footer><span>Local diagnostic preview · no network dependencies</span><span>source sha256: {safe_sha}</span></footer>
+<footer><span>Local diagnostic preview · no network dependencies</span><span>source sha256: <code dir="ltr">{safe_sha}</code></span></footer>
 <script>
 (() => {{
-  const chapters = [...document.querySelectorAll('.chapter')];
+  const chapters = [...document.querySelectorAll('.reader > .chapter')];
   const select = document.getElementById('chapter-select');
   const prev = document.getElementById('prev');
   const next = document.getElementById('next');
@@ -254,7 +258,7 @@ footer {{ max-width:var(--measure); margin:1rem auto 3rem; display:flex; justify
     history.replaceState(null, '', '#chapter-' + (index + 1));
     window.scrollTo({{top: 0, behavior: 'auto'}});
   }};
-  const hashIndex = Number((location.hash.match(/chapter-(\d+)/) || [])[1] || 1) - 1;
+  const hashIndex = Number((location.hash.match(/^#chapter-([0-9]+)$/) || [])[1] || 1) - 1;
   show(Number.isFinite(hashIndex) ? hashIndex : 0);
   select.addEventListener('change', () => show(Number(select.value)));
   prev.addEventListener('click', () => show(index - 1));
@@ -268,8 +272,11 @@ footer {{ max-width:var(--measure); margin:1rem auto 3rem; display:flex; justify
     document.documentElement.style.setProperty('--reader-size', Math.min(1.8, current + .08) + 'rem');
   }});
   document.addEventListener('keydown', (event) => {{
-    if (event.key === 'ArrowLeft') show(index + 1);
-    if (event.key === 'ArrowRight') show(index - 1);
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.target.closest('button, select')) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    show(index + (event.key === 'ArrowLeft' ? 1 : -1));
   }});
 }})();
 </script>

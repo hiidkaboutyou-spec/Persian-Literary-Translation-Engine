@@ -8,10 +8,21 @@ This tool is a **diagnostic/review surface**, not the canonical editor and not t
 
 ```bash
 python tools/epub_web_preview/build_preview.py path/to/book.epub
-python3 -m http.server 8765 -d output/interactive-preview
 ```
 
-Then open the generated book folder through the local server.
+Open the generated `index.html` directly in a browser. No server is
+needed. The chapter selector follows the EPUB spine, not necessarily
+the EPUB's own table of contents.
+
+If you need to serve the folder for a local test, bind only to loopback
+and serve only the folder for the selected preview:
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1 --directory output/interactive-preview/book
+```
+
+Open `http://127.0.0.1:8765/` on the same computer, and stop the server
+after review. Do not serve private previews on a shared computer or network.
 
 The default output lives under `output/`, which is ignored by Git.
 
@@ -19,7 +30,11 @@ The default output lives under `output/`, which is ignored by Git.
 
 - The generated preview contains full book text.
 - It has no remote network dependencies.
-- Source EPUB scripts, iframes, forms, event handlers, external links, audio and embedded objects are not copied into the preview.
+- Source EPUB styling, classes, active links, scripts, iframes, forms,
+  event handlers, audio, images and embedded objects are not copied into
+  the preview. Text, basic formatting and bidirectional text isolation
+  are retained. The source EPUB still contains its original links and
+  assets; use a real EPUB reader for those checks.
 - Do not commit, upload, or publish previews automatically.
 - This tool does not send text to TTS, an LLM, or any external service.
 - It does not mutate the EPUB or project Book IR.
@@ -29,3 +44,18 @@ The default output lives under `output/`, which is ignored by Git.
 Adapted from the useful local-static-preview and chapter-delivery ideas in `DozenTwelve/Papermorph` (MIT). The Papermorph SVG animation engine, quizzes, Edge TTS and Opus-specific authoring flow are intentionally not dependencies of this project.
 
 Permanent publication truth remains the native Book IR + EPUB/DOCX publishing contracts and EPUBCheck.
+
+## Reproduce the optional browser check
+
+From the repository root, with Playwright for Python and a locally
+verified Chrome Headless Shell, use only the repository's synthetic
+fixtures and run in an isolated Linux network namespace:
+
+```bash
+unshare --user --map-current-user --net "$(command -v python3)" \
+  -m tools.epub_web_preview.check_browser /verified/chrome-headless-shell
+```
+
+This checks local-file reading, mixed RTL/LTR text, chapter controls and
+small-screen overflow. It does not substitute for EPUBCheck or qualify
+a native EPUB reader.
