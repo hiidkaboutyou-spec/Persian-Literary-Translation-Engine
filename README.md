@@ -263,6 +263,10 @@ literary-engine project preview-html ./my-book --output ./updated-preview.html
 literary-engine project export ./my-book --export-format docx
 ```
 
+Use the edited-paragraph filter to review pending drafts in a long
+chapter. Paragraph numbers stay the same as in the full list, and
+switching views does not save, discard or reorder drafts.
+
 Saving a draft in the browser creates a JSON file, not a manuscript change.
 `editor-apply` validates every edit in the packet before saving the
 chapter once through the normal project revision mechanism. Conflicts

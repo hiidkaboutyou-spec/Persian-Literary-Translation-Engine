@@ -19,12 +19,18 @@ const project = join(work, 'project');
 const html = join(work, 'editor.html');
 const chapterTitle = '<section> Synthetic';
 const sourceNeedle = 'Shirin looked at <footnote> & read quietly.';
-await fs.writeFile(book, `# ${chapterTitle}\n\n${sourceNeedle}\n\nFarhad closed the book in silence.\n`);
+const cleanNeedle = 'A quiet bridge passed above the garden.';
+const clean = Array.from({length: 39}, (_, i) => `The fictional garden held lantern number ${i + 1}.`);
+const paragraphs = [sourceNeedle,cleanNeedle,...clean,'Farhad closed the book in silence.'];
+const last = String(paragraphs.length-1);
+const full = JSON.stringify(paragraphs.map((_, index)=>String(index)));
+await fs.writeFile(book, `# ${chapterTitle}\n\n${paragraphs.join('\n\n')}\n`);
 const cli = (...args) => execFileSync(bin, ['project', ...args], { encoding: 'utf8' });
 cli('create', project, '--name', 'Synthetic <Book> & عبور');
 cli('import', project, book);
 cli('analyze', project);
 cli('translate', project, '--provider', 'echo');
+const before = cli('preview-html', project);
 cli('editor-html', project, '1', html);
 const child = spawn(chrome, [
   '--remote-debugging-pipe', '--disable-dev-shm-usage', '--disable-background-networking',
@@ -91,26 +97,79 @@ try {
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await evaluate('document.querySelector("#source").childElementCount'), 0);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".content")).display'), 'grid');
+  const values = () => evaluate('JSON.stringify([...document.querySelector("#paragraph").options].map(option=>option.value))');
+  const currentValue = () => evaluate('document.querySelector("#paragraph").value');
+  async function pick(value) {
+    await evaluate(`p.value=${JSON.stringify(value)}; p.dispatchEvent(new Event("change"))`);
+  }
+  async function input(text) {
+    await evaluate('document.querySelector("#draft").focus(); document.querySelector("#draft").select()');
+    await tab('Input.insertText', {text});
+  }
+  async function click(selector) {
+    const center = JSON.parse(await evaluate(`(() => {
+      const button=document.querySelector(${JSON.stringify(selector)});
+      button.scrollIntoView({block:"center"});
+      const r=button.getBoundingClientRect();
+      return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);
+    })()`));
+    const [x,y]=center;
+    await tab('Input.dispatchMouseEvent', {type:'mousePressed',x,y,button:'left',clickCount:1});
+    await tab('Input.dispatchMouseEvent', {type:'mouseReleased',x,y,button:'left',clickCount:1});
+  }
+  await evaluate('const p = document.querySelector("#paragraph"); const probeFilter = document.querySelector("#dirty-only");');
+  assert.equal(await evaluate('Boolean(probeFilter?.disabled)'),true);
+  assert.equal(await values(),full);
   const edit = 'شیرین می‌رود؛ نشانی editor@example.invalid، (۱۲).';
-  await evaluate('document.querySelector("#draft").focus(); document.querySelector("#draft").select()');
-  await tab('Input.insertText', {text:edit});
-  await until(() => evaluate('document.querySelector("#download").disabled'), false);
-  await evaluate('const p = document.querySelector("#paragraph"); p.selectedIndex=1; p.dispatchEvent(new Event("change"))');
-  assert.equal(await evaluate('document.querySelector("#download").disabled'), false);
   const second = 'فرهاد می‌رود تا نامه‌ای بنویسد.';
-  await evaluate('document.querySelector("#draft").focus(); document.querySelector("#draft").select()');
-  await tab('Input.insertText', {text:second});
-  await evaluate('p.selectedIndex=0; p.dispatchEvent(new Event("change"))');
-  assert.equal(await evaluate('document.querySelector("#draft").value'), edit);
-  const x = await evaluate('const b=document.querySelector("#download"); b.scrollIntoView({block:"center"}); const r=b.getBoundingClientRect(); r.left+r.width/2');
-  const y = await evaluate('r.top+r.height/2');
-  await tab('Input.dispatchMouseEvent', {type:'mousePressed',x,y,button:'left',clickCount:1});
-  await tab('Input.dispatchMouseEvent', {type:'mouseReleased',x,y,button:'left',clickCount:1});
+  await input(edit);
+  await until(() => evaluate('document.querySelector("#download").disabled'), false);
+  assert.equal(await evaluate('probeFilter.disabled'),false);
+  assert.match(await evaluate('p.options[0].textContent'),/ویرایش‌شده/);
+  await pick(last);
+  await input(second);
+  await pick("1");
+  assert.equal(await evaluate('document.querySelector("#source").textContent'), cleanNeedle);
+  await click("#dirty-only");
+  assert.equal(await evaluate('probeFilter.checked'),true);
+  assert.equal(await values(),JSON.stringify(['0', last]));
+  assert.equal(await currentValue(),last);
+  assert.equal(await evaluate('document.querySelector("#draft").value'),second);
+  await pick("0");
+  assert.equal(await evaluate('document.querySelector("#draft").value'),edit);
+  await input(sourceNeedle);
+  assert.equal(await evaluate('probeFilter.checked'),false, "typing back to saved text must not jump to another paragraph");
+  assert.equal(await currentValue(),"0");
+  assert.equal(await values(),full);
+  assert.equal(await evaluate('document.querySelector("#draft").value'),sourceNeedle);
+  await input(edit);
+  await click("#dirty-only");
+  assert.equal(await values(),JSON.stringify(['0', last]));
+  await click("#discard");
+  assert.equal(await values(),JSON.stringify([last]));
+  assert.equal(await currentValue(),last);
+  assert.equal(await evaluate('document.querySelector("#draft").value'),second);
+  await click("#discard");
+  assert.equal(await evaluate('probeFilter.checked'),false);
+  assert.equal(await evaluate('probeFilter.disabled'),true);
+  assert.equal(await values(),full);
+  assert.equal(await currentValue(),last);
+  await input(second);
+  await pick("0");
+  await input(edit);
+  await click("#dirty-only");
+  await pick(last);
+  assert.equal(await evaluate('document.querySelector("#draft").value'), second);
+  assert.equal(await evaluate('document.querySelector("#download").disabled'), false);
+  await click("#download");
   const patch = join(download,'book-edits-c1.json');
   await until(async () => !!(await fs.stat(patch).catch(()=>null)), true);
+  const snapshot = await evaluate('JSON.parse(document.querySelector("#snapshot").textContent)');
   const packet = JSON.parse(await fs.readFile(patch,'utf8'));
   assert.equal(packet.version, 2);
   assert.deepEqual(packet.edits.map(edit => edit.new_text), [edit,second]);
+  assert.deepEqual(packet.edits.map(edit => edit.paragraph_id), [snapshot.paragraphs[0].paragraph_id,snapshot.paragraphs.at(-1).paragraph_id]);
+  assert.equal(cli('preview-html', project), before, 'typing, filtering, and downloading must not write the project');
   cli('editor-apply', project, patch);
   const preview = cli('preview-html', project);
   assert.ok(preview.includes('editor@example.invalid'));
@@ -122,7 +181,7 @@ try {
   assert.equal(events.filter(e => e.method === 'Log.entryAdded' && e.params.entry.source === 'security').length, 0);
   await tab('Emulation.setDeviceMetricsOverride', {width:1200,height:960,deviceScaleFactor:1,mobile:false});
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".content")).gridTemplateColumns.split(" ").length'),2);
-  console.log('Offline Chromium edit/download -> persisted preview and DOCX; narrow/wide UI; zero page network requests');
+  console.log('Offline Chromium draft navigation and exact edit/download -> persisted preview and DOCX; narrow/wide UI; zero page network requests');
 } finally {
   child.kill();
   await fs.rm(work, {recursive:true,force:true}).catch(()=>{});
