@@ -2,6 +2,21 @@
 
 Phase 22 exposes the existing Rust `ApplicationService` through a thin Tauri 2 desktop shell.
 
+## Edit a chapter in your local browser
+
+In **Translation editor**, enter the chapter number and choose **Save offline
+editor**. Save the private HTML in a local folder and open it in a browser.
+Review and edit one or more paragraphs, then download the chapter's edit
+packet. Back in the same open project, use **Choose and apply edit** and
+select the downloaded JSON. Picking the file applies it; canceling does
+nothing. Use only a packet you created or reviewed.
+
+Both files may contain unpublished book text. Keep them private. This flow
+does not upload manuscripts, start a server, or give the browser direct disk
+access. The project still checks paragraph revisions and rejects a stale or
+wrong-project packet as a unit. Apply does not discard unsaved text currently
+typed into the desktop editor. Copy those drafts before reloading the chapter.
+
 ## Architecture
 
 ```text
@@ -43,7 +58,18 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
 - Manuscript text is inserted with DOM `textContent` / textarea values, never `innerHTML`.
 - OpenAI credentials are session-only process environment state. The key is not written to project files or frontend storage.
 - Application errors cross IPC through the existing typed `ApplicationErrorPayload`.
+- A manual save checks the rendered text and the revision count under the project lock.
+  A changed-and-restored paragraph still makes an older editor stale.
 - Human review decisions remain explicit and automated evidence never becomes approval.
+
+## Private local book preview
+
+In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
+large reading, then **Save local HTML preview**. Choose a new `.html` file in the
+native save dialog and open it locally in a browser. The preview contains the
+last saved translated manuscript, not unsaved editor text. It needs a complete
+translation, does not overwrite existing files, and does not upload content or
+record a publication. The two profiles affect print styling only.
 
 ## Development
 
@@ -82,3 +108,39 @@ No source manuscripts, credentials or project data are included.
 Phase 22 produces a macOS app bundle on Apple Silicon. Public direct distribution still requires an Apple Developer signing identity and notarization credentials. Those secrets are deliberately not embedded in the repository.
 
 The Tauri updater is deferred until an authenticated release endpoint and updater signing key are explicitly configured and tested. A local/session build must never silently weaken that requirement.
+
+### Save directly in the Translation Editor
+
+Load a translated chapter and edit its Persian paragraphs. **Save all edits**
+checks the loaded chapter and every changed paragraph together, then writes
+the canonical chapter once. A stale or invalid draft blocks the entire save
+without clearing any typed text; copy drafts you want to keep before reloading
+a changed chapter. An on-screen draft typed while a save is in progress is
+still yours to save afterwards. Use **Save revision** for a single paragraph.
+Loading a chapter, opening or creating a project, importing a source, or
+jumping from the review workspace asks before discarding on-screen drafts.
+**Keep editing** or Escape leaves the text untouched. Failed or canceled
+navigation leaves it available too. Drafts are not stored across app quit.
+
+A chapter save supports up to 64 changed paragraphs per request. It is local
+to the desktop project, needs no editor HTML or edit file, and does not
+publish or approve literary quality. Saving here is not direct-save
+support for the separate standalone browser editor.
+
+### Edit a chapter's published title
+
+After loading a chapter, change **Published chapter title** and use
+**Save title**. This changes the display heading used by the local preview
+and the exported book without renaming the original chapter or its
+checkpoint. **Save all edits** applies only to paragraph edits. A title
+change has its own checked revision history, and a drafts warning also
+covers an unsaved title.
+
+Title edits are one nonempty line. An EPUB project needs a real imported
+chapter heading and must preserve its original inline markers. A generated
+EPUB section label without an anchored heading cannot be renamed through
+this control. The chapter heading is updated, along with a matching plain
+EPUB 3 contents label when it points at the chapter file itself. Custom
+labels, formatted labels, subchapter fragments, and legacy NCX stay as
+they were. This is not a chapter reordering, manuscript renaming or
+fidelity approval tool.

@@ -1,0 +1,34 @@
+name: Cycle 14 PDF Diagnostic Contract
+
+on:
+  push:
+    paths:
+      - 'tools/pdf-quality-gate/**'
+      - '.github/workflows/pdf-quality-gate.yml'
+  pull_request:
+    paths:
+      - 'tools/pdf-quality-gate/**'
+      - '.github/workflows/pdf-quality-gate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-diagnostic-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Verify the fixture and diagnostic sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in tools/pdf-quality-gate/*.mjs; do node --check "$script"; done
+          python3 -c 'import ast,pathlib; ast.parse(pathlib.Path("tools/pdf-quality-gate/make-fixtures.py").read_text())'
+      - name: Test fail-closed diagnostic contract
+        run: node --test tools/pdf-quality-gate/contract.test.mjs

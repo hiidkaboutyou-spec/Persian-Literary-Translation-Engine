@@ -6,11 +6,14 @@
 //! engine crates itself here, so `literary-engine project ...` behavior cannot
 //! drift from what the desktop app will do.
 
+mod offline_editor;
+
 use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
-    AdvancedAnalysisSettings, ApplicationService, DecisionAction, LiteraryReviewSettings, Project,
-    ReviewedValue, TranslationConfig, VecEventSink,
+    AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookPrintProfile,
+    DecisionAction, LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig,
+    VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -38,6 +41,8 @@ pub fn run_project(args: &[String], format: &OutputFormat) -> Result<()> {
         "progress" => progress(&service, rest, format),
         "export" => export(&service, rest),
         "preview-html" => preview_html(&service, rest, format),
+        "editor-html" => offline_editor::write_html(&service, rest),
+        "editor-apply" => offline_editor::apply(&service, rest),
         "history" => history(&service, rest, format),
         "help" | "--help" | "-h" => {
             println!("{}", project_help());
@@ -57,6 +62,8 @@ fn project_help() -> &'static str {
        create <dir> [--name <name>] [--source <file>]   create a new translation project\n\
        import <dir> <book>                              import a source book (copy kept inside project)\n\
        status <dir>                                     structured project snapshot (text or --format json)\n\
+       editor-html <dir> <chapter> <new .html>          create a private offline chapter editor\n\
+       editor-apply <dir> <edit.json>                   apply a browser chapter packet with stale-save protection\n\
        analyze <dir>                                    deterministic Phase 13 analysis + review reconcile\n\
        analyze-advanced <dir> [--provider mock|openai]  provider-assisted Phase 15 literary findings\n\
        review <dir> <list|approve-all|promote>          review lifecycle through the application layer\n\
@@ -64,8 +71,8 @@ fn project_help() -> &'static str {
        translate <dir> [--provider echo|auto|openai] [--style-profile literary|adult-intimacy] [--confirm-adult-characters] [--max-chapters <n>]\n\
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
-       export <dir> [--export-format docx|epub]         export translated publication\n\
-       preview-html <dir>                              write local read-only HTML to stdout\n\
+       export <dir> [--export-format docx|epub] [--word-contents]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -655,13 +662,48 @@ fn preview_html(
     args: &[String],
     format: &OutputFormat,
 ) -> Result<()> {
-    if args.len() != 1 || !matches!(format, OutputFormat::Text) {
-        return Err("usage: literary-engine project preview-html <dir> > preview.html".to_string());
+    const USAGE: &str =
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] > preview.html";
+    if !matches!(format, OutputFormat::Text) {
+        return Err(USAGE.to_string());
+    }
+    let Some((_, flags)) = args.split_first() else {
+        return Err(USAGE.to_string());
+    };
+    let mut profile = None;
+    let mut layout = None;
+    for pair in flags.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(USAGE.to_string());
+        };
+        match flag.as_str() {
+            "--print-profile" if profile.is_none() => {
+                profile = Some(match value.as_str() {
+                    "compact-paperback" => BookPrintProfile::CompactPaperback,
+                    "large-reading" => BookPrintProfile::LargeReading,
+                    _ => return Err(format!("unknown print profile; {USAGE}")),
+                });
+            }
+            "--chapter-layout" if layout.is_none() => {
+                layout = Some(match value.as_str() {
+                    "continuous" => BookChapterLayout::Continuous,
+                    "print-book" => BookChapterLayout::PrintBook,
+                    _ => return Err(format!("unknown chapter layout; {USAGE}")),
+                });
+            }
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    let layout = layout.unwrap_or_default();
+    if layout == BookChapterLayout::PrintBook && profile.is_none() {
+        return Err(format!(
+            "print-book chapter layout requires --print-profile; {USAGE}"
+        ));
     }
     let dir = project_path(args, true)?;
     let project = open(service, &dir)?;
     let html = service
-        .render_book_preview_html(&project)
+        .render_book_preview_html_with_chapter_layout(&project, profile, layout)
         .map_err(|error| format!("preview failed: {error}"))?;
     std::io::stdout()
         .lock()
@@ -671,17 +713,28 @@ fn preview_html(
 
 fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
     let dir = project_path(args, true)?;
-    let project = open(service, &dir)?;
     let export_format = flag_value(args, "--export-format").unwrap_or("docx");
+    let with_contents = args.iter().any(|arg| arg == "--word-contents");
+    if with_contents && !export_format.trim().eq_ignore_ascii_case("docx") {
+        return Err("--word-contents can be used only with DOCX".into());
+    }
+    let project = open(service, &dir)?;
     let mut sink = VecEventSink::new();
-    let record = service
-        .export_project_as(&project, export_format, &mut sink)
-        .map_err(|error| format!("export failed: {error}"))?;
+    let result = if with_contents {
+        service.export_project_with_word_contents(&project, &mut sink)
+    } else {
+        service.export_project_as(&project, export_format, &mut sink)
+    };
+    let record = result.map_err(|error| format!("export failed: {error}"))?;
     println!(
         "exported {} ({} chapters) to {}",
         record.format,
         record.chapters,
-        dir.join("export").join(&record.relative_path).display()
+        project
+            .layout
+            .export_dir
+            .join(&record.relative_path)
+            .display()
     );
     Ok(())
 }

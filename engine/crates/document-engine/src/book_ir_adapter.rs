@@ -67,15 +67,30 @@ fn push_structured_scenes(
         if scene_index > 0 {
             book.blocks.push(BookBlock::SceneBreak(SceneBreakBlock {
                 id: format!("{}:scene-break:{}", chapter.id, scene.id),
-                marker: Some(DEFAULT_SCENE_BREAK.to_string()),
+                marker: Some(
+                    scene
+                        .source
+                        .scene_break_marker
+                        .clone()
+                        .unwrap_or_else(|| DEFAULT_SCENE_BREAK.to_string()),
+                ),
             }));
         }
 
         for paragraph in &scene.paragraphs {
-            book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
-                id: paragraph.id.clone(),
-                runs: protected_runs(&paragraph.original_text, language),
-            }));
+            let runs = protected_runs(&paragraph.original_text, language);
+            let block = match paragraph.source.heading_level {
+                Some(level @ 2..=9) => BookBlock::ChapterHeading(HeadingBlock {
+                    id: paragraph.id.clone(),
+                    level,
+                    runs,
+                }),
+                _ => BookBlock::Paragraph(ParagraphBlock {
+                    id: paragraph.id.clone(),
+                    runs,
+                }),
+            };
+            book.blocks.push(block);
         }
     }
 }

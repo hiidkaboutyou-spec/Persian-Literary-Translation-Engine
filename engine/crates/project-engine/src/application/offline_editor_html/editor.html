@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__SCRIPT_SHA__'; style-src '__STYLE_SHA__'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ویرایش آفلاین کتاب</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<main>
+<header>
+<h1>ویرایش آفلاین کتاب</h1>
+<p id="book" dir="auto"></p>
+<h2 id="chapter" dir="auto"></h2>
+<p>بندهای دلخواه را ویرایش کن و تغییرهای این فصل را در یک فایل دانلود کن. نشان‌های پیوند و تأکید را نگه دار. این فایل به‌تنهایی پروژه را تغییر نمی‌دهد. فایل‌ها حاوی متن کتاب‌اند؛ آن‌ها را خصوصی نگه دار.</p>
+<noscript>برای کار با این صفحه، مرورگر باید اجرای اسکریپت محلی را اجازه بدهد.</noscript>
+</header>
+<label for="paragraph">انتخاب بند</label>
+<select id="paragraph" disabled></select>
+<div class="content">
+<section>
+<h2 class="field-title">متن مبنا</h2>
+<p id="source" lang="en" dir="auto"></p>
+</section>
+<section>
+<h2 class="field-title"><label for="draft">متن فارسی</label></h2>
+<textarea id="draft" lang="fa" dir="rtl" disabled></textarea>
+</section>
+</div>
+<div class="actions">
+<button type="button" id="download" disabled>دانلود تغییرهای فصل</button>
+<button type="button" id="discard" disabled>حذف تغییرِ این بند</button>
+</div>
+<p id="status" role="status"></p>
+</main>
+<script id="snapshot" type="application/json">__SNAPSHOT__</script>
+<script>__SCRIPT__</script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 mod commands;
+mod local_preview;
 
 pub fn run() {
     tauri::Builder::default()
@@ -28,6 +29,8 @@ pub fn run() {
             commands::get_progress,
             commands::get_translated_chapter,
             commands::apply_manual_edit,
+            commands::apply_chapter_revisions,
+            commands::apply_chapter_title_revision,
             commands::get_pilot_audit,
             commands::get_pilot_review_summary,
             commands::record_pilot_review,
@@ -35,6 +38,9 @@ pub fn run() {
             commands::get_literary_review,
             commands::accept_literary_review_revision,
             commands::export_project,
+            commands::save_local_book_preview,
+            commands::save_local_chapter_editor,
+            commands::apply_local_editor_packet,
             commands::project_history,
         ])
         .run(tauri::generate_context!())

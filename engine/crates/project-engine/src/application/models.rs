@@ -53,6 +53,10 @@ pub struct SourceRecord {
 pub struct AnalysisRecord {
     /// Source fingerprint the deterministic analysis was computed from.
     pub source_fingerprint: String,
+    /// Stable root of chapter/paragraph identity; older records recover it
+    /// from their matching deterministic analysis artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manuscript_id: Option<String>,
     pub schema_version: u32,
     pub analyzer: String,
     pub analyzed_at: DateTime<Utc>,
@@ -334,10 +338,12 @@ pub struct TranslatedChapter {
     /// Real source heading block when the document format exposes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_source_block_id: Option<String>,
-    /// Provider-reviewed translation of a real source heading. Synthetic
-    /// chapter labels deliberately leave this empty.
+    /// Translated or manually revised display title; the source title and
+    /// chapter identifier still own checkpoint naming and source identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translated_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub title_revisions: Vec<ChapterTitleRevision>,
     pub paragraphs: Vec<TranslatedParagraph>,
     /// Set true after any manual edit so the editor/quality layer knows the
     /// stored quality evaluation is stale.
@@ -356,6 +362,15 @@ pub struct TranslatedParagraph {
     /// `provider` or `manual`.
     pub origin: String,
     pub revisions: Vec<TranslationRevision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChapterTitleRevision {
+    pub revision_id: String,
+    pub previous: String,
+    pub new: String,
+    pub reviewer: Option<String>,
+    pub timestamp: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -471,6 +486,11 @@ pub enum ProjectEvent {
         chapters: usize,
     },
     ManualEdit {
+        project_id: String,
+        chapter_index: usize,
+        revision_id: String,
+    },
+    ManualChapterTitleEdit {
         project_id: String,
         chapter_index: usize,
         revision_id: String,

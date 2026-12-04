@@ -9,19 +9,20 @@
 use super::analysis::{load_deterministic_artifact, load_manuscript};
 use super::error::ApplicationError;
 use super::models::{
-    content_fingerprint, ProjectEvent, ProjectEventSink, TranslatedChapter, TranslatedParagraph,
-    TranslationProgress, TranslationRevision, TranslationState,
+    content_fingerprint, ChapterTitleRevision, ProjectEvent, ProjectEventSink, TranslatedChapter,
+    TranslatedParagraph, TranslationProgress, TranslationRevision, TranslationState,
 };
 use super::project::{emit_and_history, ProjectLayout};
 use super::review::load_canon;
 use chrono::Utc;
-use document_engine::{Chapter as ManuscriptChapter, DocumentFormat};
+use document_engine::{Chapter as ManuscriptChapter, DocumentFormat, SourceLocation};
 use human_review_workflow::ReviewKind;
 use literary_intelligence_engine::{
     build_chapter_context_packet_with_semantic, ChapterContextPacketInput, NeighborContext,
 };
 use memory_engine::{ContextPacketConfig, SemanticSidecar, TranslationMemory};
 use quality_engine::{evaluate_translation, TerminologyRule};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -441,6 +442,34 @@ fn join_translated(paragraphs: &[TranslatedParagraph]) -> String {
         .join("\n\n")
 }
 
+fn is_bookforge_block(location: &SourceLocation) -> bool {
+    location.format == DocumentFormat::Epub && location.block_id.is_some()
+}
+
+fn epub_book_ir_text<'a>(
+    location: &SourceLocation,
+    original: &str,
+    translated: &'a str,
+    chapter_index: usize,
+) -> Result<Cow<'a, str>, ApplicationError> {
+    if !is_bookforge_block(location) {
+        return Ok(Cow::Borrowed(translated));
+    }
+    document_engine::visible_epub_publication_text(original, translated).ok_or_else(|| {
+        ApplicationError::ExportUnavailable(format!(
+            "chapter {} has conflicting EPUB inline markers; restore the source markers before publishing",
+            chapter_index + 1
+        ))
+    })
+}
+
+fn missing_book_ir_epub_provenance(chapter_index: usize) -> ApplicationError {
+    ApplicationError::ExportUnavailable(format!(
+        "chapter {} lacks EPUB block provenance; resume or retranslate it before publishing",
+        chapter_index + 1
+    ))
+}
+
 /// Rebuild the imported manuscript with the persisted translated text while
 /// retaining parser-owned structure whenever the chapter artifact still has
 /// an exact paragraph-ID mapping.
@@ -474,10 +503,22 @@ fn translated_manuscript_for_book_ir(
             )));
         }
 
-        chapter.title = artifact
-            .translated_title
-            .clone()
-            .unwrap_or_else(|| chapter.title.clone());
+        let visible_title = epub_book_ir_text(
+            &chapter.source,
+            &chapter.title,
+            artifact
+                .translated_title
+                .as_deref()
+                .unwrap_or(&chapter.title),
+            chapter.index,
+        )?;
+        if matches!(visible_title, Cow::Owned(_))
+            && artifact.translated_title.is_some()
+            && artifact.title_source_block_id != chapter.source.block_id
+        {
+            return Err(missing_book_ir_epub_provenance(chapter.index));
+        }
+        chapter.title = visible_title.into_owned();
 
         let source_paragraph_count = chapter
             .scenes
@@ -496,12 +537,23 @@ fn translated_manuscript_for_book_ir(
                 .scenes
                 .iter()
                 .flat_map(|scene| &scene.paragraphs)
-                .all(|paragraph| by_id.contains_key(paragraph.id.as_str()));
+                .all(|paragraph| {
+                    by_id.get(paragraph.id.as_str()).is_some_and(|saved| {
+                        !is_bookforge_block(&paragraph.source)
+                            || saved.source_block_id == paragraph.source.block_id
+                    })
+                });
 
         if exact_mapping {
             for scene in &mut chapter.scenes {
                 for paragraph in &mut scene.paragraphs {
-                    paragraph.original_text = by_id[paragraph.id.as_str()].translated.clone();
+                    paragraph.original_text = epub_book_ir_text(
+                        &paragraph.source,
+                        &paragraph.original_text,
+                        &by_id[paragraph.id.as_str()].translated,
+                        chapter.index,
+                    )?
+                    .into_owned();
                 }
                 scene.text = scene
                     .paragraphs
@@ -517,7 +569,28 @@ fn translated_manuscript_for_book_ir(
                 .collect::<Vec<_>>()
                 .join("\n\n***\n\n");
         } else {
+            let paragraphs = chapter.scenes.iter().flat_map(|scene| &scene.paragraphs);
+            let mut epub_location = is_bookforge_block(&chapter.source).then_some(&chapter.source);
+            for paragraph in paragraphs {
+                if is_bookforge_block(&paragraph.source) {
+                    epub_location = Some(&paragraph.source);
+                }
+                if matches!(
+                    epub_book_ir_text(
+                        &paragraph.source,
+                        &paragraph.original_text,
+                        &paragraph.original_text,
+                        chapter.index,
+                    )?,
+                    Cow::Owned(_)
+                ) {
+                    return Err(missing_book_ir_epub_provenance(chapter.index));
+                }
+            }
             chapter.content = join_translated(&artifact.paragraphs);
+            if let Some(location) = epub_location {
+                epub_book_ir_text(location, "", &chapter.content, chapter.index)?;
+            }
             chapter.scenes.clear();
         }
     }
@@ -876,6 +949,7 @@ pub fn run_translation(
             style_profile: style_profile.id().to_string(),
             title_source_block_id: chapter.source.block_id.clone(),
             translated_title,
+            title_revisions: Vec::new(),
             paragraphs: align_paragraphs(chapter, &output.quality_review),
             quality_stale: false,
         };
@@ -1063,9 +1137,129 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     paragraph_id: &str,
     new_text: &str,
     reviewer: Option<&str>,
-    expected_text: Option<&str>,
+    expected_baseline: Option<(&str, usize)>,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<TranslationRevision, ApplicationError> {
+    let drafts = [ManualTranslationDraft {
+        paragraph_id,
+        new_text,
+        reviewer,
+        expected_baseline,
+    }];
+    let mut commit =
+        apply_manual_translation_edits_with_expected(layout, chapter_index, &drafts, sink)?;
+    if !commit.plain_text_refreshed {
+        return Err(ApplicationError::PersistenceFailure(
+            "the project saved the chapter revision, but could not refresh its plain-text copy; reopen the chapter before retrying".into(),
+        ));
+    }
+    commit
+        .revisions
+        .pop()
+        .ok_or_else(|| ApplicationError::Internal("manual edit produced no revision".into()))
+}
+
+/// The caller already owns the project's manual-edit lock.
+pub(super) fn apply_chapter_title(
+    layout: &ProjectLayout,
+    input: &super::service::CheckedChapterTitle,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<usize, ApplicationError> {
+    let manifest = super::project::load_manifest(layout)?;
+    if manifest.project_id != input.project_id {
+        return Err(ApplicationError::EditConflict);
+    }
+    let manuscript = load_manuscript(layout)?;
+    let chapter = manuscript
+        .chapters
+        .get(input.chapter_index)
+        .filter(|chapter| chapter.id == input.chapter_id)
+        .ok_or(ApplicationError::EditConflict)?;
+    let stem = chapter_stem(&chapter.title, chapter.index);
+    let mut artifact =
+        load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
+    if artifact.chapter_index != input.chapter_index
+        || artifact.chapter_id != input.chapter_id
+        || artifact.source_fingerprint != input.source_fingerprint
+        || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes())
+        || artifact.context_fingerprint != input.context_fingerprint
+        || artifact.translation_plan_fingerprint != input.translation_plan_fingerprint
+        || artifact.title_revisions.len() != input.expected_revision_count
+    {
+        return Err(ApplicationError::EditConflict);
+    }
+    let previous = artifact
+        .translated_title
+        .as_deref()
+        .unwrap_or(&artifact.title);
+    if previous != input.expected_title {
+        return Err(ApplicationError::EditConflict);
+    }
+    if previous == input.new_title {
+        return Err(ApplicationError::InvalidProject(
+            "the chapter title has not changed".into(),
+        ));
+    }
+    // Source-aware EPUB changes may only target its real source heading,
+    // with the exact existing marker tree still present.
+    if chapter.source.format == DocumentFormat::Epub
+        && (chapter.source.block_id.is_none()
+            || chapter.source.block_id != artifact.title_source_block_id
+            || !document_engine::preserves_epub_paragraph_markers(&chapter.title, &input.new_title))
+    {
+        return Err(ApplicationError::EditStructureConflict);
+    }
+    let revision_id = content_fingerprint(
+        format!(
+            "chapter-title\0{}\0{}\0{}\0{}",
+            chapter.id, input.expected_revision_count, previous, input.new_title
+        )
+        .as_bytes(),
+    );
+    artifact.title_revisions.push(ChapterTitleRevision {
+        revision_id: revision_id.clone(),
+        previous: previous.to_owned(),
+        new: input.new_title.clone(),
+        reviewer: input.reviewer.clone(),
+        timestamp: Utc::now(),
+    });
+    artifact.translated_title = Some(input.new_title.clone());
+    artifact.quality_stale = true;
+    write_chapter_artifact(layout, &artifact, &stem)?;
+    emit_and_history(
+        layout,
+        &manifest.project_id,
+        sink,
+        None,
+        ProjectEvent::ManualChapterTitleEdit {
+            project_id: manifest.project_id.clone(),
+            chapter_index: input.chapter_index,
+            revision_id,
+        },
+    );
+    Ok(artifact.title_revisions.len())
+}
+
+pub(super) struct ManualTranslationDraft<'a> {
+    pub paragraph_id: &'a str,
+    pub new_text: &'a str,
+    pub reviewer: Option<&'a str>,
+    pub expected_baseline: Option<(&'a str, usize)>,
+}
+
+/// Simulate the edits in memory; no chapter write or history event is emitted
+/// unless every paragraph passes the existing stale-text and structure checks.
+pub(super) fn apply_manual_translation_edits_with_expected(
+    layout: &ProjectLayout,
+    chapter_index: usize,
+    drafts: &[ManualTranslationDraft<'_>],
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::book_editor::OfflineBookEditCommit, ApplicationError> {
+    if drafts.is_empty() {
+        return Err(ApplicationError::Internal(
+            "no manual edits requested".into(),
+        ));
+    }
     let manifest = super::project::load_manifest(layout)?;
     let project_id = manifest.project_id.clone();
     let manuscript = load_manuscript(layout)?;
@@ -1077,6 +1271,53 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     let mut artifact =
         load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)?;
 
+    let mut revisions = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        revisions.push(prepare_manual_revision(
+            chapter,
+            &mut artifact,
+            chapter_index,
+            draft,
+        )?);
+    }
+    artifact.quality_stale = true;
+    write_chapter_artifact(layout, &artifact, &stem)?;
+    let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
+    let mirror_result = super::project::atomic_write_bytes(
+        &txt_path,
+        join_translated(&artifact.paragraphs).as_bytes(),
+    );
+    for revision in &revisions {
+        emit_and_history(
+            layout,
+            &project_id,
+            sink,
+            None,
+            ProjectEvent::ManualEdit {
+                project_id: project_id.clone(),
+                chapter_index,
+                revision_id: revision.revision_id.clone(),
+            },
+        );
+    }
+    Ok(super::book_editor::OfflineBookEditCommit {
+        revisions,
+        plain_text_refreshed: mirror_result.is_ok(),
+    })
+}
+
+fn prepare_manual_revision(
+    chapter: &ManuscriptChapter,
+    artifact: &mut TranslatedChapter,
+    chapter_index: usize,
+    draft: &ManualTranslationDraft<'_>,
+) -> Result<TranslationRevision, ApplicationError> {
+    let ManualTranslationDraft {
+        paragraph_id,
+        new_text,
+        reviewer,
+        expected_baseline,
+    } = *draft;
     let index = artifact
         .paragraphs
         .iter()
@@ -1088,8 +1329,25 @@ pub(super) fn apply_manual_translation_edit_with_expected(
             ))
         })?;
     let paragraph = &mut artifact.paragraphs[index];
-    if expected_text.is_some_and(|expected| paragraph.translated != expected) {
+    if expected_baseline.is_some_and(|(text, count)| {
+        paragraph.translated != text || paragraph.revisions.len() != count
+    }) {
         return Err(ApplicationError::EditConflict);
+    }
+    if chapter.source.format == DocumentFormat::Epub {
+        let source = chapter
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.paragraphs)
+            .find(|source| source.id == paragraph_id)
+            .filter(|source| {
+                source.source.block_id.is_some()
+                    && source.source.block_id == paragraph.source_block_id
+            })
+            .ok_or(ApplicationError::EditStructureConflict)?;
+        if !document_engine::preserves_epub_paragraph_markers(&source.original_text, new_text) {
+            return Err(ApplicationError::EditStructureConflict);
+        }
     }
     let previous = paragraph.translated.clone();
     if previous == new_text {
@@ -1111,26 +1369,6 @@ pub(super) fn apply_manual_translation_edit_with_expected(
     paragraph.translated = new_text.to_string();
     paragraph.origin = "manual".to_string();
     paragraph.revisions.push(revision.clone());
-    artifact.quality_stale = true;
-
-    write_chapter_artifact(layout, &artifact, &stem)?;
-    let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
-    super::project::atomic_write_bytes(
-        &txt_path,
-        join_translated(&artifact.paragraphs).as_bytes(),
-    )?;
-
-    emit_and_history(
-        layout,
-        &project_id,
-        sink,
-        None,
-        ProjectEvent::ManualEdit {
-            project_id: project_id.clone(),
-            chapter_index,
-            revision_id: revision.revision_id.clone(),
-        },
-    );
     Ok(revision)
 }
 
@@ -1208,7 +1446,7 @@ fn validate_export_readiness(
     Ok(())
 }
 
-fn load_publication_manuscript(
+pub(super) fn load_publication_manuscript(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
 ) -> Result<document_engine::Manuscript, ApplicationError> {
@@ -1222,18 +1460,50 @@ fn load_publication_manuscript(
     Ok(manuscript)
 }
 
-pub fn render_book_preview_html(layout: &ProjectLayout) -> Result<String, ApplicationError> {
+pub fn render_book_preview_html(
+    layout: &ProjectLayout,
+    profile: Option<document_engine::BookPrintProfile>,
+) -> Result<String, ApplicationError> {
+    render_book_preview_html_with_chapter_layout(
+        layout,
+        profile,
+        document_engine::BookChapterLayout::Continuous,
+    )
+}
+
+pub fn render_book_preview_html_with_chapter_layout(
+    layout: &ProjectLayout,
+    profile: Option<document_engine::BookPrintProfile>,
+    chapter_layout: document_engine::BookChapterLayout,
+) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
-    document_engine::render_persian_book_html(&book).map_err(|error| {
-        ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
-    })
+    document_engine::render_persian_book_html_with_chapter_layout(&book, profile, chapter_layout)
+        .map_err(|error| {
+            ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
+        })
 }
 
 pub fn export_translation_as(
     layout: &ProjectLayout,
     format: &str,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::models::ExportRecord, ApplicationError> {
+    export_publication(layout, format, false, sink)
+}
+
+pub(crate) fn export_translation_with_word_contents(
+    layout: &ProjectLayout,
+    sink: &mut dyn ProjectEventSink,
+) -> Result<super::models::ExportRecord, ApplicationError> {
+    export_publication(layout, "docx", true, sink)
+}
+
+fn export_publication(
+    layout: &ProjectLayout,
+    format: &str,
+    with_word_contents: bool,
     sink: &mut dyn ProjectEventSink,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
@@ -1252,7 +1522,7 @@ pub fn export_translation_as(
 
     let normalized = format.trim().to_ascii_lowercase();
     let record = match normalized.as_str() {
-        "docx" => export_docx(layout, &manifest, &manuscript)?,
+        "docx" => export_docx(layout, &manifest, &manuscript, with_word_contents)?,
         "epub" => export_epub(layout, &manifest, &manuscript)?,
         other => {
             return Err(ApplicationError::ExportUnavailable(format!(
@@ -1305,15 +1575,26 @@ fn export_docx(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
+    with_contents: bool,
 ) -> Result<super::models::ExportRecord, ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, &manifest.name)?;
-    let path = layout.export_dir.join("manuscript.docx");
-    document_engine::export_book_ir_persian_docx(&path, &book).map_err(|error| {
+    let relative_path = if with_contents {
+        "manuscript-with-contents.docx"
+    } else {
+        "manuscript.docx"
+    };
+    let path = layout.export_dir.join(relative_path);
+    let result = if with_contents {
+        document_engine::export_book_ir_persian_docx_with_contents(&path, &book)
+    } else {
+        document_engine::export_book_ir_persian_docx(&path, &book)
+    };
+    result.map_err(|error| {
         ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
     })?;
     Ok(super::models::ExportRecord {
         format: "docx".to_string(),
-        relative_path: "manuscript.docx".to_string(),
+        relative_path: relative_path.to_string(),
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
     })
@@ -1335,6 +1616,7 @@ fn export_epub(
     }
 
     let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut revised_headings = Vec::new();
     for chapter in &manuscript.chapters {
         let stem = chapter_stem(&chapter.title, chapter.index);
         let artifact = load_chapter_artifact(layout, &stem)?.ok_or_else(|| {
@@ -1360,6 +1642,9 @@ fn export_epub(
                 .entry(block_id.clone())
                 .or_default()
                 .push(translated_title.clone());
+            if !artifact.title_revisions.is_empty() {
+                revised_headings.push(block_id.clone());
+            }
         }
         for source_paragraph in chapter
             .scenes
@@ -1403,11 +1688,12 @@ fn export_epub(
         .collect::<Vec<_>>();
     let source_path = layout.root.join(&source.stored_relative_path);
     let output = layout.export_dir.join("manuscript.epub");
-    document_engine::export_translated_epub(
+    document_engine::export_translated_epub_with_chapter_labels(
         &source_path,
         &output,
         &manifest.target_language,
         &translations,
+        &revised_headings,
     )
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("EPUB round-trip export failed: {error}"))
@@ -1498,6 +1784,7 @@ mod phase22_provider_tests {
             style_profile: "literary".to_string(),
             title_source_block_id: None,
             translated_title: Some("فصل یک".to_string()),
+            title_revisions: Vec::new(),
             paragraphs,
             quality_stale: false,
         }
@@ -1566,6 +1853,42 @@ mod phase22_provider_tests {
             run.text == "https://OpenAI.com"
                 && run.protection == RunProtection::Protected(ProtectedKind::Url)
         }));
+    }
+
+    #[test]
+    fn marked_epub_cannot_publish_with_bad_tokens_or_lost_provenance() {
+        let mut manuscript = structured_manuscript();
+        let chapter = &mut manuscript.chapters[0];
+        let paragraph = &mut chapter.scenes[0].paragraphs[0];
+        paragraph.source.format = DocumentFormat::Epub;
+        paragraph.source.block_id = Some("epub-paragraph".to_owned());
+        paragraph.original_text = "A <m1>source emphasis</m1>.".to_owned();
+
+        let mut artifacts = vec![artifact(vec![TranslatedParagraph {
+            paragraph_id: paragraph.id.clone(),
+            source: paragraph.original_text.clone(),
+            source_block_id: paragraph.source.block_id.clone(),
+            translated: "متن بدون نشانگر.".to_owned(),
+            origin: "provider".to_owned(),
+            revisions: Vec::new(),
+        }])];
+        let project_book = |artifacts: &[TranslatedChapter]| {
+            translated_manuscript_for_book_ir(&manuscript, artifacts, "کتاب")
+        };
+        assert!(project_book(&artifacts)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting EPUB inline markers"));
+        artifacts[0].paragraphs[0].translated = "متن <m1>تأکیدی</m1>.".to_owned();
+        assert_eq!(
+            project_book(&artifacts).unwrap().chapters[0].content,
+            "متن تأکیدی."
+        );
+        artifacts[0].paragraphs[0].source_block_id = None;
+        assert!(project_book(&artifacts)
+            .unwrap_err()
+            .to_string()
+            .contains("lacks EPUB block provenance"));
     }
 
     #[test]

@@ -6,6 +6,9 @@
 //! future Tauri backend) are safe as long as they respect project locking.
 
 use super::analysis::{analyze_book, run_advanced_analysis, AdvancedAnalysisSettings};
+use super::book_editor::{
+    self, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle, OfflineBookEditCommit,
+};
 use super::error::{ApplicationError, ApplicationErrorPayload};
 use super::literary_review as literary_review_ops;
 use super::models::{
@@ -35,13 +38,130 @@ pub struct Project {
     pub layout: ProjectLayout,
 }
 
-/// A manual edit based on the exact text rendered by an editor.
+/// A manual edit based on the text and revision history rendered by an editor.
 pub struct CheckedManualEdit<'a> {
     pub chapter_index: usize,
     pub paragraph_id: &'a str,
     pub expected_text: &'a str,
+    pub expected_revision_count: usize,
     pub new_text: &'a str,
     pub reviewer: Option<&'a str>,
+}
+
+/// Direct chapter save from the current desktop chapter snapshot.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterRevision {
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub chapter_id: String,
+    pub source_fingerprint: String,
+    pub context_fingerprint: String,
+    pub translation_plan_fingerprint: String,
+    pub reviewer: Option<String>,
+    pub edits: Vec<CheckedChapterParagraph>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterParagraph {
+    pub paragraph_id: String,
+    pub expected_text: String,
+    pub expected_revision_count: usize,
+    pub new_text: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckedChapterTitle {
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub chapter_id: String,
+    pub source_fingerprint: String,
+    pub context_fingerprint: String,
+    pub translation_plan_fingerprint: String,
+    pub expected_title: String,
+    pub expected_revision_count: usize,
+    pub new_title: String,
+    pub reviewer: Option<String>,
+}
+
+impl CheckedChapterTitle {
+    fn validate(&self) -> Result<(), ApplicationError> {
+        if self.new_title.len() > 2 * 1024
+            || self.expected_title.len() > 8 * 1024
+            || !book_editor::valid_publication_text(&self.new_title)
+            || self.new_title.chars().any(char::is_control)
+            || [
+                &self.project_id,
+                &self.chapter_id,
+                &self.source_fingerprint,
+                &self.context_fingerprint,
+                &self.translation_plan_fingerprint,
+            ]
+            .iter()
+            .any(|field| field.len() > 256)
+            || self
+                .reviewer
+                .as_ref()
+                .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err(ApplicationError::InvalidProject(
+                "a title edit must be a nonempty single line of at most 2 KiB with a valid snapshot".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl CheckedChapterRevision {
+    fn validate(&self) -> Result<(), ApplicationError> {
+        const MAX_DRAFT_BYTES: usize = 2 * 1024 * 1024;
+        const MAX_PARAGRAPH_BYTES: usize = 256 * 1024;
+        let invalid = || {
+            ApplicationError::InvalidProject(
+                "save between 1 and 64 unique, nonempty paragraphs; each is limited to 256 KiB and the whole request to 2 MiB".into(),
+            )
+        };
+        if self.edits.is_empty()
+            || self.edits.len() > 64
+            || self.project_id.is_empty()
+            || self.chapter_id.is_empty()
+            || [
+                &self.project_id,
+                &self.chapter_id,
+                &self.source_fingerprint,
+                &self.context_fingerprint,
+                &self.translation_plan_fingerprint,
+            ]
+            .iter()
+            .any(|field| field.len() > 256)
+            || self
+                .reviewer
+                .as_ref()
+                .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err(invalid());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut total = 0usize;
+        for edit in &self.edits {
+            let bytes = edit.new_text.len();
+            if edit.paragraph_id.is_empty()
+                || edit.paragraph_id.len() > 256
+                || !ids.insert(&edit.paragraph_id)
+                || edit.expected_text.len() > MAX_PARAGRAPH_BYTES
+                || !book_editor::valid_publication_text(&edit.new_text)
+            {
+                return Err(invalid());
+            }
+            total += bytes + edit.expected_text.len();
+            if total > MAX_DRAFT_BYTES {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Sink that writes every event to project history and forwards to the
@@ -570,19 +690,205 @@ impl ApplicationService {
                 edit.paragraph_id,
                 edit.new_text,
                 edit.reviewer,
-                Some(edit.expected_text),
+                Some((edit.expected_text, edit.expected_revision_count)),
                 sink,
             )
         })
     }
 
-    fn with_manual_edit_lock(
+    /// Validate the chapter snapshot and all changed paragraphs under one lock.
+    /// Supports completed translation checkpoints, even when other chapters
+    /// have not yet been translated.
+    pub fn apply_checked_chapter_revision(
+        &self,
+        project: &Project,
+        input: &CheckedChapterRevision,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        input.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != input.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                translation_ops::get_translated_chapter(&project.layout, input.chapter_index)?;
+            if chapter.chapter_index != input.chapter_index
+                || chapter.chapter_id != input.chapter_id
+                || chapter.source_fingerprint != input.source_fingerprint
+                || chapter.context_fingerprint != input.context_fingerprint
+                || chapter.translation_plan_fingerprint != input.translation_plan_fingerprint
+            {
+                return Err(ApplicationError::EditConflict);
+            }
+            let drafts = input
+                .edits
+                .iter()
+                .map(|edit| translation_ops::ManualTranslationDraft {
+                    paragraph_id: &edit.paragraph_id,
+                    new_text: &edit.new_text,
+                    reviewer: input.reviewer.as_deref(),
+                    expected_baseline: Some((&edit.expected_text, edit.expected_revision_count)),
+                })
+                .collect::<Vec<_>>();
+            translation_ops::apply_manual_translation_edits_with_expected(
+                &project.layout,
+                input.chapter_index,
+                &drafts,
+                sink,
+            )
+        })
+    }
+
+    /// Save a published display title without renaming any source checkpoint.
+    pub fn apply_checked_chapter_title(
+        &self,
+        project: &Project,
+        input: &CheckedChapterTitle,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<usize, ApplicationError> {
+        input.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            translation_ops::apply_chapter_title(&project.layout, input, sink)
+        })
+    }
+
+    /// Capture one translated chapter without modifying canon or history.
+    pub fn offline_book_editor_chapter(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<BookEditorChapter, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "offline-book-editor")?;
+        let manifest = load_manifest(&project.layout)?;
+        let chapter = book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+        book_editor::snapshot(&manifest, chapter)
+    }
+
+    /// Return the same private standalone editor for desktop and CLI callers.
+    pub fn render_offline_book_editor_html(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<String, ApplicationError> {
+        let snapshot = self.offline_book_editor_chapter(project, chapter_index)?;
+        super::offline_editor_html::render(&snapshot)
+    }
+
+    /// Apply a locally selected file through the canonical checked save.
+    /// The receipt carries only counts and freshness, never manuscript text.
+    pub fn apply_offline_book_edit_file(
+        &self,
+        project: &Project,
+        path: &std::path::Path,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::OfflineEditorImport, ApplicationError> {
+        use super::offline_editor_html::{read_edit_packet, EditPacket};
+        let bundle = match read_edit_packet(path)? {
+            EditPacket::Paragraph(edit) => {
+                edit.validate()?;
+                OfflineBookEditBundle {
+                    version: 2,
+                    project_id: edit.project_id,
+                    chapter_index: edit.chapter_index,
+                    edits: vec![super::OfflineParagraphEdit {
+                        paragraph_id: edit.paragraph_id,
+                        basis: edit.basis,
+                        new_text: edit.new_text,
+                    }],
+                }
+            }
+            EditPacket::Chapter(bundle) => bundle,
+        };
+        let saved = self.apply_offline_book_edit_bundle(project, &bundle, sink)?;
+        Ok(super::OfflineEditorImport {
+            chapter_index: bundle.chapter_index,
+            saved_paragraphs: saved.revisions.len(),
+            plain_text_refreshed: saved.plain_text_refreshed,
+        })
+    }
+
+    /// Apply one explicitly imported browser draft under the existing edit lock.
+    pub fn apply_offline_book_edit(
+        &self,
+        project: &Project,
+        edit: &OfflineBookEdit,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<TranslationRevision, ApplicationError> {
+        edit.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != edit.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                book_editor::read_chapter(&project.layout, &manifest, edit.chapter_index)?;
+            let paragraph = chapter
+                .paragraphs
+                .iter()
+                .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
+                .ok_or(ApplicationError::EditConflict)?;
+            if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
+                return Err(ApplicationError::EditConflict);
+            }
+            // The new base and write are both inside the same project lock.
+            translation_ops::apply_manual_translation_edit(
+                &project.layout,
+                edit.chapter_index,
+                &edit.paragraph_id,
+                &edit.new_text,
+                None,
+                sink,
+            )
+        })
+    }
+
+    /// Validate every draft before writing the chapter's canonical revision once.
+    pub fn apply_offline_book_edit_bundle(
+        &self,
+        project: &Project,
+        bundle: &OfflineBookEditBundle,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+        bundle.validate()?;
+        Self::with_manual_edit_lock(project, sink, |sink| {
+            let manifest = load_manifest(&project.layout)?;
+            if manifest.project_id != bundle.project_id {
+                return Err(ApplicationError::EditConflict);
+            }
+            let chapter =
+                book_editor::read_chapter(&project.layout, &manifest, bundle.chapter_index)?;
+            let mut drafts = Vec::with_capacity(bundle.edits.len());
+            for edit in &bundle.edits {
+                let paragraph = chapter
+                    .paragraphs
+                    .iter()
+                    .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
+                    .ok_or(ApplicationError::EditConflict)?;
+                if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
+                    return Err(ApplicationError::EditConflict);
+                }
+                drafts.push(translation_ops::ManualTranslationDraft {
+                    paragraph_id: &edit.paragraph_id,
+                    new_text: &edit.new_text,
+                    reviewer: None,
+                    expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
+                });
+            }
+            translation_ops::apply_manual_translation_edits_with_expected(
+                &project.layout,
+                bundle.chapter_index,
+                &drafts,
+                sink,
+            )
+        })
+    }
+
+    fn with_manual_edit_lock<T>(
         project: &Project,
         sink: &mut dyn ProjectEventSink,
-        operation: impl FnOnce(
-            &mut dyn ProjectEventSink,
-        ) -> Result<TranslationRevision, ApplicationError>,
-    ) -> Result<TranslationRevision, ApplicationError> {
+        operation: impl FnOnce(&mut dyn ProjectEventSink) -> Result<T, ApplicationError>,
+    ) -> Result<T, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "manual-edit")?;
         let manifest = load_manifest(&project.layout)?;
         let mut sink = HistoryForwardingSink {
@@ -595,8 +901,34 @@ impl ApplicationService {
     /// Render a plan-validated local preview from persisted translated chapters.
     /// This does not publish an artifact or append to project export history.
     pub fn render_book_preview_html(&self, project: &Project) -> Result<String, ApplicationError> {
+        self.render_book_preview_html_with_profile(project, None)
+    }
+
+    /// The optional paper profile changes only print CSS in the local preview.
+    pub fn render_book_preview_html_with_profile(
+        &self,
+        project: &Project,
+        profile: Option<super::BookPrintProfile>,
+    ) -> Result<String, ApplicationError> {
+        self.render_book_preview_html_with_chapter_layout(
+            project,
+            profile,
+            super::BookChapterLayout::Continuous,
+        )
+    }
+
+    pub fn render_book_preview_html_with_chapter_layout(
+        &self,
+        project: &Project,
+        profile: Option<super::BookPrintProfile>,
+        chapter_layout: super::BookChapterLayout,
+    ) -> Result<String, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "preview-html")?;
-        translation_ops::render_book_preview_html(&project.layout)
+        translation_ops::render_book_preview_html_with_chapter_layout(
+            &project.layout,
+            profile,
+            chapter_layout,
+        )
     }
 
     pub fn export_project(
@@ -613,6 +945,25 @@ impl ApplicationService {
         format: &str,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<super::models::ExportRecord, ApplicationError> {
+        self.export_publication(project, format, false, sink)
+    }
+
+    /// The optional Word contents export does not replace the plain DOCX.
+    pub fn export_project_with_word_contents(
+        &self,
+        project: &Project,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::models::ExportRecord, ApplicationError> {
+        self.export_publication(project, "docx", true, sink)
+    }
+
+    fn export_publication(
+        &self,
+        project: &Project,
+        format: &str,
+        with_word_contents: bool,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::models::ExportRecord, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "export")?;
         let manifest = load_manifest(&project.layout)?;
         let project_id = manifest.project_id.clone();
@@ -620,7 +971,11 @@ impl ApplicationService {
             history: HistorySink::new(&project.layout, &project_id),
             inner: sink,
         };
-        translation_ops::export_translation_as(&project.layout, format, &mut sink)
+        if with_word_contents {
+            translation_ops::export_translation_with_word_contents(&project.layout, &mut sink)
+        } else {
+            translation_ops::export_translation_as(&project.layout, format, &mut sink)
+        }
     }
 
     // ------------------------------------------------------------------

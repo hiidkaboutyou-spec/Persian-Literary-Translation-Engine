@@ -1,0 +1,121 @@
+//! Validate manual changes against the native source paragraph's EPUB markers.
+//! Keep BookForge's grammar at the document boundary.
+
+use bookforge_core::marker::{
+    is_marker_token, parse_empty_marker, parse_marker_close, parse_paired_marker_open,
+};
+use std::borrow::Cow;
+
+/// Whether the edit retains the exact link, note, and formatting anchor tree.
+/// Independent sibling markers may move with Persian sentence order. Changing
+/// their identity, multiplicity, kind, or parent is a structural edit, not prose.
+pub fn preserves_epub_paragraph_markers(source: &str, edited: &str) -> bool {
+    match (marker_tree(source), marker_tree(edited)) {
+        (Some(source), Some(edited)) => source == edited,
+        _ => false,
+    }
+}
+
+/// Project a BookForge-marked block as visible prose for plain Book IR runs.
+/// This is not EPUB reconstruction: the original marked revisions remain
+/// authoritative there. A mismatched anchored tree must not leak markers or
+/// silently lose structure in a plausible-looking cross-format publication.
+pub fn visible_epub_publication_text<'a>(source: &str, edited: &'a str) -> Option<Cow<'a, str>> {
+    let source_tree = marker_tree(source)?;
+    if source_tree != marker_tree(edited)? {
+        return None;
+    }
+    if source_tree.is_empty() {
+        return Some(Cow::Borrowed(edited));
+    }
+
+    let mut visible = String::with_capacity(edited.len());
+    for part in edited.split_inclusive('>') {
+        if let Some(start) = part.rfind('<') {
+            if is_marker_token(&part[start..]) {
+                visible.push_str(&part[..start]);
+                continue;
+            }
+        }
+        visible.push_str(part);
+    }
+    Some(Cow::Owned(visible))
+}
+
+fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
+    let mut markers = Vec::new();
+    let mut stack = Vec::new();
+    // Bound the grammar helpers to one angle-delimited candidate at a time.
+    // They never rescan the whole rest of the paragraph for every literal '<'.
+    for part in text.split_inclusive('>') {
+        let Some(start) = part.rfind('<') else {
+            continue;
+        };
+        let token = &part[start..];
+        if let Some(marker) = parse_paired_marker_open(token) {
+            markers.push((stack.last().map(|(open, _)| *open), token));
+            stack.push((token, marker.tag_name));
+        } else if parse_empty_marker(token).is_some() {
+            markers.push((stack.last().map(|(open, _)| *open), token));
+        } else if let Some(close) = parse_marker_close(token) {
+            let (_, expected) = stack.pop()?;
+            if close.tag_name != expected {
+                return None;
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    markers.sort_unstable();
+    Some(markers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cross_format_projection_only_removes_matching_transport_tokens() {
+        let source = "Read <m1>the <m2>old</m2> note</m1> <r1/>.";
+        let edited = "به <m1>یادداشتِ <m2>قدیمی</m2></m1> نگاه می‌کند<r1/>. الف < ب و <code>.";
+        assert_eq!(
+            visible_epub_publication_text(source, edited).as_deref(),
+            Some("به یادداشتِ قدیمی نگاه می‌کند. الف < ب و <code>.")
+        );
+        assert_eq!(
+            visible_epub_publication_text(source, "بازنویسی بدون نشانه‌ها"),
+            None
+        );
+        assert_eq!(
+            visible_epub_publication_text(source, "<m1>الف</m1><m2>ب</m2><r1/>"),
+            None
+        );
+        assert_eq!(
+            visible_epub_publication_text("plain prose", "الف < ب و <code>."),
+            Some(Cow::Borrowed("الف < ب و <code>."))
+        );
+        assert_eq!(
+            visible_epub_publication_text("plain prose", "متن <m2>ساختگی</m2>"),
+            None
+        );
+    }
+
+    #[test]
+    fn retained_legacy_and_short_markers_allow_prose_and_sibling_order_changes() {
+        let source = "<m id=\"em\">A<keep id=\"name\">B</keep></m> C<r1/>";
+        assert!(preserves_epub_paragraph_markers(
+            source,
+            "<r1/> پ. <m id=\"em\">الف<keep id=\"name\">ب</keep></m>"
+        ));
+        assert!(!preserves_epub_paragraph_markers(
+            source,
+            "<r1/> پ. <m id=\"em\">الف</m><keep id=\"name\">ب</keep>"
+        ));
+        assert!(!preserves_epub_paragraph_markers(
+            "<m1>B</m1>",
+            "<m1>C</m1><m1>D</m1>"
+        ));
+        assert!(preserves_epub_paragraph_markers("A < B", "الف < ب"));
+    }
+}

@@ -2,10 +2,11 @@ use character_engine::CharacterProfile;
 use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
-    ApplicationService, ArtifactState, BookPilotAudit, CheckedManualEdit, DecisionAction,
-    HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
-    PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot,
-    ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
+    ApplicationService, ArtifactState, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
+    CheckedChapterTitle, CheckedManualEdit, DecisionAction, HistoryEvent,
+    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
+    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
+    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
     TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
@@ -130,6 +131,127 @@ pub async fn pick_project_folder(app: AppHandle) -> CommandResult<Option<String>
             .map_err(|error| internal(format!("selected folder is not a local path: {error}"))),
         None => Ok(None),
     }
+}
+
+/// Preview layouts chosen by the local desktop workflow.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewProfile {
+    BrowserDefault,
+    CompactPaperback,
+    LargeReading,
+}
+
+#[tauri::command]
+pub async fn save_local_book_preview(
+    app: AppHandle,
+    project_root: String,
+    profile: LocalPreviewProfile,
+) -> CommandResult<bool> {
+    let renderer_profile = match profile {
+        LocalPreviewProfile::BrowserDefault => None,
+        LocalPreviewProfile::CompactPaperback => Some(BookPrintProfile::CompactPaperback),
+        LocalPreviewProfile::LargeReading => Some(BookPrintProfile::LargeReading),
+    };
+    let html = blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.render_book_preview_html_with_profile(&project, renderer_profile)
+    })
+    .await?;
+
+    // No disk path is supplied by the frontend, and no project lock is held
+    // while the user is making a choice in the native dialog.
+    save_private_html(
+        app,
+        "Save a private local book preview",
+        "book-preview.html",
+        html,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn save_local_chapter_editor(
+    app: AppHandle,
+    project_root: String,
+    chapter_index: usize,
+) -> CommandResult<bool> {
+    let html = blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.render_offline_book_editor_html(&project, chapter_index)
+    })
+    .await?;
+    save_private_html(
+        app,
+        "Save a private offline chapter editor",
+        "chapter-editor.html",
+        html,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_local_editor_packet(
+    app: AppHandle,
+    project_root: String,
+) -> CommandResult<Option<OfflineEditorImport>> {
+    // The local path comes from this native dialog, never the webview.
+    // Selection holds no project lock; the engine rechecks the packet's
+    // canonical project and paragraph baselines immediately before saving.
+    let project = blocking(move || load_project(project_root)).await?;
+    let Some(source) = app
+        .dialog()
+        .file()
+        .set_title("Choose and apply an offline chapter edit")
+        .add_filter("Offline editor packet", &["json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = source
+        .into_path()
+        .map_err(|_| internal("The selected edit must be a local file."))?;
+    blocking(move || {
+        let mut sink = VecEventSink::new();
+        ApplicationService
+            .apply_offline_book_edit_file(&project, &path, &mut sink)
+            .map(Some)
+    })
+    .await
+}
+
+async fn save_private_html(
+    app: AppHandle,
+    title: &str,
+    file_name: &str,
+    html: String,
+) -> CommandResult<bool> {
+    let Some(destination) = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter("Private HTML", &["html"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = destination
+        .into_path()
+        .map_err(|_| internal("The selected destination must be a local file."))?;
+    blocking(move || {
+        crate::local_preview::write_new(&path, html.as_bytes()).map_err(|error| {
+            let message = match error.kind() {
+                std::io::ErrorKind::AlreadyExists => "Choose a new file name; the previous file was not overwritten.",
+                std::io::ErrorKind::PermissionDenied => "Choose a folder where the app can write a new file.",
+                std::io::ErrorKind::InvalidInput => "Choose a file name ending in .html.",
+                _ => "The file was not fully saved. Check available disk space and choose a new file name.",
+            };
+            ApplicationError::PersistenceFailure(message.to_string())
+        })
+    })
+    .await?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -392,6 +514,7 @@ pub fn apply_manual_edit(
     chapter_index: usize,
     paragraph_id: String,
     expected_text: String,
+    expected_revision_count: usize,
     new_text: String,
     reviewer: Option<String>,
 ) -> CommandResult<TranslationRevision> {
@@ -404,12 +527,50 @@ pub fn apply_manual_edit(
                 chapter_index,
                 paragraph_id: &paragraph_id,
                 expected_text: &expected_text,
+                expected_revision_count,
                 new_text: &new_text,
                 reviewer: reviewer.as_deref(),
             },
             &mut sink,
         )
         .map_err(payload)
+}
+
+#[derive(serde::Serialize)]
+pub struct ChapterSaveReceipt {
+    saved_paragraphs: usize,
+    plain_text_refreshed: bool,
+}
+
+#[tauri::command]
+pub async fn apply_chapter_revisions(
+    project_root: String,
+    input: CheckedChapterRevision,
+) -> CommandResult<ChapterSaveReceipt> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        let mut sink = VecEventSink::new();
+        let saved =
+            ApplicationService.apply_checked_chapter_revision(&project, &input, &mut sink)?;
+        Ok(ChapterSaveReceipt {
+            saved_paragraphs: saved.revisions.len(),
+            plain_text_refreshed: saved.plain_text_refreshed,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_chapter_title_revision(
+    project_root: String,
+    input: CheckedChapterTitle,
+) -> CommandResult<usize> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        let mut sink = VecEventSink::new();
+        ApplicationService.apply_checked_chapter_title(&project, &input, &mut sink)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -57,6 +57,7 @@ fn main() -> Result<(), String> {
         BookHtmlOptions {
             print_profile,
             font_profile,
+            ..BookHtmlOptions::default()
         },
     )
     .map_err(|error| format!("invalid synthetic book: {error:?}"))?;

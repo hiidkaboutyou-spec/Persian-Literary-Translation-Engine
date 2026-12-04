@@ -28,7 +28,7 @@ function harness(invoke) {
     window: { __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {} },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/app.js"), "utf8"), context);
-  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی"}] }, null, "/project/a");', context);
+  vm.runInContext('state.projectRoot = "/project/a"; renderChapter({ chapter_index: 3, title: "Test", style_profile: "literary", paragraphs: [{paragraph_id: "stable-id", source: "Original", translated: "بازبینی", revisions: [{revision_id: "older-fix"}]}] }, null, "/project/a");', context);
   vm.runInContext("$('editor-chapter-index').value = '9'", context);
   const [, input, save] = nodes.get("paragraph-editor").children[0].children;
   return { context, nodes, input, save };
@@ -52,10 +52,12 @@ test("a save is bound to the rendered chapter and the submitted text", async () 
   assert.equal(calls[0].projectRoot, "/project/a");
   assert.equal(calls[0].paragraphId, "stable-id");
   assert.equal(calls[0].expectedText, "بازبینی");
+  assert.equal(calls[0].expectedRevisionCount, 1);
   assert.equal(calls[0].newText, "ویرایش اول");
   assert.equal(disabledWhileSaving, true);
   await save.events.click();
   assert.equal(calls[1].expectedText, "ویرایش اول");
+  assert.equal(calls[1].expectedRevisionCount, 2);
   assert.equal(calls[1].newText, "ویرایش دوم");
 });
 
@@ -82,4 +84,177 @@ test("a stale edit remains in the textarea without an automatic retry", async ()
   assert.match(nodes.get("notice").textContent, /Reload/);
   await save.events.click();
   assert.equal(calls, 1);
+});
+
+
+function batchHarness(invoke) {
+  const ui = harness(invoke);
+  vm.runInContext(
+    'state.snapshot = {project_id:"project-a"}; renderChapter({chapter_index:3, chapter_id:"chapter-a", source_fingerprint:"source-a", context_fingerprint:"context-a", translation_plan_fingerprint:"plan-a", title:"Test", style_profile:"literary", paragraphs:[{paragraph_id:"first",source:"One",translated:"اول",revisions:[]},{paragraph_id:"second",source:"Two",translated:"دوم",revisions:[{}]}]}, null, "/project/a");',
+    ui.context,
+  );
+  const rows = ui.nodes.get("paragraph-editor").children.map(block => block.children.slice(1));
+  return {...ui, rows, batch: ui.nodes.get("save-chapter-revisions") };
+}
+
+test("chapter save submits captured changed rows once and preserves newer typing", async () => {
+  const calls = [];
+  let resolveSave;
+  const { rows, batch, nodes } = batchHarness((name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    if (calls.length > 1) return Promise.resolve();
+    return new Promise(resolve => { resolveSave = resolve; });
+  });
+  rows[0][0].value = "یک تازه";
+  rows[1][0].value = "دو تازه";
+  const pending = batch.events.click();
+  assert.equal(batch.disabled, true);
+  assert.equal(rows[0][1].disabled, true);
+  rows[0][0].value = "یک تازه‌تر";
+  await batch.events.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "apply_chapter_revisions");
+  assert.equal(calls[0].args.projectRoot, "/project/a");
+  assert.equal(calls[0].args.input.project_id, "project-a");
+  assert.equal(calls[0].args.input.chapter_index, 3);
+  assert.deepEqual(calls[0].args.input.edits, [
+    {paragraph_id:"first", expected_text:"اول", expected_revision_count:0, new_text:"یک تازه"},
+    {paragraph_id:"second", expected_text:"دوم", expected_revision_count:1, new_text:"دو تازه"},
+  ]);
+  resolveSave({saved_paragraphs:2, plain_text_refreshed:false});
+  await pending;
+  assert.equal(rows[0][0].value, "یک تازه‌تر");
+  assert.match(nodes.get("notice").textContent, /text copy could not refresh/i);
+  await rows[0][1].events.click();
+  assert.equal(calls[1].args.expectedText, "یک تازه");
+  assert.equal(calls[1].args.expectedRevisionCount, 1);
+});
+
+test("stale chapter save keeps every draft and requires a fresh chapter load", async () => {
+  let calls = 0;
+  const { rows, batch } = batchHarness(async () => {
+    calls++;
+    throw {code:"edit_conflict", message:"Reload the chapter before saving."};
+  });
+  rows[0][0].value = "متن اول";
+  rows[1][0].value = "متن دوم";
+  await batch.events.click();
+  assert.deepEqual(rows.map(([input]) => input.value), ["متن اول", "متن دوم"]);
+  assert.equal(batch.disabled, true);
+  await batch.events.click();
+  assert.equal(calls, 1);
+});
+
+test("finished chapter write cannot replace another project's editor or notice", async () => {
+  let complete;
+  const { rows, batch, context, nodes } = batchHarness(() => new Promise(resolve => {
+    complete = resolve;
+  }));
+  rows[0][0].value = "یک متن تازه";
+  const pending = batch.events.click();
+  vm.runInContext('state.projectRoot = "/project/b"; clearChapterEditor(); showNotice("Project B");', context);
+  complete({saved_paragraphs:1, plain_text_refreshed:true});
+  await pending;
+  assert.equal(nodes.get("notice").textContent, "Project B");
+  assert.equal(batch.disabled, true);
+});
+
+function draftModal(ui) {
+  const dialog = vm.runInContext('$("discard-editor-drafts")', ui.context);
+  let prompts = 0;
+  dialog.showModal = () => { prompts++; };
+  return {
+    respond(value) {
+      dialog.returnValue = value;
+      dialog.events.close?.();
+    },
+    count: () => prompts,
+  };
+}
+
+test("keeping drafts stops a chapter reload, including repeated clicks", async () => {
+  const calls = [];
+  const ui = batchHarness((name, args) => { calls.push({name, args}); });
+  const modal = draftModal(ui);
+  ui.rows[0][0].value = "متنِ ذخیره‌نشده";
+  const request = ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(), 1);
+  assert.equal(ui.rows[0][0].readOnly, true);
+  await ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(), 1);
+  modal.respond("keep");
+  await request;
+  assert.deepEqual(calls, []);
+  assert.equal(ui.rows[0][0].value, "متنِ ذخیره‌نشده");
+  assert.equal(ui.rows[0][0].readOnly, false);
+});
+
+test("discard authorizes only the promised reload and retains text if it fails", async () => {
+  const calls = [];
+  const ui = batchHarness(async (name, args) => { calls.push({name,args}); throw new Error("Cannot load this chapter"); });
+  const modal = draftModal(ui);
+  ui.rows[0][0].value = "پیش‌نویسِ من";
+  const request = ui.nodes.get("load-chapter").events.click();
+  assert.equal(calls.length, 0);
+  modal.respond("discard");
+  await request;
+  assert.deepEqual(calls.map(x=>x.name), ["get_translated_chapter"]);
+  assert.equal(ui.rows[0][0].value, "پیش‌نویسِ من");
+  assert.equal(ui.rows[0][0].readOnly, false);
+  assert.match(ui.nodes.get("notice").textContent, /Cannot load/);
+});
+
+test("unsaved drafts block changing the project source until discard", async () => {
+  const calls = [];
+  const ui = batchHarness((name, args) => { calls.push({name,args}); });
+  const modal = draftModal(ui);
+  vm.runInContext('state.sourcePath = "/synthetic/replacement.md";',ui.context);
+  ui.rows[1][0].value = "نشانهٔ جدید";
+  const request = ui.nodes.get("import-source").events.click();
+  assert.equal(modal.count(), 1);
+  assert.equal(calls.length, 0);
+  modal.respond("");
+  await request;
+  assert.deepEqual(calls, []);
+  assert.equal(ui.rows[1][0].value, "نشانهٔ جدید");
+});
+
+test("chapter title is saved with its own revision baseline and newer text stays typed", async () => {
+  const calls = [];
+  let finish;
+  const ui = batchHarness((name, args) => {
+    calls.push({name, args: JSON.parse(JSON.stringify(args))});
+    if (calls.length > 1) return Promise.resolve(2);
+    return new Promise(resolve => {finish = resolve;});
+  });
+  const title = ui.nodes.get("editor-chapter-title");
+  const save = ui.nodes.get("save-chapter-title");
+  title.value = "فصل نخست فارسی";
+  const pending = save.events.click();
+  assert.equal(ui.batch.disabled, true);
+  title.value = "نامِ تازه‌تر";
+  finish(1);
+  await pending;
+  assert.equal(calls[0].name,"apply_chapter_title_revision");
+  assert.equal(calls[0].args.input.expected_title,"Test");
+  assert.equal(calls[0].args.input.expected_revision_count,0);
+  assert.equal(calls[0].args.input.new_title,"فصل نخست فارسی");
+  assert.equal(title.value,"نامِ تازه‌تر");
+  await save.events.click();
+  assert.equal(calls[1].args.input.expected_title,"فصل نخست فارسی");
+  assert.equal(calls[1].args.input.expected_revision_count,1);
+});
+
+test("unsaved title alone blocks chapter navigation until confirmed", async () => {
+  const calls = [];
+  const ui = batchHarness((name,args) => {calls.push({name,args});});
+  const modal = draftModal(ui);
+  const title = ui.nodes.get("editor-chapter-title");
+  title.value = "عنوانِ ذخیره‌نشده";
+  const pending = ui.nodes.get("load-chapter").events.click();
+  assert.equal(modal.count(),1);
+  modal.respond("keep");
+  await pending;
+  assert.equal(title.value,"عنوانِ ذخیره‌نشده");
+  assert.deepEqual(calls,[]);
 });

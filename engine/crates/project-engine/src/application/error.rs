@@ -53,6 +53,10 @@ pub enum ApplicationError {
     ProviderAuthenticationFailed(String),
     #[error("This paragraph changed since you loaded it. Copy your draft if needed, then reload the chapter before saving.")]
     EditConflict,
+    #[error("This edit changes EPUB markers for links, notes, or formatting. Keep the markers and edit the prose around them.")]
+    EditStructureConflict,
+    #[error("{0}")]
+    OfflineEditorFile(String),
     #[error("review conflict: {0}")]
     ReviewConflict(String),
     #[error("review revision unavailable: {0}")]
@@ -92,7 +96,9 @@ impl ApplicationError {
             Self::ProviderNotConfigured(_) => "provider_not_configured",
             Self::ProviderAuthenticationFailed(_) => "provider_authentication_failed",
             Self::EditConflict => "edit_conflict",
+            Self::EditStructureConflict => "edit_structure_conflict",
             Self::ReviewConflict(_) => "review_conflict",
+            Self::OfflineEditorFile(_) => "offline_editor_file",
             Self::ReviewRevisionUnavailable(_) => "review_revision_unavailable",
             Self::PilotReviewUnavailable(_) => "pilot_review_unavailable",
             Self::PromotionBlocked(_) => "promotion_blocked",
@@ -120,7 +126,9 @@ impl ApplicationError {
             Self::ReviewConflict(_)
             | Self::ReviewRevisionUnavailable(_)
             | Self::PromotionBlocked(_) => RecoveryHint::ResolveReviewConflict,
-            Self::EditConflict | Self::PilotReviewUnavailable(_) => RecoveryHint::None,
+            Self::EditConflict | Self::EditStructureConflict | Self::PilotReviewUnavailable(_) => {
+                RecoveryHint::None
+            }
             Self::NoCheckpoint | Self::ResumeIncompatible(_) => RecoveryHint::ResumeExistingRun,
             Self::ProjectLocked => RecoveryHint::UnlockProject,
             Self::ProjectNotFound(_) => RecoveryHint::None,
@@ -129,7 +137,7 @@ impl ApplicationError {
             Self::TranslationAlreadyRunning => RecoveryHint::ResumeExistingRun,
             Self::ExportUnavailable(_) => RecoveryHint::None,
             Self::PersistenceFailure(_) => RecoveryHint::None,
-            Self::Internal(_) => RecoveryHint::None,
+            Self::Internal(_) | Self::OfflineEditorFile(_) => RecoveryHint::None,
         }
     }
 

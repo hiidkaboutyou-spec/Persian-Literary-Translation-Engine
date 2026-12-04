@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "kind": "synthetic",
+  "id": "compact-paperback",
+  "pages": 4,
+  "outline_minimum": 3,
+  "fonts": [
+    "Vazirmatn-NL-Regular",
+    "Vazirmatn-NL-Bold"
+  ],
+  "positive": [
+    {
+      "id": "english",
+      "page": 1,
+      "text": "English clipboard control"
+    },
+    {
+      "id": "half-space",
+      "page": 1,
+      "text": "می‌رود"
+    },
+    {
+      "id": "kasra",
+      "page": 1,
+      "text": "پایانِ"
+    },
+    {
+      "id": "combining-marks",
+      "page": 1,
+      "text": "مُحَمَّد"
+    },
+    {
+      "id": "url",
+      "page": 1,
+      "text": "https://example.com/rights-safe"
+    },
+    {
+      "id": "email",
+      "page": 1,
+      "text": "editor@example.org"
+    },
+    {
+      "id": "mixed-line",
+      "page": 1,
+      "text": "نشانی https://example.com/rights-safe و editor@example.org."
+    },
+    {
+      "id": "isbn",
+      "page": 3,
+      "text": "978-0-306-40615-7"
+    },
+    {
+      "id": "persian-year",
+      "page": 3,
+      "text": "۱۴۰۵"
+    },
+    {
+      "id": "chapter-two-edit",
+      "page": 3,
+      "text": "ویرایشِ نهایی رسید؛ نسخهٔ بازبینی می‌ماند."
+    }
+  ],
+  "negative": [
+    {
+      "id": "absent",
+      "text": "never-match-3901"
+    }
+  ]
+}

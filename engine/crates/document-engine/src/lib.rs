@@ -8,6 +8,10 @@ pub mod chapter;
 pub mod docx;
 pub mod epub;
 pub mod epub_export;
+#[cfg(feature = "bookforge-epub")]
+mod epub_markers;
+#[cfg(feature = "bookforge-epub")]
+mod epub_nav_labels;
 pub mod export;
 pub mod models;
 pub mod parser;
@@ -20,9 +24,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use book_html::{
-    render_persian_book_html, render_persian_book_html_with_options,
-    render_persian_book_html_with_print_profile, BookFontProfile, BookHtmlOptions,
-    BookPrintProfile,
+    render_persian_book_html, render_persian_book_html_with_chapter_layout,
+    render_persian_book_html_with_options, render_persian_book_html_with_print_profile,
+    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookPrintProfile,
 };
 pub use book_ir::{
     BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind,
@@ -32,12 +36,19 @@ pub use book_ir_adapter::manuscript_to_book_ir;
 pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;
 pub use epub::load_epub_file;
-pub use epub_export::{export_translated_epub, EpubBlockTranslation, EpubExportReport};
-pub use export::{export_book_ir_persian_docx, export_persian_docx};
+pub use epub_export::{
+    export_translated_epub, export_translated_epub_with_chapter_labels, EpubBlockTranslation,
+    EpubExportReport,
+};
+#[cfg(feature = "bookforge-epub")]
+pub use epub_markers::{preserves_epub_paragraph_markers, visible_epub_publication_text};
+pub use export::{
+    export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents, export_persian_docx,
+};
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,
 };
-pub use parser::{DocumentIngestor, ManuscriptParser};
+pub use parser::{legacy_document_identity, DocumentIngestor, ManuscriptParser};
 pub use pdf::load_pdf_file;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +146,17 @@ pub fn load_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
 }
 
 pub fn ingest_file(path: impl AsRef<Path>) -> Result<Manuscript, DocumentError> {
-    let path = path.as_ref();
-    let result = DocumentIngestor::default().ingest(path);
+    ingest_file_inner(path.as_ref(), None)
+}
+
+/// Read the current file but seed structural IDs from the project's saved
+/// book identity. The identity is never interpreted as a filesystem path.
+pub fn ingest_file_for_book(path: &Path, book_id: &str) -> Result<Manuscript, DocumentError> {
+    ingest_file_inner(path, Some(book_id))
+}
+
+fn ingest_file_inner(path: &Path, book_id: Option<&str>) -> Result<Manuscript, DocumentError> {
+    let result = DocumentIngestor::default().ingest_with_book_id(path, book_id);
 
     // BookForge deliberately reports hostile/decompression preflight failures as
     // InvalidInput. At this public boundary those inputs are corrupted archives,

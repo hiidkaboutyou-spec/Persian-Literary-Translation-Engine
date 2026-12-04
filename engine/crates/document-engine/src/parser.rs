@@ -75,14 +75,21 @@ impl DocumentIngestor {
         self.parsers.insert(parser.format(), parser);
     }
     pub fn ingest(&self, path: impl AsRef<Path>) -> Result<Manuscript, DocumentError> {
-        let path = path.as_ref();
+        self.ingest_with_book_id(path.as_ref(), None)
+    }
+
+    pub(crate) fn ingest_with_book_id(
+        &self,
+        path: &Path,
+        book_id: Option<&str>,
+    ) -> Result<Manuscript, DocumentError> {
         let format = DocumentFormat::from_path(path)
             .ok_or_else(|| DocumentError::UnsupportedFormat(path.to_path_buf()))?;
         let parser = self
             .parsers
             .get(&format)
             .ok_or_else(|| DocumentError::UnsupportedFormat(path.to_path_buf()))?;
-        build_manuscript(parser.parse(path)?)
+        build_manuscript(parser.parse(path)?, book_id)
     }
 }
 
@@ -126,15 +133,54 @@ fn stable_id(parts: &[&str]) -> String {
     format!("doc-{hash:016x}")
 }
 
-fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError> {
-    let path_key = parsed.source.path.to_string_lossy();
-    let book_id = stable_id(&[&path_key, &parsed.title]);
+/// Reproduce the historical document ID without reading the supplied path.
+pub fn legacy_document_identity(path: &Path, title: &str) -> String {
+    stable_id(&[&path.to_string_lossy(), title])
+}
+
+fn build_manuscript(
+    parsed: ParsedDocument,
+    book_id: Option<&str>,
+) -> Result<Manuscript, DocumentError> {
+    let book_id = match book_id {
+        None => legacy_document_identity(&parsed.source.path, &parsed.title),
+        Some(id)
+            if id.strip_prefix("doc-").is_some_and(|suffix| {
+                suffix.len() == 16
+                    && suffix
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            }) =>
+        {
+            id.to_owned()
+        }
+        Some(_) => {
+            return Err(DocumentError::InvalidStructure(
+                "invalid persisted manuscript identity".into(),
+            ))
+        }
+    };
     let mut groups: Vec<(String, SourceLocation, Vec<ParsedBlock>)> = Vec::new();
     let mut title = None;
     let mut source = parsed.source.clone();
     let mut blocks = Vec::new();
+    // Word's least-nested named heading is the chapter level. Preserve
+    // subordinate heading styles inside chapters instead of splitting books.
+    let docx_chapter_level = (parsed.source.format == DocumentFormat::Docx)
+        .then(|| {
+            parsed
+                .blocks
+                .iter()
+                .filter_map(|block| match block.kind {
+                    BlockKind::Heading(level) => Some(level),
+                    _ => None,
+                })
+                .min()
+        })
+        .flatten();
     for block in parsed.blocks {
-        let heading = matches!(block.kind, BlockKind::Heading(_))
+        let heading = matches!(block.kind, BlockKind::Heading(level) if
+            docx_chapter_level.is_none_or(|chapter_level| level == chapter_level))
             || (matches!(block.kind, BlockKind::Paragraph)
                 && looks_like_chapter_heading(&block.text));
         if heading {
@@ -168,13 +214,18 @@ fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError>
         let order = chapter_index + 1;
         let chapter_id = stable_id(&[&book_id, "chapter", &order.to_string(), &title]);
         chapter_source.chapter = Some(order);
-        let mut scene_groups = vec![Vec::new()];
+        let mut scene_groups = vec![(None, Vec::new())];
         for block in blocks {
             if matches!(block.kind, BlockKind::SceneBreak) {
-                if scene_groups.last().is_some_and(|group| !group.is_empty()) {
-                    scene_groups.push(Vec::new());
+                if scene_groups
+                    .last()
+                    .is_some_and(|(_, group)| !group.is_empty())
+                {
+                    let marker = (block.source.format == DocumentFormat::Docx)
+                        .then(|| block.text.trim().to_owned());
+                    scene_groups.push((marker, Vec::new()));
                 }
-            } else if let Some(group) = scene_groups.last_mut() {
+            } else if let Some((_, group)) = scene_groups.last_mut() {
                 group.push(block);
             } else {
                 return Err(DocumentError::InvalidStructure(
@@ -182,9 +233,9 @@ fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError>
                 ));
             }
         }
-        scene_groups.retain(|group| !group.is_empty());
+        scene_groups.retain(|(_, group)| !group.is_empty());
         let mut scenes = Vec::new();
-        for (scene_index, scene_blocks) in scene_groups.into_iter().enumerate() {
+        for (scene_index, (marker, scene_blocks)) in scene_groups.into_iter().enumerate() {
             let scene_order = scene_index + 1;
             let scene_id = stable_id(&[&chapter_id, "scene", &scene_order.to_string()]);
             let mut paragraphs = Vec::new();
@@ -195,6 +246,11 @@ fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError>
                     location.chapter = Some(order);
                     location.scene = Some(scene_order);
                     location.paragraph.get_or_insert(position);
+                    if let BlockKind::Heading(level) = block.kind {
+                        if location.format == DocumentFormat::Docx {
+                            location.heading_level = Some(level);
+                        }
+                    }
                     paragraphs.push(Paragraph {
                         id: stable_id(&[
                             &scene_id,
@@ -215,7 +271,8 @@ fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError>
                     .map(|p| p.original_text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                let location = paragraphs[0].source.clone();
+                let mut location = paragraphs[0].source.clone();
+                location.scene_break_marker = marker;
                 scenes.push(Scene {
                     id: scene_id,
                     chapter_id: chapter_id.clone(),
@@ -297,7 +354,7 @@ mod tests {
                 },
             ],
         };
-        let manuscript = build_manuscript(parsed).unwrap();
+        let manuscript = build_manuscript(parsed, None).unwrap();
         assert_eq!(manuscript.chapters[0].scenes.len(), 2);
         assert_eq!(
             manuscript.chapters[0].scenes[1].paragraphs[0].source.scene,

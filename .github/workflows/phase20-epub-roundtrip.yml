@@ -182,6 +182,12 @@ jobs:
               assert 'page-progression-direction="rtl"' in opf
           PY
 
+      - name: Validate EPUB after a saved Persian editor revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/epubcheck-validator/check_saved_editor_epub.py engine/target/debug/literary-engine
+
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 20

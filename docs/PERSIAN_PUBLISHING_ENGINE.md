@@ -1,5 +1,28 @@
 # Persian Publishing Engine
 
+## Release-readiness checkpoint (2026-12-03)
+
+This is a checkpoint, not a release approval. The CLI and local preview
+are usable against a completed synthetic project. The full publishing
+studio and all-format launch contract below are not yet met.
+
+| User workflow | Available on main | Still required for launch |
+| --- | --- | --- |
+| Review and edit the saved translation | The local editor rejects a stale paragraph save, including a change-and-revert. A local browser chapter page can download a paragraph edit; the CLI applies it through the checked project save. ([#184](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/184), [#188](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/188)) | Direct browser persistence and structural editing, not just downloading and applying an edit file. Keep human review separate from deterministic checks. |
+| Read and choose paper size | Standalone offline HTML from the saved project, with optional A5 or B5 print layout. ([#182](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/182)) | The interactive book-design surface and finalized layout/type profiles. Print preview alone is not certified PDF export. |
+| Continue editing in Word | Editable DOCX from the project with structural headings, section/page setup, scene markers and dynamic page numbers. A synthetic chapter was re-imported with the revision and structure intact. ([#187](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/187)) | Rerun the latest package in native Microsoft Word. LibreOffice render and an earlier Word sample are not evidence for the latest package. Check additional publication features below. |
+| Read and re-import EPUB | Source-aware EPUB round-trip for imported EPUB projects, including a regression for saved Persian revisions. EPUBCheck remains the conformance gate. ([#174](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/174)) | Do not imply general EPUB generation from Word/Markdown or waive verification of links, navigation, typography and source structure. |
+| Search, select and copy from PDF | There is a repeatable [synthetic PDF diagnostic](../tools/pdf-quality-gate/README.md), not a supported PDF writer. | Exact Persian copy and find still fail on canonical multi-page browser prints despite legible rendering and an outline. Reader disagreement on experimental text layers is documented in the [PDF evidence](research/cycle-14-pdf-vector-text-layer.md). |
+
+Do not treat the CLI's [tagged release workflow](../.github/workflows/release.yml)
+or the desktop research bundle as certification of the full product. Before
+a public launch, confirm the applicable publication and human review gates,
+required checks on the final source, and provenance of the artifacts meant
+for that release. A public macOS desktop claim also requires signing and
+notarization; an unsigned smoke build is not sufficient. Run samples against
+synthetic or explicitly authorized material locally and keep unpublished
+book text out of repository workflows and issue attachments.
+
 ## Product goal
 
 The product must not stop at "translated text". It must turn a translated manuscript into a professional Persian book with correct RTL behavior, Persian orthography, reliable mixed Persian/Latin text, publication-grade layout, and editable outputs.
@@ -12,21 +35,65 @@ The web app is the canonical editing surface. A single structured **Book IR** is
 
 All substantive editing happens against the persisted Book IR in the web app. Any edit to translated text, headings, notes, names, paragraph structure, or publication settings can regenerate every export format.
 
+When reopening a local project, carry the entire project folder. Its
+chapter and paragraph identities survive equivalent relative/absolute paths
+and moving that folder; the old filesystem path is not a data source.
+Pre-existing analyzed projects retain the verified identity from their
+original deterministic analysis. Keep that analysis file with the old
+project to preserve its saved translation checkpoints and edits.
+
 ### DOCX / Microsoft Word
 
 DOCX is the primary externally editable office format. The exporter must create real paragraph styles, headings, page/section settings, RTL paragraph properties, RTL Persian runs, LTR protected runs, page numbers, headers/footers, footnotes where present, bookmarks, hyperlinks, and a real table of contents where supported.
 
 A DOCX exported by the product should be re-importable without losing the canonical chapter/paragraph identity that the application can reasonably preserve.
 
+To include a navigable contents page in the editable Word file, use
+`literary-engine project export ./my-book --word-contents`. This creates
+`exports/manuscript-with-contents.docx` without replacing the plain DOCX.
+The entries link to real chapter and section headings on open. The cached
+contents deliberately do not guess page numbers. In Word, choose
+[Update entire table](https://support.microsoft.com/en-us/word/update-a-table-of-contents)
+after editing the chapter titles or pagination. The contents are derived;
+recognized automatic TOC controls are not imported as story text. The
+plain DOCX remains the default. Native Word update/link behavior still
+requires application-level verification.
+
 ### EPUB
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
+
+Manual prose edits to an imported EPUB keep the source inline structure.
+Move an independent marker pair with its words when Persian syntax requires
+it, but do not delete, duplicate, or re-nest source link, formatting, and note
+markers. The application rejects such edits before writing a revision or
+recording history. Rich structural editing is a separate capability; this
+guard does not replace EPUBCheck or qualify any new EPUB source format.
+A manually revised chapter heading can also update a matching plain EPUB 3
+TOC label for that chapter's document root. The source heading, exact local
+target and old label must all match; hrefs, links to fragment targets,
+rich or custom labels, landmarks, and legacy NCX stay unchanged.
+For an EPUB-origin project, the shared Book IR used by Word and HTML
+preview publishes the verified visible prose, not BookForge's internal
+markers. The saved editor text and source-aware EPUB export retain those
+markers and restore their source structure. This cross-format projection
+does not reconstruct native Word/HTML formatting, links or notes from
+EPUB markup yet; unrecoverable marker/provenance conflicts block it
+instead of showing a successful-looking output.
 
 ### PDF
 
 PDF is a publication/final-render format, not a reliable rich-editing source format. The product must therefore make PDF **regenerable from the editable web project**, with immediate preview after edits. We should not misrepresent arbitrary PDF reverse-editing as lossless.
 
 The PDF export should preserve selectable/searchable Persian Unicode text, embedded fonts, correct BiDi shaping, links, bookmarks where practical, and professional book pagination.
+
+### Local preview navigation
+
+A standalone preview with multiple chapters offers a collapsible screen-only
+chapter list. Its links point to stable chapter identities in the same file;
+nested section headings do not appear as chapters. It requires no scripts or
+connection and does not create external links from manuscript text. The list
+does not print or replace the separate Word table of contents.
 
 ## Persian text and typography pipeline
 
@@ -214,6 +281,16 @@ Required:
 - comments/tracked-change compatibility where technically feasible;
 - round-trip import test;
 - deterministic OOXML structural QA.
+
+The canonical Word writer emits heading bookmarks based on stable Book IR
+block identity, not mutable heading wording. Explicit protected HTTPS
+tokens with a simple DNS hostname become named-style, clickable links
+while keeping their exact text and LTR runs. Other tokens (including
+email, unqualified hosts, local paths and URLs with credentials or
+ports) remain text. This does not fetch or certify any remote site,
+embed remote media or macros, add an automatic TOC, or change the legacy
+flattened DOCX path. Imported display text remains editable and
+re-importable.
 
 ## EPUB requirements
 

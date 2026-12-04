@@ -6,9 +6,11 @@
 //! directly.
 
 pub mod analysis;
+mod book_editor;
 pub mod error;
 pub mod literary_review;
 pub mod models;
+mod offline_editor_html;
 pub mod pilot_audit;
 pub mod pilot_review;
 pub mod project;
@@ -18,6 +20,7 @@ pub mod snapshot;
 pub mod translation;
 
 pub use analysis::AdvancedAnalysisSettings;
+pub use document_engine::{BookChapterLayout, BookPrintProfile};
 pub use error::{ApplicationError, ApplicationErrorPayload, RecoveryHint};
 pub use human_review_workflow::{
     CanonPromotionPlan, ConflictResolution, DecisionAction, ReviewedValue,
@@ -27,11 +30,12 @@ pub use literary_review::{
     LiteraryReviewRunSummary, LiteraryReviewSettings,
 };
 pub use models::{
-    ApplicationCapabilities, ArtifactState, HistoryEvent, NextAction, ProjectEvent,
-    ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary, ReviewSummary,
-    TranslatedChapter, TranslatedParagraph, TranslationProgress, TranslationRevision,
-    TranslationState, VecEventSink,
+    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, HistoryEvent, NextAction,
+    ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary,
+    ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
+    TranslationRevision, TranslationState, VecEventSink,
 };
+pub use offline_editor_html::OfflineEditorImport;
 pub use pilot_audit::{
     BookPilotAudit, PilotAuditIssue, PilotAuditIssueCode, PilotReviewTarget, PilotSampleReason,
     DEFAULT_MAX_REVIEW_TARGETS, PILOT_AUDIT_SCHEMA_VERSION,
@@ -41,5 +45,13 @@ pub use pilot_review::{
     PilotReviewSummary, PilotReviewTargetState, ReviewCharSpan, PILOT_REVIEW_LEDGER_SCHEMA_VERSION,
     PILOT_REVIEW_SUMMARY_SCHEMA_VERSION,
 };
-pub use service::{silent_sink, ApplicationService, CheckedManualEdit, Project};
+pub use service::{
+    silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,
+    CheckedChapterTitle, CheckedManualEdit, Project,
+};
 pub use translation::TranslationConfig;
+
+pub use book_editor::{
+    BookEditorChapter, BookEditorParagraph, OfflineBookEdit, OfflineBookEditBundle,
+    OfflineBookEditCommit, OfflineParagraphEdit,
+};

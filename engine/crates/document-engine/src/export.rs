@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -6,6 +7,20 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection, TextDirection};
+
+mod contents;
+mod navigation;
+
+use navigation::{Bookmark, DocxNavigation};
+
+#[derive(Clone, Copy)]
+enum WordLayout<'a> {
+    Legacy,
+    CanonicalBook {
+        navigation: &'a DocxNavigation<'a>,
+        with_contents: bool,
+    },
+}
 
 pub fn export_persian_docx(
     path: impl AsRef<Path>,
@@ -18,7 +33,12 @@ pub fn export_persian_docx(
         ));
     }
 
-    write_docx_package(path, title, &document_xml(title, chapters))
+    write_docx_package(
+        path,
+        title,
+        &document_xml(title, chapters),
+        WordLayout::Legacy,
+    )
 }
 
 /// Export the canonical Book IR to a Persian DOCX without re-inferring inline direction.
@@ -31,6 +51,22 @@ pub fn export_book_ir_persian_docx(
     path: impl AsRef<Path>,
     book: &BookIr,
 ) -> Result<(), DocumentError> {
+    export_canonical_book(path, book, false)
+}
+
+/// Export an optional, updateable Word table of contents from the Book IR.
+pub fn export_book_ir_persian_docx_with_contents(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+) -> Result<(), DocumentError> {
+    export_canonical_book(path, book, true)
+}
+
+fn export_canonical_book(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+) -> Result<(), DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
     if book.blocks.is_empty() {
@@ -39,20 +75,59 @@ pub fn export_book_ir_persian_docx(
         ));
     }
 
-    write_docx_package(path, &book.title, &book_ir_document_xml(book))
+    let navigation = DocxNavigation::from_book(book)?;
+    let contents = if with_contents {
+        Some(contents::document_xml(book, &navigation)?)
+    } else {
+        None
+    };
+    write_docx_package(
+        path,
+        &book.title,
+        &book_ir_document_xml(book, &navigation, contents.as_deref()),
+        WordLayout::CanonicalBook {
+            navigation: &navigation,
+            with_contents,
+        },
+    )
 }
 
 fn write_docx_package(
     path: impl AsRef<Path>,
     title: &str,
     document: &str,
+    layout: WordLayout<'_>,
 ) -> Result<(), DocumentError> {
     let file = File::create(path)?;
     let mut archive = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    write_part(&mut archive, "[Content_Types].xml", content_types(), stored)?;
+    let (types, styles, relationships) = match layout {
+        WordLayout::Legacy => (
+            std::borrow::Cow::Borrowed(content_types()),
+            std::borrow::Cow::Borrowed(styles_xml()),
+            std::borrow::Cow::Borrowed(document_relationships()),
+        ),
+        WordLayout::CanonicalBook {
+            navigation,
+            with_contents,
+        } => (
+            std::borrow::Cow::Owned(content_types().replace(
+                "</Types>",
+                "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
+            )),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents)),
+            std::borrow::Cow::Owned(document_relationships().replace(
+                "</Relationships>",
+                &format!(
+                    "  <Relationship Id=\"rIdPageFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>\n{}</Relationships>",
+                    navigation.relationships()
+                ),
+            )),
+        ),
+    };
+    write_part(&mut archive, "[Content_Types].xml", &types, stored)?;
     write_part(
         &mut archive,
         "_rels/.rels",
@@ -65,14 +140,22 @@ fn write_docx_package(
         &core_properties(title),
         deflated,
     )?;
-    write_part(&mut archive, "word/styles.xml", styles_xml(), deflated)?;
+    write_part(&mut archive, "word/styles.xml", &styles, deflated)?;
     write_part(
         &mut archive,
         "word/_rels/document.xml.rels",
-        document_relationships(),
+        &relationships,
         deflated,
     )?;
     write_part(&mut archive, "word/document.xml", document, deflated)?;
+    if matches!(layout, WordLayout::CanonicalBook { .. }) {
+        write_part(
+            &mut archive,
+            "word/footer1.xml",
+            page_footer_xml(),
+            deflated,
+        )?;
+    }
 
     archive.finish().map_err(DocumentError::Zip)?;
     Ok(())
@@ -154,6 +237,70 @@ fn styles_xml() -> &'static str {
 </w:styles>"#
 }
 
+fn book_styles_xml(has_links: bool, with_contents: bool) -> String {
+    // Word's heading levels are one-based; OOXML outline levels are zero-based.
+    // Only top-level chapters have a page break. Nested headings stay in flow.
+    let mut additional = String::new();
+    for level in 2..=9 {
+        let size = match level {
+            2 => 30,
+            3 => 28,
+            _ => 26,
+        };
+        write!(
+            additional,
+            r#"
+  <w:style w:type="paragraph" w:styleId="Heading{level}">
+    <w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>
+    <w:pPr><w:keepNext/><w:keepLines/><w:bidi/><w:spacing w:before="240" w:after="120"/><w:ind w:firstLine="0"/><w:jc w:val="start"/><w:outlineLvl w:val="{outline}"/></w:pPr>
+    <w:rPr><w:b/><w:bCs/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/><w:rtl/></w:rPr>
+  </w:style>"#,
+            outline = level - 1
+        )
+        .expect("writing to a String cannot fail");
+    }
+    additional.push_str(
+        r#"
+  <w:style w:type="paragraph" w:styleId="SceneBreak">
+    <w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>
+    <w:pPr><w:keepNext/><w:keepLines/><w:bidi/><w:spacing w:before="180" w:after="180"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="PageFooter">
+    <w:name w:val="Page Footer"/><w:basedOn w:val="Normal"/>
+    <w:pPr><w:bidi/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>
+    <w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
+  </w:style>
+</w:styles>"#,
+    );
+    if has_links {
+        additional = additional.replace(
+            "</w:styles>",
+            r#"<w:style w:type="character" w:styleId="BookLink"><w:name w:val="Book link"/><w:rPr><w:color w:val="245889"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#,
+        );
+    }
+    if with_contents {
+        additional.insert_str(
+            additional.len() - "</w:styles>".len(),
+            &contents::styles_xml(),
+        );
+    }
+    styles_xml()
+        .replace(
+            r#"<w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>"#,
+            r#"<w:pPr><w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:bidi/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="start"/><w:outlineLvl w:val="0"/></w:pPr>"#,
+        )
+        .replace("</w:styles>", &additional)
+}
+
+fn page_footer_xml() -> &'static str {
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p><w:pPr><w:pStyle w:val="PageFooter"/><w:jc w:val="center"/></w:pPr>
+    <w:fldSimple w:instr=" PAGE " w:dirty="true"><w:r><w:rPr><w:rtl w:val="0"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>
+  </w:p>
+</w:ftr>"#
+}
+
 fn document_xml(title: &str, chapters: &[Chapter]) -> String {
     let mut body = String::new();
     body.push_str(&paragraph_xml(title, "Title"));
@@ -173,22 +320,40 @@ fn document_xml(title: &str, chapters: &[Chapter]) -> String {
     )
 }
 
-fn book_ir_document_xml(book: &BookIr) -> String {
+fn book_ir_document_xml(
+    book: &BookIr,
+    navigation: &DocxNavigation<'_>,
+    contents: Option<&str>,
+) -> String {
     let mut body = String::new();
     body.push_str(&paragraph_xml(&book.title, "Title"));
+    if let Some(contents) = contents {
+        body.push_str(contents);
+    }
 
     for block in &book.blocks {
         match block {
             BookBlock::ChapterHeading(heading) => {
-                body.push_str(&inline_paragraph_xml(&heading.runs, "Heading1"));
+                let style = format!("Heading{}", heading.level.clamp(1, 9));
+                body.push_str(&navigation_paragraph_xml(
+                    &heading.runs,
+                    &style,
+                    navigation.bookmark(&heading.id),
+                    Some(navigation),
+                ));
             }
             BookBlock::Paragraph(paragraph) => {
-                body.push_str(&inline_paragraph_xml(&paragraph.runs, "Normal"));
+                body.push_str(&navigation_paragraph_xml(
+                    &paragraph.runs,
+                    "Normal",
+                    None,
+                    Some(navigation),
+                ));
             }
             BookBlock::SceneBreak(scene_break) => {
                 body.push_str(&paragraph_xml(
                     scene_break.marker.as_deref().unwrap_or("***"),
-                    "Normal",
+                    "SceneBreak",
                 ));
             }
         }
@@ -196,8 +361,8 @@ fn book_ir_document_xml(book: &BookIr) -> String {
 
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1276" w:bottom="1134" w:left="1276" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:space="708"/><w:docGrid w:linePitch="360"/></w:sectPr></w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>{body}<w:sectPr><w:footerReference w:type="default" r:id="rIdPageFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1276" w:bottom="1134" w:left="1276" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/></w:sectPr></w:body>
 </w:document>"#
     )
 }
@@ -247,35 +412,70 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
 }
 
 fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
+    navigation_paragraph_xml(runs, style, None, None)
+}
+
+fn navigation_paragraph_xml(
+    runs: &[InlineRun],
+    style: &str,
+    bookmark: Option<&Bookmark>,
+    navigation: Option<&DocxNavigation<'_>>,
+) -> String {
     let mut xml = format!(
         "<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:bidi/></w:pPr>",
         escape_xml(style)
     );
+    if let Some(mark) = bookmark {
+        let _ = write!(
+            xml,
+            "<w:bookmarkStart w:id=\"{}\" w:name=\"{}\"/>",
+            mark.id, mark.name
+        );
+    }
     for run in runs {
-        let ltr = run.direction == TextDirection::Ltr
-            || matches!(&run.protection, RunProtection::Protected(_));
-        let language = run
-            .lang
-            .as_deref()
-            .unwrap_or(if ltr { "en-US" } else { "fa-IR" });
-        let properties = if ltr {
-            format!(
-                "<w:rtl w:val=\"0\"/><w:lang w:val=\"{}\"/>",
-                escape_xml(language)
-            )
-        } else {
-            format!(
-                "<w:rtl/><w:lang w:val=\"{}\" w:bidi=\"fa-IR\"/>",
-                escape_xml(language)
-            )
-        };
-        xml.push_str(&format!(
-            "<w:r><w:rPr>{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            escape_xml(&run.text)
-        ));
+        let relationship = navigation.and_then(|nav| nav.relationship_id(run));
+        if let Some(id) = relationship {
+            let _ = write!(xml, "<w:hyperlink r:id=\"{id}\">");
+        }
+        xml.push_str(&directional_run_xml(run, relationship.is_some()));
+        if relationship.is_some() {
+            xml.push_str("</w:hyperlink>");
+        }
+    }
+    if let Some(mark) = bookmark {
+        let _ = write!(xml, "<w:bookmarkEnd w:id=\"{}\"/>", mark.id);
     }
     xml.push_str("</w:p>");
     xml
+}
+
+fn directional_run_xml(run: &InlineRun, as_link: bool) -> String {
+    let ltr = run.direction == TextDirection::Ltr
+        || matches!(&run.protection, RunProtection::Protected(_));
+    let language = run
+        .lang
+        .as_deref()
+        .unwrap_or(if ltr { "en-US" } else { "fa-IR" });
+    let properties = if ltr {
+        format!(
+            "<w:rtl w:val=\"0\"/><w:lang w:val=\"{}\"/>",
+            escape_xml(language)
+        )
+    } else {
+        format!(
+            "<w:rtl/><w:lang w:val=\"{}\" w:bidi=\"fa-IR\"/>",
+            escape_xml(language)
+        )
+    };
+    let link_style = if as_link {
+        "<w:rStyle w:val=\"BookLink\"/>"
+    } else {
+        ""
+    };
+    format!(
+        "<w:r><w:rPr>{link_style}{properties}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+        escape_xml(&run.text)
+    )
 }
 
 fn split_paragraphs(text: &str) -> Vec<&str> {
@@ -456,6 +656,113 @@ mod tests {
             .text
             .contains("می\u{200c}روم به https://example.com؛ تمام."));
         assert!(loaded.text.contains("***"));
+    }
+
+    #[test]
+    fn canonical_word_book_has_reflowing_page_numbers_and_distinct_heading_levels() {
+        let path = temp_docx();
+        let mut book = BookIr::new("book", "نمونهٔ ساختگی");
+        for (id, level, title) in [
+            ("h1", 1, "فصل نخست"),
+            ("h2", 2, "بخش اول"),
+            ("h9", 9, "زیربخش"),
+            ("h2-top", 1, "فصل دوم"),
+        ] {
+            book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+                id: id.into(),
+                level,
+                runs: vec![InlineRun::persian(title)],
+            }));
+            book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                id: format!("{id}-p"),
+                runs: vec![InlineRun::persian("این متن می‌رود.")],
+            }));
+        }
+        book.blocks.insert(
+            2,
+            BookBlock::SceneBreak(SceneBreakBlock {
+                id: "s1".into(),
+                marker: Some("⁂".into()),
+            }),
+        );
+        export_book_ir_persian_docx(&path, &book).unwrap();
+
+        let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut part = |name| {
+            let mut xml = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            xml
+        };
+        let document = part("word/document.xml");
+        assert_eq!(document.matches("w:val=\"Heading1\"").count(), 2);
+        assert!(document.contains("w:val=\"Heading2\""));
+        assert!(document.contains("w:val=\"Heading9\""));
+        assert!(document.contains("w:val=\"SceneBreak\""));
+        assert!(document.contains("<w:footerReference w:type=\"default\" r:id=\"rIdPageFooter\"/>"));
+        assert!(document.contains("<w:titlePg/>"));
+        let styles = part("word/styles.xml");
+        let chapter = styles
+            .split_once("w:styleId=\"Heading1\"")
+            .unwrap()
+            .1
+            .split_once("</w:style>")
+            .unwrap()
+            .0;
+        let section = styles
+            .split_once("w:styleId=\"Heading2\"")
+            .unwrap()
+            .1
+            .split_once("</w:style>")
+            .unwrap()
+            .0;
+        assert!(chapter.contains("<w:pageBreakBefore/>"));
+        assert!(chapter.contains(r#"<w:jc w:val="start"/>"#));
+        assert!(section.contains(r#"<w:jc w:val="start"/>"#));
+        assert!(chapter.contains("<w:outlineLvl w:val=\"0\"/>"));
+        assert!(section.contains("<w:keepNext/>"));
+        assert!(section.contains("<w:outlineLvl w:val=\"1\"/>"));
+        assert!(!section.contains("pageBreakBefore"));
+        let relationships = part("word/_rels/document.xml.rels");
+        assert!(relationships.contains("Id=\"rIdPageFooter\""));
+        assert!(relationships.contains("relationships/footer\" Target=\"footer1.xml\""));
+        let types = part("[Content_Types].xml");
+        assert!(types.contains("PartName=\"/word/footer1.xml\""));
+        let footer = part("word/footer1.xml");
+        assert!(footer.contains("<w:fldSimple w:instr=\" PAGE \""));
+        assert!(footer.contains("<w:jc w:val=\"center\"/>"));
+        drop(archive);
+        let reopened = load_docx_file(&path).unwrap();
+        assert_eq!(reopened.text.matches("این متن می‌رود.").count(), 4);
+        assert!(!reopened.text.contains(" PAGE "));
+
+        let imported = crate::DocumentIngestor::default().ingest(&path).unwrap();
+        fs::remove_file(path).ok();
+        assert_eq!(
+            imported
+                .chapters
+                .iter()
+                .map(|chapter| chapter.title.as_str())
+                .collect::<Vec<_>>(),
+            ["فصل نخست", "فصل دوم"],
+        );
+        assert_eq!(imported.chapters[0].scenes.len(), 2);
+        let rebuilt = crate::manuscript_to_book_ir(&imported).unwrap();
+        let levels = rebuilt
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                BookBlock::ChapterHeading(heading) => Some(heading.level),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(levels, [1, 2, 9, 1]);
+        assert!(rebuilt.blocks.iter().any(|block| matches!(
+            block, BookBlock::SceneBreak(scene) if scene.marker.as_deref() == Some("⁂")
+        )));
     }
 
     #[test]

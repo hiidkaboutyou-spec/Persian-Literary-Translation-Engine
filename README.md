@@ -189,8 +189,21 @@ cargo run --quiet -p literary-engine -- project preview-html ../project/my-book 
 ```
 
 Open the file locally. It contains the translated manuscript (including current
-manual edits), so do not upload or commit it. The preview does not record a
-publication, load external assets, or produce a PDF.
+manual edits), so do not upload or commit it. To preview print layout in the
+browser, add `--print-profile compact-paperback` (A5) or
+`--print-profile large-reading` (ISO B5) after the project directory. This only
+changes print styling; the on-screen manuscript and default command are
+unchanged. The preview does not record a publication, load external assets,
+or produce a PDF.
+
+To preview a separate title sheet, new pages at top-level chapter headings,
+and Persian page numbers, add `--chapter-layout print-book` with either
+explicit paper profile. Chapter one begins on the second page of the printout;
+the title sheet has no printed number. Nested headings stay in the prose
+flow. Use a renderer that supports CSS page-margin boxes (verified with
+Chromium 158) and disable the browser's own URL/date headers and footers.
+The layout does not select a font, change the on-screen manuscript or save
+settings. Omit the option or use `continuous` for the previous behavior.
 
 The project owns a copy of the imported source (never modified), all artifacts under predictable
 directories, and a `.lock` that prevents two writers. Terminology approvals need an explicit
@@ -226,6 +239,51 @@ Advanced-analysis options:
 - `--cache <path>` enables cache/resume for analysis units
 
 The OpenAI provider disables response storage in its API requests. Secrets are not committed to repository files.
+
+### Private offline browser editing
+
+For a project with a completed current translation plan, create a local chapter
+editor (chapter numbers start at 1). Open the resulting HTML in a browser,
+compare the source and Persian, and download the changed paragraphs as one chapter packet:
+
+```bash
+literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html
+literary-engine project editor-apply ./my-book ./book-edits-c1.json
+literary-engine project preview-html ./my-book > ./updated-preview.html
+literary-engine project export ./my-book --export-format docx
+```
+
+Saving a draft in the browser creates a JSON file, not a manuscript change.
+`editor-apply` validates every edit in the packet before saving the
+chapter once through the normal project revision mechanism. Conflicts
+with newer work reject the whole packet, even if a later edit restored
+the same words. Generate a fresh editor file and reconcile your drafts
+if this happens. Packets contain at most 64 edits from one chapter and
+are limited to 2 MiB. Older single-paragraph packets are still accepted.
+If the chapter saves but its derived plain-text copy cannot refresh,
+reopen the chapter rather than reapplying the packet.
+This does not approve literary quality, edit chapter titles, save browser
+drafts across reloads, or publish. Existing EPUB eligibility still applies;
+this does not add PDF export.
+
+Both HTML and the downloaded JSON contain book text. Use a private local
+folder, not a public or synced location. The application creates the HTML
+without replacing an existing file (owner-only permissions on Unix); downloaded
+files follow your browser and operating system rules. Import only edits you
+made or reviewed, since the revision guard is not a signature. The editor runs
+without a local server, network assets, or browser storage. It is an offline
+bridge, not the roadmap's hosted/direct-save publishing studio.
+
+Developers can verify the actual browser download with a locally installed
+Chromium headless shell and Node on Linux, using synthetic input only and a
+separate network namespace. The normal Rust suite does not require Chromium:
+
+```bash
+cargo build --manifest-path engine/Cargo.toml --locked -p literary-engine
+unshare --user --map-current-user --net "$(command -v node)" \
+  engine/cli/tests/offline_editor_browser.mjs \
+  "$PWD/engine/target/debug/literary-engine" /absolute/path/to/chrome-headless-shell
+```
 
 ## Runtime Flow
 

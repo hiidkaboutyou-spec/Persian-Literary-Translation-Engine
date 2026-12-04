@@ -4,7 +4,8 @@
 //! interpreted as markup. There are no external fonts, assets, or scripts.
 
 use crate::{
-    BookBlock, BookIr, BookIrError, InlineRun, ProtectedKind, RunProtection, TextDirection,
+    BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ProtectedKind, RunProtection,
+    TextDirection,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -24,6 +25,32 @@ h2, h3, h4, h5, h6 { break-after: avoid; }
 @media print {
   main { max-inline-size: none; padding: 0; }
   .scene-break { break-before: avoid-page; break-after: avoid-page; }
+}
+"#;
+
+// These controls never take up space or add links to the printed preview.
+const CHAPTERS_STYLE: &str = r#"
+@media screen {
+  .book-chapters { margin-block: 1.25rem 1.75rem; border-block: 1px solid #bbb; }
+  .book-chapters details { padding-block: .5rem; }
+  .book-chapters summary { cursor: pointer; font-weight: bold; }
+  .book-chapters ol { margin-block: .5rem; padding-inline-start: 1.5rem; list-style-type: persian; }
+  .book-chapters li { padding-block: .2rem; overflow-wrap: anywhere; }
+  h2[id]:target { outline: 1px solid currentColor; outline-offset: .25rem; }
+}
+@media print { .book-chapters { display: none !important; } }
+"#;
+
+const PRINT_BOOK_STYLE: &str = r#"
+@page {
+  @bottom-center { content: counter(page, persian); font-size: 9pt; font-family: serif; color: #333; }
+}
+@page:first {
+  @bottom-center { content: none; }
+}
+@media print {
+  .print-book-cover { text-align: center; padding-block-start: 22mm; break-inside: avoid; }
+  h2[data-print-chapter] { break-before: page; margin-block-start: 0; }
 }
 "#;
 
@@ -62,6 +89,14 @@ impl BookPrintProfile {
     }
 }
 
+/// Chapter flow of the local print view; the screen document is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookChapterLayout {
+    #[default]
+    Continuous,
+    PrintBook,
+}
+
 /// Typeface choice for an offline preview; the original system fallback is default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BookFontProfile {
@@ -79,6 +114,8 @@ pub struct BookHtmlOptions {
     pub print_profile: Option<BookPrintProfile>,
     /// Typeface for the preview; does not change any export format.
     pub font_profile: BookFontProfile,
+    /// Whether print preserves continuous flow or opens chapters on new pages.
+    pub chapter_layout: BookChapterLayout,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -113,8 +150,46 @@ pub fn render_persian_book_html(book: &BookIr) -> Result<String, BookIrError> {
     render_html(book, BookHtmlOptions::default())
 }
 
+/// Add only the explicitly selected print layout to the existing book preview.
+pub fn render_persian_book_html_with_chapter_layout(
+    book: &BookIr,
+    profile: Option<BookPrintProfile>,
+    layout: BookChapterLayout,
+) -> Result<String, BookIrError> {
+    render_html(
+        book,
+        BookHtmlOptions {
+            print_profile: profile,
+            chapter_layout: layout,
+            ..BookHtmlOptions::default()
+        },
+    )
+}
+
 fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIrError> {
     book.validate()?;
+    let profile = options.print_profile;
+    let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
+    if print_book && profile.is_none() {
+        return Err(BookIrError::PrintBookRequiresPaper);
+    }
+    if print_book
+        && (book.title.trim().is_empty()
+            || !book
+                .blocks
+                .first()
+                .and_then(top_level_heading)
+                .is_some_and(|heading| heading.runs.iter().any(|run| !run.text.trim().is_empty())))
+    {
+        return Err(BookIrError::PrintBookRequiresTitleAndOpeningChapter);
+    }
+    let chapter_navigation = book
+        .blocks
+        .iter()
+        .filter_map(top_level_heading)
+        .take(2)
+        .count()
+        == 2;
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
@@ -128,15 +203,25 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     escape(&mut html, &book.title);
     html.push_str("</title>\n<style>");
     html.push_str(STYLE);
-    if let Some(profile) = options.print_profile {
+    if chapter_navigation {
+        html.push_str(CHAPTERS_STYLE);
+    }
+    if let Some(profile) = profile {
         html.push_str(profile.css());
+    }
+    if print_book {
+        html.push_str(PRINT_BOOK_STYLE);
     }
     if options.font_profile == BookFontProfile::Vazirmatn {
         append_vazirmatn_css(&mut html);
     }
     html.push_str("</style>\n</head>\n<body>\n<main");
     attribute(&mut html, "data-book-id", &book.id);
-    html.push_str(">\n<header><h1>");
+    if print_book {
+        html.push_str(">\n<header class=\"print-book-cover\"><h1>");
+    } else {
+        html.push_str(">\n<header><h1>");
+    }
     escape(&mut html, &book.title);
     html.push_str("</h1>");
     if let Some(author) = &book.author {
@@ -145,15 +230,18 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         html.push_str("</p>");
     }
     html.push_str("</header>\n");
+    if chapter_navigation {
+        append_chapter_navigation(&mut html, book);
+    }
 
     for block in &book.blocks {
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
-                    0..=2 => "h2",
-                    3 => "h3",
-                    4 => "h4",
-                    5 => "h5",
+                    0..=1 => "h2",
+                    2 => "h3",
+                    3 => "h4",
+                    4 => "h5",
                     _ => "h6",
                 };
                 (tag, heading.runs.as_slice())
@@ -177,6 +265,15 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         html.push('<');
         html.push_str(tag);
         attribute(&mut html, "data-block-id", block.id());
+        if top_level_heading(block).is_some() {
+            if chapter_navigation {
+                attribute(&mut html, "id", &chapter_anchor(block.id()));
+                attribute(&mut html, "tabindex", "-1");
+            }
+            if print_book {
+                attribute(&mut html, "data-print-chapter", "new-page");
+            }
+        }
         html.push('>');
         for run in runs {
             append_run(&mut html, run);
@@ -187,6 +284,46 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     html.push_str("</main>\n</body>\n</html>\n");
     Ok(html)
+}
+
+fn top_level_heading(block: &BookBlock) -> Option<&HeadingBlock> {
+    match block {
+        BookBlock::ChapterHeading(heading) if heading.level <= 1 => Some(heading),
+        _ => None,
+    }
+}
+
+/// Encode the complete stable block ID, not the mutable display title. The
+/// fragment alphabet does not contain URL, selector or attribute syntax.
+fn chapter_anchor(id: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut anchor = String::from("book-chapter-");
+    for &byte in id.as_bytes() {
+        anchor.push(char::from(HEX[usize::from(byte >> 4)]));
+        anchor.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    anchor
+}
+
+fn append_chapter_navigation(html: &mut String, book: &BookIr) {
+    html.push_str("<nav class=\"book-chapters\" aria-label=\"فهرست فصل‌ها\">\n<details><summary>فهرست فصل‌ها</summary>\n<ol>\n");
+    for (index, heading) in book.blocks.iter().filter_map(top_level_heading).enumerate() {
+        html.push_str("<li><a");
+        attribute(html, "href", &format!("#{}", chapter_anchor(&heading.id)));
+        html.push('>');
+        if heading.runs.iter().all(|run| run.text.trim().is_empty()) {
+            html.push_str("فصل ");
+            for digit in (index + 1).to_string().bytes() {
+                html.push(char::from_u32(u32::from(digit - b'0') + u32::from('۰')).unwrap_or('?'));
+            }
+        } else {
+            for run in &heading.runs {
+                append_run(html, run);
+            }
+        }
+        html.push_str("</a></li>\n");
+    }
+    html.push_str("</ol>\n</details>\n</nav>\n");
 }
 
 fn append_vazirmatn_css(html: &mut String) {
@@ -323,6 +460,7 @@ mod tests {
             BookHtmlOptions {
                 print_profile: Some(print_profile),
                 font_profile: BookFontProfile::Vazirmatn,
+                ..BookHtmlOptions::default()
             },
         )
         .unwrap();
@@ -412,6 +550,44 @@ mod tests {
     }
 
     #[test]
+    fn chapter_navigation_is_local_stable_and_screen_only() {
+        let mut book = BookIr::new("novel", "باغ روشن");
+        let titles = [
+            ("a", 1, "<فصل نخست>"),
+            ("nested", 2, "بخش نخست"),
+            ("b", 1, "فصل دوم"),
+        ];
+        for (id, level, title) in titles {
+            book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+                id: id.into(),
+                level,
+                runs: vec![InlineRun::persian(title)],
+            }));
+        }
+        let profile = BookPrintProfile::CompactPaperback;
+        let html = render_persian_book_html_with_print_profile(&book, profile).unwrap();
+        let (_, nav_and_body) = html.split_once("<nav ").expect("chapter navigation");
+        let (nav, body) = nav_and_body.split_once("</nav>").unwrap();
+        assert_eq!(nav.matches("href=\"#book-chapter-").count(), 2);
+        assert!(
+            nav.contains("href=\"#book-chapter-61\"") && body.contains("id=\"book-chapter-61\"")
+        );
+        assert!(
+            nav.contains("href=\"#book-chapter-62\"") && body.contains("id=\"book-chapter-62\"")
+        );
+        assert!(!nav.contains("بخش نخست"));
+        assert!(nav.contains("&lt;فصل نخست&gt;"));
+        assert!(!html.contains("<فصل نخست>"));
+        assert!(html.contains("@media print { .book-chapters { display: none !important; } }"));
+        let BookBlock::ChapterHeading(first) = &mut book.blocks[0] else {
+            panic!("heading");
+        };
+        first.runs[0].text = "فصل تازه".into();
+        let renamed = render_persian_book_html(&book).unwrap();
+        assert!(renamed.contains("href=\"#book-chapter-61\"") && renamed.contains("فصل تازه"));
+    }
+
+    #[test]
     fn html_escapes_text_metadata_and_attributes() {
         let mut book = BookIr::new("book\"&<", "عنوان <آزمایش> & متن");
         book.author = Some("نویسنده <نام>".into());
@@ -438,6 +614,67 @@ mod tests {
         assert_eq!(
             render_persian_book_html(&book),
             Err(BookIrError::UnsupportedSchema(999))
+        );
+    }
+
+    #[test]
+    fn print_book_opens_root_chapters_not_nested_headings() {
+        let heading = |id: &str, level, text| {
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: id.into(),
+                level,
+                runs: vec![InlineRun::persian(text)],
+            })
+        };
+        let mut book = BookIr::new("probe", "آزمون");
+        book.author = Some("نمونهٔ ساختگی".into());
+        book.blocks = vec![
+            heading("ch-1", 1, "فصل نخست"),
+            heading("nested-1", 2, "زیربخش نخست"),
+            heading("ch-2", 1, "فصل دوم"),
+        ];
+        let paper = Some(BookPrintProfile::CompactPaperback);
+        let print = BookChapterLayout::PrintBook;
+        let html = render_persian_book_html_with_chapter_layout(&book, paper, print).unwrap();
+        assert_eq!(html.matches("data-print-chapter=\"new-page\"").count(), 2);
+        assert!(html.contains("<h3 data-block-id=\"nested-1\"><bdi"));
+        assert!(html.contains("<header class=\"print-book-cover\">"));
+        assert!(html.contains("class=\"author\">نمونهٔ ساختگی"));
+        assert!(html.contains("@page:first"));
+        assert!(html.contains("content: counter(page, persian)"));
+        assert!(html.contains("break-before: page;"));
+        assert!(html.contains("href=\"#book-chapter-63682d31\""));
+        assert!(html.contains("id=\"book-chapter-63682d31\""));
+        let with_font = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_profile: paper,
+                font_profile: BookFontProfile::Vazirmatn,
+                chapter_layout: print,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            html.split_once("</head>").unwrap().1,
+            with_font.split_once("</head>").unwrap().1
+        );
+        assert!(with_font.contains("font-src data:;"));
+        assert_eq!(with_font.matches("url(data:font/woff2;base64,").count(), 2);
+        assert!(with_font.contains("counter(page, persian)"));
+        assert!(with_font.contains("@media print { .book-chapters { display: none !important; } }"));
+
+        assert_eq!(
+            render_persian_book_html_with_chapter_layout(&book, None, print),
+            Err(BookIrError::PrintBookRequiresPaper)
+        );
+        book.blocks.swap(0, 1);
+        assert_eq!(
+            render_persian_book_html_with_chapter_layout(&book, paper, print),
+            Err(BookIrError::PrintBookRequiresTitleAndOpeningChapter)
+        );
+        assert!(
+            render_persian_book_html(&book).is_ok(),
+            "continuous preview still works"
         );
     }
 }
