@@ -98,14 +98,21 @@ try {
   assert.equal(await evaluate('document.querySelector("#source").childElementCount'), 0);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".content")).display'), 'grid');
   const values = () => evaluate('JSON.stringify([...document.querySelector("#paragraph").options].map(option=>option.value))');
+  const findText = () => evaluate('document.querySelector("#find-result").textContent');
   const currentValue = () => evaluate('document.querySelector("#paragraph").value');
   async function pick(value) {
     await evaluate(`p.value=${JSON.stringify(value)}; p.dispatchEvent(new Event("change"))`);
   }
-  async function input(text) {
-    await evaluate('document.querySelector("#draft").focus(); document.querySelector("#draft").select()');
-    await tab('Input.insertText', {text});
+  async function type(selector, text) {
+    await evaluate(`(() => { const field=document.querySelector(${JSON.stringify(selector)}); field.focus(); field.select(); })()`);
+    if (text) await tab('Input.insertText', {text});
+    else {
+      await tab('Input.dispatchKeyEvent', {type:'keyDown', key:'Backspace', windowsVirtualKeyCode:8});
+      await tab('Input.dispatchKeyEvent', {type:'keyUp', key:'Backspace', windowsVirtualKeyCode:8});
+    }
   }
+  const input = text => type('#draft', text);
+  const search = text => type('#find-text', text);
   async function click(selector) {
     const center = JSON.parse(await evaluate(`(() => {
       const button=document.querySelector(${JSON.stringify(selector)});
@@ -120,6 +127,22 @@ try {
   await evaluate('const p = document.querySelector("#paragraph"); const probeFilter = document.querySelector("#dirty-only");');
   assert.equal(await evaluate('Boolean(probeFilter?.disabled)'),true);
   assert.equal(await values(),full);
+  await search('lantern');
+  assert.match(await findText(), /۳۹/);
+  assert.equal(await currentValue(), "0", "typing a query never retargets the active editor");
+  await tab('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', windowsVirtualKeyCode:13});
+  await tab('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', windowsVirtualKeyCode:13});
+  assert.equal(await currentValue(), "2");
+  await click("#find-previous");
+  assert.equal(await currentValue(), "40", "previous search wraps to the last match");
+  await search('never in this synthetic text');
+  assert.match(await findText(), /نتیجه‌ای پیدا نشد/);
+  assert.equal(await evaluate('document.querySelector("#find-next").disabled'), true);
+  assert.equal(await currentValue(), "40");
+  await search('');
+  assert.equal(await findText(), "");
+  await pick("0");
+  assert.equal(await evaluate('document.querySelector("#download").disabled'), true);
   const edit = 'شیرین می‌رود؛ نشانی editor@example.invalid، (۱۲).';
   const second = 'فرهاد می‌رود تا نامه‌ای بنویسد.';
   await input(edit);
@@ -135,6 +158,17 @@ try {
   assert.equal(await values(),JSON.stringify(['0', last]));
   assert.equal(await currentValue(),last);
   assert.equal(await evaluate('document.querySelector("#draft").value'),second);
+  await search('می رود');
+  assert.match(await findText(), /نتیجه‌ای پیدا نشد/, "search does not erase Persian half-spaces");
+  await search('می‌رود');
+  assert.match(await findText(), /۲ بند/);
+  assert.equal(await currentValue(), last);
+  await click("#find-next");
+  assert.equal(await currentValue(), "0");
+  assert.equal(await evaluate('document.querySelector("#draft").value'),edit);
+  await search('lantern');
+  assert.match(await findText(), /نتیجه‌ای پیدا نشد/, "draft filter constrains the search");
+  await search('');
   await pick("0");
   assert.equal(await evaluate('document.querySelector("#draft").value'),edit);
   await input(sourceNeedle);
@@ -181,7 +215,14 @@ try {
   assert.equal(events.filter(e => e.method === 'Log.entryAdded' && e.params.entry.source === 'security').length, 0);
   await tab('Emulation.setDeviceMetricsOverride', {width:1200,height:960,deviceScaleFactor:1,mobile:false});
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".content")).gridTemplateColumns.split(" ").length'),2);
-  console.log('Offline Chromium draft navigation and exact edit/download -> persisted preview and DOCX; narrow/wide UI; zero page network requests');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  await search('editor@example.invalid');
+  assert.match(await findText(), /۱ بند/);
+  await click("#find-next");
+  assert.equal(await currentValue(), "0");
+  assert.equal(await evaluate('document.querySelector("#draft").value'), edit);
+  assert.equal(events.filter(e => e.method === 'Network.requestWillBeSent' && /^https?:/.test(e.params.request.url)).length, 0);
+  console.log('Offline Chromium exact chapter search + draft navigation (390/1200px), edit/download -> persisted preview and DOCX, zero page network requests');
 } finally {
   child.kill();
   await fs.rm(work, {recursive:true,force:true}).catch(()=>{});

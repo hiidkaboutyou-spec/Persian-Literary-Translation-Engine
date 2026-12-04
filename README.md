@@ -266,6 +266,12 @@ literary-engine project export ./my-book --export-format docx
 Use the edited-paragraph filter to review pending drafts in a long
 chapter. Paragraph numbers stay the same as in the full list, and
 switching views does not save, discard or reorder drafts.
+Use chapter search to find exact text in the source or the latest Persian
+drafts. Press Enter or use Next/Previous to jump without changing any drafts.
+Typing a query does not switch the active paragraph. With the edited-only
+filter on, search stays within those edited paragraphs. Search keeps
+half-spaces and punctuation as typed; it never replaces text or writes
+the query to a project file.
 
 Saving a draft in the browser creates a JSON file, not a manuscript change.
 `editor-apply` validates every edit in the packet before saving the
