@@ -93,9 +93,10 @@ pub fn load_manuscript(
     } else {
         None
     };
-    // First analysis keeps the existing parser identity algorithm. Only a
-    // previously recorded identity is reused when the filesystem path changes.
-    let manuscript = match book_id {
+    // A copy may move to an immutable revision directory after re-import.
+    // Use the logical identity sealed by that import instead of its storage path.
+    // Legacy manifests keep the prior filename-based fallback.
+    let manuscript = match book_id.or_else(|| record.storage_manuscript_id.clone()) {
         Some(id) => ingest_file_for_book(&source_path, &id),
         None => ingest_file(&source_path),
     };

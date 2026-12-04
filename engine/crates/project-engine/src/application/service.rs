@@ -295,6 +295,16 @@ impl ApplicationService {
             Utc::now(),
         )?;
         let mut manifest = load_manifest(&project.layout)?;
+        if manifest
+            .source
+            .as_ref()
+            .is_some_and(|previous| previous.fingerprint != record.fingerprint)
+        {
+            // Previous files and run checkpoints stay on disk. They no longer
+            // describe the newly imported source in the active workbench.
+            manifest.translation = None;
+            manifest.export = None;
+        }
         manifest.source = Some(record.clone());
         if manifest.publication_metadata.take().is_some() {
             manifest.export = None;

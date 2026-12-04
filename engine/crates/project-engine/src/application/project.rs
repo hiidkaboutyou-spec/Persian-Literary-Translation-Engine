@@ -3,7 +3,8 @@
 //! ```text
 //! <project-dir>/
 //!   project.json                      application manifest (schema 1)
-//!   source/<original>                 immutable imported source copy
+//!   source/<original>                 first immutable imported source copy
+//!   source/.revisions/<digest>/<name>  distinct imports with the same basename
 //!   intelligence/deterministic.json   Phase 13 artifact
 //!   intelligence/advanced.json        Phase 15 artifact
 //!   review/review-ledger.json         Phase 14 ledger
@@ -11,6 +12,7 @@
 //!   canon/glossary.json               canonical Glossary
 //!   translation/progress.json         durable translation progress
 //!   translation/chapters/             per-chapter artifacts + checkpoints
+//!   translation-archive/<id>/run      previous checkpoints from an explicit new run
 //!   history/history.json              bounded audit history
 //!   exports/                          DOCX exports
 //!   .lock                             project lock
@@ -22,6 +24,7 @@ use super::models::{
     SourceRecord, VecEventSink, PROJECT_SCHEMA_VERSION,
 };
 use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -477,6 +480,64 @@ fn history_detail(event: &ProjectEvent) -> (String, String) {
     }
 }
 
+pub(super) fn ensure_real_storage_directory(path: &Path) -> Result<(), ApplicationError> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir()) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(ApplicationError::PersistenceFailure(format!(
+            "project storage must be a regular directory: {error}"
+        ))),
+    }
+}
+
+/// A project import is serialized by its lock (or is creating a new project).
+/// Never replace an already present copy, even when the basename is reused.
+fn write_or_reuse_source(path: &Path, bytes: &[u8]) -> Result<bool, ApplicationError> {
+    match fs::symlink_metadata(path) {
+        Ok(entry) if entry.is_file() && entry.len() == bytes.len() as u64 => {
+            Ok(fs::read(path)? == bytes)
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            atomic_write_bytes(path, bytes)?;
+            Ok(true)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn save_immutable_source_copy(
+    layout: &ProjectLayout,
+    basename: &str,
+    bytes: &[u8],
+) -> Result<String, ApplicationError> {
+    ensure_real_storage_directory(&layout.source_dir)?;
+    if write_or_reuse_source(&layout.source_dir.join(basename), bytes)? {
+        return Ok(format!("source/{basename}"));
+    }
+
+    // Keep the original basename so readers without explicit title metadata
+    // retain the same fallback title. The manifest's existing fingerprint
+    // format does not change; the SHA-256 only names the retained copy.
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    let revisions = layout.source_dir.join(".revisions");
+    ensure_real_storage_directory(&revisions)?;
+    let version = revisions.join(&digest);
+    ensure_real_storage_directory(&version)?;
+    if write_or_reuse_source(&version.join(basename), bytes)? {
+        return Ok(format!("source/.revisions/{digest}/{basename}"));
+    }
+    Err(ApplicationError::PersistenceFailure(
+        "An existing source revision has different bytes. The original copies were left untouched."
+            .into(),
+    ))
+}
+
 pub(crate) fn import_source_record(
     layout: &ProjectLayout,
     source_path: &Path,
@@ -502,8 +563,30 @@ pub(crate) fn import_source_record(
         ApplicationError::ImportFailed(source_path.to_path_buf(), error.to_string())
     })?;
     let fingerprint = super::models::content_fingerprint(&bytes);
-    let stored = layout.source_dir.join(&original_filename);
-    atomic_write_bytes(&stored, &bytes)?;
+    let stored_relative_path = save_immutable_source_copy(layout, &original_filename, &bytes)?;
+
+    let manifest = load_manifest(layout)?;
+    let previous_id = manifest
+        .source
+        .iter()
+        .find(|previous| {
+            previous.original_filename == original_filename
+                && previous.title == manuscript.book.title
+        })
+        .and_then(|previous| {
+            manifest
+                .analysis
+                .as_ref()
+                .filter(|analysis| analysis.source_fingerprint == previous.fingerprint)
+                .and_then(|analysis| analysis.manuscript_id.clone())
+                .or_else(|| previous.storage_manuscript_id.clone())
+        });
+    let manuscript_id = previous_id.unwrap_or_else(|| {
+        document_engine::legacy_document_identity(
+            &layout.source_dir.join(&original_filename),
+            &manuscript.book.title,
+        )
+    });
 
     let mut scenes = 0usize;
     let mut paragraphs = 0usize;
@@ -516,16 +599,11 @@ pub(crate) fn import_source_record(
 
     Ok(SourceRecord {
         original_filename,
-        stored_relative_path: format!(
-            "source/{}",
-            stored
-                .file_name()
-                .and_then(|v| v.to_str())
-                .unwrap_or("source")
-        ),
+        stored_relative_path,
         format,
         fingerprint,
         size_bytes: bytes.len() as u64,
+        storage_manuscript_id: Some(manuscript_id),
         book_id: manuscript.book.id.clone(),
         title: manuscript.book.title.clone(),
         chapter_count: manuscript.chapters.len(),

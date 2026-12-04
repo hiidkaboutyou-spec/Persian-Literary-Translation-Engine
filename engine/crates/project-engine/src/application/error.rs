@@ -53,6 +53,9 @@ pub enum ApplicationError {
     ProviderAuthenticationFailed(String),
     #[error("This paragraph changed since you loaded it. Copy your draft if needed, then reload the chapter before saving.")]
     EditConflict,
+    /// Same UI recovery as a stale paragraph, with a specific source remedy.
+    #[error("{0}")]
+    EditBasisConflict(&'static str),
     #[error("This edit changes EPUB markers for links, notes, or formatting. Keep the markers and edit the prose around them.")]
     EditStructureConflict,
     #[error("Publication metadata changed since you loaded it. Keep your draft and reload before saving.")]
@@ -99,7 +102,7 @@ impl ApplicationError {
             Self::AdvancedAnalysisFailed(_) => "advanced_analysis_failed",
             Self::ProviderNotConfigured(_) => "provider_not_configured",
             Self::ProviderAuthenticationFailed(_) => "provider_authentication_failed",
-            Self::EditConflict => "edit_conflict",
+            Self::EditConflict | Self::EditBasisConflict(_) => "edit_conflict",
             Self::EditStructureConflict => "edit_structure_conflict",
             Self::PublicationMetadataConflict => "publication_metadata_conflict",
             Self::PublicationMetadataUnavailable(_) => "publication_metadata_unavailable",
@@ -132,9 +135,10 @@ impl ApplicationError {
             Self::ReviewConflict(_)
             | Self::ReviewRevisionUnavailable(_)
             | Self::PromotionBlocked(_) => RecoveryHint::ResolveReviewConflict,
-            Self::EditConflict | Self::EditStructureConflict | Self::PilotReviewUnavailable(_) => {
-                RecoveryHint::None
-            }
+            Self::EditConflict
+            | Self::EditBasisConflict(_)
+            | Self::EditStructureConflict
+            | Self::PilotReviewUnavailable(_) => RecoveryHint::None,
             Self::NoCheckpoint | Self::ResumeIncompatible(_) => RecoveryHint::ResumeExistingRun,
             Self::ProjectLocked => RecoveryHint::UnlockProject,
             Self::ProjectNotFound(_) => RecoveryHint::None,
