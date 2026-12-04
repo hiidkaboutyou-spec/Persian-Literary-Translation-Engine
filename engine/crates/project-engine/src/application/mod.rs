@@ -20,7 +20,9 @@ pub mod snapshot;
 pub mod translation;
 
 pub use analysis::AdvancedAnalysisSettings;
-pub use document_engine::{BookChapterLayout, BookFontProfile, BookHtmlOptions, BookPrintProfile};
+pub use document_engine::{
+    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookParagraphStyle, BookPrintProfile,
+};
 pub use error::{ApplicationError, ApplicationErrorPayload, RecoveryHint};
 pub use human_review_workflow::{
     CanonPromotionPlan, ConflictResolution, DecisionAction, ReviewedValue,

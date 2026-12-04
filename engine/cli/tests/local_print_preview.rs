@@ -141,6 +141,19 @@ fn print_options_preview_persisted_edits_without_changing_project_state() {
             2
         );
     }
+    for profile in ["compact-paperback", "large-reading"] {
+        let opts = ["--print-profile", profile, "--chapter-layout", "print-book"];
+        let baseline = as_html(preview(&root, &opts));
+        let with_default = [opts.as_slice(), &["--paragraph-style", "spaced"]].concat();
+        assert_eq!(as_html(preview(&root, &with_default)), baseline);
+        let with_indent = [opts.as_slice(), &["--paragraph-style", "first-line"]].concat();
+        let styled = as_html(preview(&root, &with_indent));
+        assert!(styled.contains("text-indent: 1.25em"));
+        assert_eq!(
+            styled.split_once("</head>").unwrap().1,
+            baseline.split_once("</head>").unwrap().1
+        );
+    }
     let destination = fixture.path().join("private book.HTML");
     let file_options = [
         "--output",
@@ -151,6 +164,8 @@ fn print_options_preview_persisted_edits_without_changing_project_state() {
         "large-reading",
         "--chapter-layout",
         "print-book",
+        "--paragraph-style",
+        "first-line",
     ];
     let expected_html = as_html(preview(&root, &file_options[2..]));
     let created = preview(&root, &file_options);
@@ -226,6 +241,15 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
             "--font-profile",
             "vazirmatn",
         ][..],
+        &["--paragraph-style", "first-line"][..],
+        &["--paragraph-style", "not-a-style"][..],
+        &["--paragraph-style"][..],
+        &[
+            "--paragraph-style",
+            "spaced",
+            "--paragraph-style",
+            "first-line",
+        ][..],
         &["--output"][..],
         &["--output", "output.html", "--output", "second.html"][..],
         &["--output", "book.pdf"][..],
@@ -239,6 +263,7 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
             stderr.contains("usage:")
                 || stderr.contains("unknown print profile")
                 || stderr.contains("unknown font profile")
+                || stderr.contains("unknown paragraph style")
                 || stderr.contains("preview output must end in .html"),
             "{stderr}"
         );

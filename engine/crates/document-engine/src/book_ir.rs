@@ -234,6 +234,7 @@ pub enum BookIrError {
     InvalidStrongSpan(String),
     InvalidEmSpan(String),
     PrintBookRequiresPaper,
+    ParagraphStyleRequiresPaper,
     PrintBookRequiresTitleAndOpeningChapter,
 }
 

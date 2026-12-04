@@ -54,6 +54,13 @@ const PRINT_BOOK_STYLE: &str = r#"
 }
 "#;
 
+const FIRST_LINE_STYLE: &str = r#"
+@media print {
+  main > p[data-block-id] { margin-block: 0; text-indent: 1.25em; }
+  main > :is(header, nav.book-chapters, h2, h3, h4, h5, h6, .scene-break) + p[data-block-id] { text-indent: 0; }
+}
+"#;
+
 /// Built-in paper layout for a local browser preview. These profiles do not
 /// select or bundle fonts and are not a PDF export or publishing approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +114,16 @@ pub enum BookFontProfile {
     Vazirmatn,
 }
 
+/// Paragraph treatment for the local print view only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookParagraphStyle {
+    /// Preserve the existing browser paragraph spacing.
+    #[default]
+    Spaced,
+    /// Indent successive paragraphs without extra space between them.
+    FirstLine,
+}
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -116,6 +133,7 @@ pub struct BookHtmlOptions {
     pub font_profile: BookFontProfile,
     /// Whether print preserves continuous flow or opens chapters on new pages.
     pub chapter_layout: BookChapterLayout,
+    pub paragraph_style: BookParagraphStyle,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -170,6 +188,10 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     book.validate()?;
     let profile = options.print_profile;
     let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
+    let first_line = options.paragraph_style == BookParagraphStyle::FirstLine;
+    if first_line && profile.is_none() {
+        return Err(BookIrError::ParagraphStyleRequiresPaper);
+    }
     if print_book && profile.is_none() {
         return Err(BookIrError::PrintBookRequiresPaper);
     }
@@ -211,6 +233,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
+    }
+    if first_line {
+        html.push_str(FIRST_LINE_STYLE);
     }
     if options.font_profile == BookFontProfile::Vazirmatn {
         append_vazirmatn_css(&mut html);
@@ -515,6 +540,34 @@ mod tests {
     }
 
     #[test]
+    fn first_line_indent_is_opt_in_print_only_and_requires_paper() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![InlineRun::persian("می‌رود.")],
+        }));
+        let options = BookHtmlOptions {
+            paragraph_style: BookParagraphStyle::FirstLine,
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, options),
+            Err(BookIrError::ParagraphStyleRequiresPaper)
+        );
+        let paper = BookPrintProfile::CompactPaperback;
+        let baseline = render_persian_book_html_with_print_profile(&book, paper).unwrap();
+        let styled = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_profile: Some(paper),
+                ..options
+            },
+        )
+        .unwrap();
+        assert_eq!(styled.replacen(FIRST_LINE_STYLE, "", 1), baseline);
+    }
+
+    #[test]
     fn print_keeps_scene_markers_with_surrounding_text() {
         let html = render_persian_book_html(&BookIr::new("novel", "باغ روشن")).unwrap();
         let (_, print_css) = html.split_once("@media print").unwrap();
@@ -665,6 +718,7 @@ mod tests {
                 print_profile: paper,
                 font_profile: BookFontProfile::Vazirmatn,
                 chapter_layout: print,
+                ..BookHtmlOptions::default()
             },
         )
         .unwrap();
