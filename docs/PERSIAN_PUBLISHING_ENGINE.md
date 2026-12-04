@@ -62,6 +62,13 @@ it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or
 recording history. Rich structural editing is a separate capability; this
 guard does not replace EPUBCheck or qualify any new EPUB source format.
+For an EPUB-origin project, the shared Book IR used by Word and HTML
+preview publishes the verified visible prose, not BookForge's internal
+markers. The saved editor text and source-aware EPUB export retain those
+markers and restore their source structure. This cross-format projection
+does not reconstruct native Word/HTML formatting, links or notes from
+EPUB markup yet; unrecoverable marker/provenance conflicts block it
+instead of showing a successful-looking output.
 
 ### PDF
 

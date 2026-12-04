@@ -2102,4 +2102,20 @@ fn offline_chapter_bundle_does_not_store_a_valid_edit_beside_broken_epub_structu
         document_engine::ingest_file(project.layout.export_dir.join(output.relative_path)).unwrap();
     assert!(reopened.chapters[0].content.contains("هیچ چیز جا نماند."));
     assert!(reopened.chapters[0].content.contains("قول قدیمی"));
+
+    // Both other publication surfaces consume the same saved prose, not
+    // BookForge's internal marker representation.
+    let prose = "شیرین به یادداشت و قول قدیمی فکر می‌کند.";
+    let html = service.render_book_preview_html(&project).unwrap();
+    assert!(html.contains(prose), "missing marker-free preview prose");
+    assert!(html.contains("هیچ چیز جا نماند."));
+    assert!(!html.contains("&lt;m2&gt;"));
+    let word = service.export_project(&project, &mut sink).unwrap();
+    let word =
+        document_engine::ingest_file(project.layout.export_dir.join(word.relative_path)).unwrap();
+    assert!(word.chapters[0].content.contains(prose));
+    assert!(word.chapters[0].content.contains("هیچ چیز جا نماند."));
+    assert!(!word.chapters[0].content.contains("<m2>"));
+    let stored = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(stored.paragraphs[0].translated.contains("<m2>یادداشت</m2>"));
 }

@@ -1,7 +1,10 @@
 //! Validate manual changes against the native source paragraph's EPUB markers.
 //! Keep BookForge's grammar at the document boundary.
 
-use bookforge_core::marker::{parse_empty_marker, parse_marker_close, parse_paired_marker_open};
+use bookforge_core::marker::{
+    is_marker_token, parse_empty_marker, parse_marker_close, parse_paired_marker_open,
+};
+use std::borrow::Cow;
 
 /// Whether the edit retains the exact link, note, and formatting anchor tree.
 /// Independent sibling markers may move with Persian sentence order. Changing
@@ -11,6 +14,32 @@ pub fn preserves_epub_paragraph_markers(source: &str, edited: &str) -> bool {
         (Some(source), Some(edited)) => source == edited,
         _ => false,
     }
+}
+
+/// Project a BookForge-marked block as visible prose for plain Book IR runs.
+/// This is not EPUB reconstruction: the original marked revisions remain
+/// authoritative there. A mismatched anchored tree must not leak markers or
+/// silently lose structure in a plausible-looking cross-format publication.
+pub fn visible_epub_publication_text<'a>(source: &str, edited: &'a str) -> Option<Cow<'a, str>> {
+    let source_tree = marker_tree(source)?;
+    if source_tree != marker_tree(edited)? {
+        return None;
+    }
+    if source_tree.is_empty() {
+        return Some(Cow::Borrowed(edited));
+    }
+
+    let mut visible = String::with_capacity(edited.len());
+    for part in edited.split_inclusive('>') {
+        if let Some(start) = part.rfind('<') {
+            if is_marker_token(&part[start..]) {
+                visible.push_str(&part[..start]);
+                continue;
+            }
+        }
+        visible.push_str(part);
+    }
+    Some(Cow::Owned(visible))
 }
 
 fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
@@ -45,6 +74,32 @@ fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cross_format_projection_only_removes_matching_transport_tokens() {
+        let source = "Read <m1>the <m2>old</m2> note</m1> <r1/>.";
+        let edited = "به <m1>یادداشتِ <m2>قدیمی</m2></m1> نگاه می‌کند<r1/>. الف < ب و <code>.";
+        assert_eq!(
+            visible_epub_publication_text(source, edited).as_deref(),
+            Some("به یادداشتِ قدیمی نگاه می‌کند. الف < ب و <code>.")
+        );
+        assert_eq!(
+            visible_epub_publication_text(source, "بازنویسی بدون نشانه‌ها"),
+            None
+        );
+        assert_eq!(
+            visible_epub_publication_text(source, "<m1>الف</m1><m2>ب</m2><r1/>"),
+            None
+        );
+        assert_eq!(
+            visible_epub_publication_text("plain prose", "الف < ب و <code>."),
+            Some(Cow::Borrowed("الف < ب و <code>."))
+        );
+        assert_eq!(
+            visible_epub_publication_text("plain prose", "متن <m2>ساختگی</m2>"),
+            None
+        );
+    }
 
     #[test]
     fn retained_legacy_and_short_markers_allow_prose_and_sibling_order_changes() {
