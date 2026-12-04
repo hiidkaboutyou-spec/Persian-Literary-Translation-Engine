@@ -206,3 +206,12 @@ to save `exports/manuscript-vazirmatn.epub`. Both font weights and their
 license travel with the file, with no network fetch. Existing EPUB projects
 keep their original typography and assets with the plain **EPUB** option.
 Readers can still override the publisher font in their app.
+
+### Keep manual review decisions with the correct book
+
+Opening a different project, reopening the same folder, or importing another
+source clears the literary and pilot review workspace. Confirm discarding any
+unsaved pilot note, finding, or decision first. Results from the previous
+workspace cannot replace the current review or issue actions in a new book.
+A review already submitted continues in its original project, and its result
+does not overwrite a newer draft in the visible workspace.

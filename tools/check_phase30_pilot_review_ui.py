@@ -65,10 +65,14 @@ if duplicates:
 if parser.inline_handlers:
     raise SystemExit(f"inline event handlers are forbidden: {parser.inline_handlers}")
 
+# Pilot requests must use their captured project rather than the mutable UI
+# selection. Deferred request and write behavior is also tested in Node.
+for command in ("get_pilot_review_summary", "record_pilot_review", "get_translated_chapter"):
+    scoped_invoke = rf'\binvoke\("{command}",\s*\{{\s*projectRoot:\s*project\.root\s*,'
+    if not re.search(scoped_invoke, JS):
+        raise SystemExit(f"missing project-scoped pilot IPC: {command}")
+
 required_js = [
-    'call("get_pilot_review_summary"',
-    'call("record_pilot_review"',
-    'call("get_translated_chapter"',
     'nonNegativeNumberOrNull("pilot-max-targets")',
     'invalidatePilotUi(',
     'could not be resolved in the local translated chapter',
@@ -76,7 +80,8 @@ required_js = [
     'span needs both start and end offsets',
     'Literary review evidence changed. Refresh the pilot workspace',
     'pilotSelectionEpoch',
-    'selectionEpoch !== state.pilotSelectionEpoch',
+    'project.current() && selectionEpoch === state.pilotSelectionEpoch',
+    'project.current() && epoch === state.pilotSummaryEpoch',
     'if (!state.pilotTarget || !state.pilotChapter) return;',
     'Loading selected target…',
     'textContent',
