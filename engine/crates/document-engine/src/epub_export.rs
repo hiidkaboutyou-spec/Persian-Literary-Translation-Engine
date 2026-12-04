@@ -101,7 +101,7 @@ pub fn export_translated_epub_with_chapter_labels(
         .map(|block| block.id.0.clone())
         .collect::<BTreeSet<_>>();
     let provided = validate_translation_mapping(&known_blocks, translations)?;
-    let nav_labels =
+    let mut nav_labels =
         crate::epub_nav_labels::NavLabelPatch::from_book(&book, &provided, revised_headings);
     let block_translations = provided
         .into_iter()
@@ -138,6 +138,7 @@ pub fn export_translated_epub_with_chapter_labels(
         return Err(bookforge_error(error));
     }
 
+    nav_labels.qualify_fragments(source, &rebuild_stage);
     let rtl = is_rtl_language(target_language);
     let candidate = if rtl || !nav_labels.is_empty() {
         if let Err(error) =
@@ -581,6 +582,91 @@ mod tests {
                 .read_to_end(&mut revised_bytes)
                 .unwrap();
             assert_eq!(original_bytes, revised_bytes);
+        }
+    }
+
+    #[cfg(feature = "bookforge-epub")]
+    #[test]
+    fn exact_plain_heading_fragment_follows_manual_title_without_touching_other_anchors() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.epub");
+        let fixture =
+            include_bytes!("../../project-engine/tests/fixtures/cycle14-inline-edit.epub");
+        let mut original = ZipArchive::new(std::io::Cursor::new(fixture)).unwrap();
+        let mut edited = ZipWriter::new(File::create(&source).unwrap());
+        for i in 0..original.len() {
+            let mut entry = original.by_index(i).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let options = SimpleFileOptions::default().compression_method(entry.compression());
+            edited.start_file(name.clone(), options).unwrap();
+            if name == "EPUB/chapter.xhtml" || name == "EPUB/nav.xhtml" {
+                let mut xhtml = String::new();
+                entry.read_to_string(&mut xhtml).unwrap();
+                let xhtml = if name.ends_with("chapter.xhtml") {
+                    xhtml.replace("<h1>", "<h1 id=\"chapter-one\">")
+                } else {
+                    xhtml.replace(
+                        "</ol></nav>",
+                        concat!(
+                        "<li><a href=\"chapter.xhtml#chapter-one\">Chapter One</a></li>",
+                        "<li><a href=\"chapter.xhtml#chapter-one\">A custom label</a></li>",
+                        "<li><a href=\"chapter.xhtml#chapter-one\"><em>Chapter One</em></a></li>",
+                        "<li><a href=\"chapter.xhtml#note\">Chapter One</a></li>",
+                        "</ol></nav>"
+                    ),
+                    )
+                };
+                edited.write_all(xhtml.as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut edited).unwrap();
+            }
+        }
+        edited.finish().unwrap();
+        let book = read_epub(&source).unwrap();
+        let section = book
+            .sections
+            .iter()
+            .find(|section| section.spine_index == 0)
+            .unwrap();
+        let heading = book
+            .blocks
+            .iter()
+            .find(|block| {
+                block.section_id == section.id
+                    && matches!(block.kind, bookforge_core::ir::BlockKind::Heading(_))
+            })
+            .unwrap()
+            .id
+            .0
+            .clone();
+        let edited_title = "فصل & روشن";
+        let translations = [EpubBlockTranslation::new(&heading, edited_title)];
+        let base = temp.path().join("unchanged-label.epub");
+        let output = temp.path().join("checked-label.epub");
+        export_translated_epub(&source, &base, "fa", &translations).unwrap();
+        export_translated_epub_with_chapter_labels(
+            &source,
+            &output,
+            "fa",
+            &translations,
+            &[heading],
+        )
+        .unwrap();
+        let read = |file: &Path, path: &str| {
+            let mut zip = ZipArchive::new(File::open(file).unwrap()).unwrap();
+            let mut bytes = Vec::new();
+            zip.by_name(path).unwrap().read_to_end(&mut bytes).unwrap();
+            bytes
+        };
+        let nav = String::from_utf8(read(&base, "EPUB/nav.xhtml")).unwrap();
+        let wanted = nav.replacen(">Chapter One</a>", ">فصل &amp; روشن</a>", 2);
+        let actual = String::from_utf8(read(&output, "EPUB/nav.xhtml")).unwrap();
+        assert_eq!(actual, wanted);
+        assert!(actual.contains("chapter.xhtml#chapter-one\">فصل &amp; روشن</a>"));
+        assert!(actual.contains("chapter.xhtml#note\">Chapter One</a>"));
+        assert!(actual.contains("chapter.xhtml#chapter-one\"><em>Chapter One</em></a>"));
+        for path in ["EPUB/chapter.xhtml", "EPUB/style.css", "EPUB/pixel.png"] {
+            assert_eq!(read(&base, path), read(&output, path));
         }
     }
 

@@ -1,6 +1,6 @@
-//! Update only checked, document-root TOC labels for manually edited chapters.
+//! Update only checked EPUB 3 TOC labels for manually edited chapters.
 //! Original hrefs, hierarchy, custom labels, formatting and other navs are
-//! never changed. No archive or external resource is opened by this module.
+//! never changed. A heading fragment must survive in the source and rebuilt archive.
 use bookforge_core::ir::{BlockKind, Book};
 use quick_xml::{
     events::{BytesStart, Event},
@@ -8,7 +8,11 @@ use quick_xml::{
     NsReader, XmlVersion,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::Read;
 use std::ops::Range;
+use std::path::Path;
+use zip::ZipArchive;
 
 const XHTML: &[u8] = b"http://www.w3.org/1999/xhtml";
 const EPUB: &[u8] = b"http://www.idpf.org/2007/ops";
@@ -16,11 +20,13 @@ const EPUB: &[u8] = b"http://www.idpf.org/2007/ops";
 struct Label {
     previous: String,
     new: String,
+    heading_path: Vec<usize>,
 }
 
 pub(super) struct NavLabelPatch {
     docs: BTreeSet<String>,
     labels: BTreeMap<String, Label>,
+    fragments: BTreeMap<String, String>,
 }
 
 impl NavLabelPatch {
@@ -90,12 +96,49 @@ impl NavLabelPatch {
                         Label {
                             previous,
                             new: new.into(),
+                            heading_path: block.dom_path.0.clone(),
                         },
                     );
                 }
             }
         }
-        Self { docs, labels }
+        Self {
+            docs,
+            labels,
+            fragments: BTreeMap::new(),
+        }
+    }
+
+    /// The optional fragment enhancement never disables existing root-label
+    /// handling. Only an unambiguous heading in both archive copies qualifies.
+    pub(super) fn qualify_fragments(&mut self, source: &Path, rebuilt: &Path) {
+        if self.is_empty() {
+            return;
+        }
+        let open = |path| ZipArchive::new(File::open(path).ok()?).ok();
+        let (Some(mut source), Some(mut rebuilt)) = (open(source), open(rebuilt)) else {
+            return;
+        };
+        let mut targets = BTreeSet::new();
+        for doc in &self.docs {
+            if let Some(xml) = archive_xhtml(&mut rebuilt, doc) {
+                fragment_targets(doc, &xml, &mut targets);
+            }
+        }
+        for (path, label) in self
+            .labels
+            .iter()
+            .filter(|(path, _)| targets.contains(*path))
+        {
+            let from = archive_xhtml(&mut source, path)
+                .and_then(|xml| plain_heading_fragment(&xml, &label.heading_path, &label.previous));
+            let Some(fragment) = from else { continue };
+            let to = archive_xhtml(&mut rebuilt, path)
+                .and_then(|xml| plain_heading_fragment(&xml, &label.heading_path, &label.new));
+            if to.as_ref() == Some(&fragment) {
+                self.fragments.insert(path.clone(), fragment);
+            }
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -111,8 +154,163 @@ impl NavLabelPatch {
         path: &str,
         xml: &str,
     ) -> Result<Option<String>, crate::DocumentError> {
-        patch_toc(xml, path, &self.labels)
+        patch_toc(xml, path, &self.labels, &self.fragments)
     }
+}
+
+const MAX_HEADING_XHTML_BYTES: u64 = 4 * 1024 * 1024;
+
+fn archive_xhtml(archive: &mut ZipArchive<File>, path: &str) -> Option<String> {
+    let entry = archive.by_name(path).ok()?;
+    if entry.size() > MAX_HEADING_XHTML_BYTES {
+        return None;
+    }
+    let mut xml = String::new();
+    entry
+        .take(MAX_HEADING_XHTML_BYTES + 1)
+        .read_to_string(&mut xml)
+        .ok()?;
+    (xml.len() as u64 <= MAX_HEADING_XHTML_BYTES).then_some(xml)
+}
+
+// A cheap candidate pass avoids opening chapter assets in books whose TOC
+// only uses document-root links. The actual rewriter still checks EPUB TOC
+// ancestry, plain label text, exact fragment identity and unchanged href.
+fn fragment_targets(path: &str, xml: &str, targets: &mut BTreeSet<String>) {
+    let mut reader = NsReader::from_str(xml);
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(ref event) => {
+                let (ns, name) = reader.resolver().resolve_element(event.name());
+                if !matches!(ns, ResolveResult::Bound(Namespace(XHTML))) || name.as_ref() != b"a" {
+                    continue;
+                }
+                let Ok(Some(href)) = event.try_get_attribute("href") else {
+                    continue;
+                };
+                let Ok(href) = href.normalized_value(XmlVersion::Implicit1_0) else {
+                    continue;
+                };
+                if let Some((doc, frag)) = href.split_once('#') {
+                    if bare_fragment(frag) {
+                        if let Some(doc) = local_path(path, doc) {
+                            targets.insert(doc);
+                        }
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+}
+
+fn bare_fragment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// Follow the exact BookForge element path (including empty sibling elements).
+/// The plain-text and identical-ID checks also rule out path drift from note
+/// normalization or reconstruction. Do not select by displayed label alone.
+fn plain_heading_fragment(xml: &str, path: &[usize], text: &str) -> Option<String> {
+    let mut reader = NsReader::from_str(xml);
+    let mut stack: Vec<(usize, usize)> = Vec::new(); // (index, next child index)
+    let mut ids = BTreeMap::<String, usize>::new();
+    let mut active: Option<(String, String)> = None;
+    let mut found = None;
+    loop {
+        let event = reader.read_event().ok()?;
+        match &event {
+            Event::Start(e) | Event::Empty(e) => {
+                if active.is_some() {
+                    return None; // A rich heading stays out of the fragment enhancement.
+                }
+                let index = stack.last_mut().map_or(0, |(_, next)| {
+                    let old = *next;
+                    *next += 1;
+                    old
+                });
+                let (ns, name) = reader.resolver().resolve_element(e.name());
+                let xhtml = matches!(ns, ResolveResult::Bound(Namespace(XHTML)));
+                if xhtml && name.as_ref() == b"base" {
+                    return None;
+                }
+                let mut id = None;
+                for attr in e.attributes() {
+                    let attr = attr.ok()?;
+                    match attr.key.as_ref() {
+                        b"xml:base" => return None,
+                        b"id" | b"xml:id" => {
+                            let value = attr.normalized_value(XmlVersion::Implicit1_0).ok()?;
+                            if bare_fragment(&value) {
+                                *ids.entry(value.to_string()).or_default() += 1;
+                                if attr.key.as_ref() == b"id" {
+                                    id = Some(value.into_owned());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if matches!(event, Event::Start(_)) {
+                    stack.push((index, 0));
+                    if xhtml
+                        && matches!(name.as_ref(), b"h1" | b"h2" | b"h3" | b"h4" | b"h5" | b"h6")
+                        && stack.iter().map(|(i, _)| i).eq(path)
+                    {
+                        if found.is_some() {
+                            return None;
+                        }
+                        active = Some((id?, String::new()));
+                    }
+                }
+            }
+            Event::Text(t) => {
+                if let Some((_, content)) = &mut active {
+                    content.push_str(&t.html_content().ok()?);
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if let Some((_, content)) = &mut active {
+                    let entity = format!("&{};", reference.decode().ok()?);
+                    content.push_str(&quick_xml::escape::unescape(&entity).ok()?);
+                }
+            }
+            Event::End(_) => {
+                stack.pop()?;
+                if let Some((id, content)) = active.take() {
+                    if normalized(&content) != normalized(text) {
+                        return None;
+                    }
+                    found = Some(id);
+                }
+            }
+            Event::Eof => break,
+            Event::DocType(_) => return None,
+            _ if active.is_some() => return None,
+            _ => {}
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    let id = found?;
+    (ids.get(&id) == Some(&1)).then_some(id)
+}
+
+fn target_document(path: &str, href: &str, fragments: &BTreeMap<String, String>) -> Option<String> {
+    let Some((resource, fragment)) = href.split_once('#') else {
+        return local_path(path, href);
+    };
+    if !bare_fragment(fragment) {
+        return None;
+    }
+    let target = local_path(path, resource)?;
+    (fragments.get(&target).is_some_and(|id| id == fragment)).then_some(target)
 }
 
 fn normalized(s: &str) -> String {
@@ -180,6 +378,7 @@ fn patch_toc(
     xml: &str,
     path: &str,
     labels: &BTreeMap<String, Label>,
+    fragments: &BTreeMap<String, String>,
 ) -> Result<Option<String>, crate::DocumentError> {
     let mut reader = NsReader::from_str(xml);
     let mut depth = 0usize;
@@ -221,7 +420,7 @@ fn patch_toc(
                         let decoded = href
                             .normalized_value(XmlVersion::Implicit1_0)
                             .map_err(xml_error)?;
-                        if let Some(label) = local_path(path, decoded.as_ref())
+                        if let Some(label) = target_document(path, decoded.as_ref(), fragments)
                             .and_then(|target| labels.get(&target))
                         {
                             anchor = Some(Candidate {
@@ -292,6 +491,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_fragment_requires_exact_heading_path_unique_id_plain_text_and_stable_name() {
+        let doc = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><section><br/><h1 id="chapter-one">Chapter one</h1><h2 id="sub">Chapter one</h2></section></body></html>"#;
+        let path = &[0, 0, 0, 1];
+        assert_eq!(
+            plain_heading_fragment(doc, path, "Chapter one").as_deref(),
+            Some("chapter-one")
+        );
+        assert_eq!(
+            plain_heading_fragment(doc, &[0, 0, 0, 0], "Chapter one"),
+            None
+        );
+        assert_eq!(plain_heading_fragment(doc, path, "Already changed"), None);
+        let duplicate = doc.replace(r#"id="sub""#, r#"id="chapter-one""#);
+        assert_eq!(
+            plain_heading_fragment(&duplicate, path, "Chapter one"),
+            None
+        );
+        let marked = doc.replace(">Chapter one</h1>", "><em>Chapter one</em></h1>");
+        assert_eq!(plain_heading_fragment(&marked, path, "Chapter one"), None);
+        let escaped = doc.replace(">Chapter one</h1>", ">فصل &amp; روشن</h1>");
+        assert_eq!(
+            plain_heading_fragment(&escaped, path, "فصل & روشن").as_deref(),
+            Some("chapter-one")
+        );
+        let fragments =
+            BTreeMap::from([("EPUB/chapter.xhtml".to_string(), "chapter-one".to_string())]);
+        assert_eq!(
+            target_document("EPUB/nav.xhtml", "chapter.xhtml#chapter-one", &fragments).as_deref(),
+            Some("EPUB/chapter.xhtml")
+        );
+        for mismatch in [
+            "chapter.xhtml#sub",
+            "chapter.xhtml#chapter%2Done",
+            "chapter.xhtml#chapter-one#sub",
+            "chapter.xhtml?x#chapter-one",
+            "#chapter-one",
+        ] {
+            assert!(target_document("EPUB/nav.xhtml", mismatch, &fragments).is_none());
+        }
+    }
+
+    #[test]
     fn only_a_plain_matching_toc_label_for_a_local_document_root_is_rewritten() {
         let input = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops">
 <nav e:type="toc"><ol>
@@ -308,11 +549,17 @@ mod tests {
             Label {
                 previous: "Chapter one".into(),
                 new: "فصل & روشن".into(),
+                heading_path: Vec::new(),
             },
         )]);
-        let actual = patch_toc(input, "EPUB/Navigation/nav.xhtml", &labels)
-            .unwrap()
-            .unwrap();
+        let actual = patch_toc(
+            input,
+            "EPUB/Navigation/nav.xhtml",
+            &labels,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             actual,
             input.replacen(" Chapter one ", " فصل &amp; روشن ", 1)
@@ -323,7 +570,8 @@ mod tests {
                 "<nav e:type=\"toc\" xml:base=\"elsewhere/\">"
             ),
             "EPUB/Navigation/nav.xhtml",
-            &labels
+            &labels,
+            &BTreeMap::new(),
         )
         .unwrap()
         .is_none());

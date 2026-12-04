@@ -69,10 +69,12 @@ it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or
 recording history. Rich structural editing is a separate capability; this
 guard does not replace EPUBCheck or qualify any new EPUB source format.
-A manually revised chapter heading can also update a matching plain EPUB 3
-TOC label for that chapter's document root. The source heading, exact local
-target and old label must all match; hrefs, links to fragment targets,
-rich or custom labels, landmarks, and legacy NCX stay unchanged.
+A manually revised chapter heading can update a matching plain EPUB 3 TOC
+label for that chapter's document root or its uniquely verified heading ID.
+The exact saved source block, old label, and target must match. Fragment
+targets are checked against the heading's element position and ID in both
+the imported and rebuilt XHTML. Hrefs, links to subheadings or notes,
+rich/custom labels, landmarks, and legacy NCX stay unchanged.
 For an EPUB-origin project, the shared Book IR used by Word and HTML
 preview publishes the verified visible prose, not BookForge's internal
 markers. The saved editor text and source-aware EPUB export retain those
