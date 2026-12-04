@@ -5,11 +5,13 @@ import re
 import subprocess as sp
 import sys
 # Only this built-in fixture flows through the CLI; never accept source manuscripts.
-comparison = len(sys.argv) == 4 and sys.argv[3] == "--comparison-inputs"
-if len(sys.argv) != 3 and not comparison:
+mode = sys.argv[3] if len(sys.argv) == 4 else None
+if len(sys.argv) not in (3, 4) or mode not in (None, "--comparison-inputs", "--print-book"):
     raise SystemExit(
-        "usage: make-fixtures.py <local literary-engine> <new work directory> [--comparison-inputs]"
+        "usage: make-fixtures.py <local literary-engine> <new work directory> "
+        "[--comparison-inputs | --print-book]"
     )
+comparison = mode == "--comparison-inputs"
 exe = str(Path(sys.argv[1]).resolve(strict=True))
 root = Path(sys.argv[2]).resolve()
 root.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -113,12 +115,38 @@ if comparison:
     print("Created comparison inputs from the saved synthetic book; no renderer ran.")
     raise SystemExit(0)
 
+chapter_layout = ["--chapter-layout", "print-book"] if mode == "--print-book" else []
+# Fixed expectations, not counts/locations learned from the PDF under test.
+print_expectations = {
+    "compact-paperback": (5, 420, 595, 4),
+    "large-reading": (7, 499, 709, 5),
+}
 for profile in ('compact-paperback','large-reading'):
-    raw = cli('preview-html',proj,'--print-profile',profile,'--font-profile','vazirmatn')
+    raw = cli('preview-html',proj,'--print-profile',profile,'--font-profile','vazirmatn', *chapter_layout)
     if 'dir="rtl"' not in raw or 'font-src data:' not in raw:
         raise RuntimeError("expected right-to-left preview with a local embedded font")
+    if mode == "--print-book" and (
+        raw.count('data-print-chapter="new-page"') != 2 or 'print-book-cover' not in raw
+    ):
+        raise RuntimeError("expected a cover and two actual print chapter openings")
     for needle in ["editor@example.org", "می‌رود", "پایانِ", "مُحَمَّد", "بازبینی"]:
         if needle not in raw:
             raise RuntimeError("an expected synthetic source anchor is missing from preview")
     write(root/f'{profile}.html',raw)
+    if mode == "--print-book":
+        base = json.loads((Path(__file__).parent / "fixtures" / f"{profile}.json").read_text(
+            encoding="utf-8",
+        ))
+        pages, width, height, chapter_two = print_expectations[profile]
+        positions = {1: 2, 3: chapter_two}
+        manifest = dict(base, id=f"{profile}-print-book", pages=pages,
+                        positive=[dict(anchor, page=positions[anchor["page"]])
+                                  for anchor in base["positive"]],
+                        print_layout={"width_pt": width, "height_pt": height, "outline": [
+                            {"title": "آزمون ساختگی کتاب", "page": 1},
+                            {"title": "Chapter 1", "page": 2},
+                            {"title": "Chapter 2", "page": chapter_two},
+                        ]})
+        write(root / f"{profile}-review.json", json.dumps(manifest, ensure_ascii=False))
+
 print('Created disposable synthetic project and two canonical HTML previews.')

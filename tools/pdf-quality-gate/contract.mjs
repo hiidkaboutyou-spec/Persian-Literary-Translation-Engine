@@ -8,7 +8,9 @@ function exactKeys(value, keys) {
 }
 
 export function parseFixture(value) {
-  if (!exactKeys(value, ["version", "kind", "id", "pages", "outline_minimum", "fonts", "positive", "negative"]) ||
+  const keys = ["version", "kind", "id", "pages", "outline_minimum", "fonts", "positive", "negative"];
+  if (value && Object.hasOwn(value, "print_layout")) keys.push("print_layout");
+  if (!exactKeys(value, keys) ||
     value.version !== 1 || value.kind !== "synthetic" ||
     typeof value.id !== "string" || !identifier.test(value.id) ||
     !cap(value.pages, 1, 24) || !cap(value.outline_minimum, 1, 200) ||
@@ -18,6 +20,20 @@ export function parseFixture(value) {
     !Array.isArray(value.positive) || !cap(value.positive.length, 1, 32) ||
     !Array.isArray(value.negative) || !cap(value.negative.length, 1, 8)) {
     throw new Error("invalid synthetic PDF fixture");
+  }
+  if (Object.hasOwn(value, "print_layout")) {
+    const layout = value.print_layout;
+    if (!exactKeys(layout, ["width_pt", "height_pt", "outline"]) ||
+        !cap(layout.width_pt, 250, 1050) || !cap(layout.height_pt, 350, 1500) ||
+        layout.height_pt <= layout.width_pt ||
+        !Array.isArray(layout.outline) || !cap(layout.outline.length, 2, 24) ||
+        layout.outline.length !== value.outline_minimum ||
+        !layout.outline.every((item,i) => exactKeys(item, ["title", "page"]) &&
+          typeof item.title === "string" && item.title.trim().length > 0 && item.title.length <= 120 &&
+          cap(item.page, 1, value.pages) &&
+          (i === 0 ? item.page === 1 : item.page > layout.outline[i-1].page))) {
+      throw new Error("invalid synthetic print layout fixture");
+    }
   }
   const ids = new Set();
   const texts = new Set();
@@ -53,6 +69,39 @@ export function resolveViewerAsset(origin, requestUrl, method) {
   }
 }
 
+// Poppler bbox is used only for the fixed, disposable print-book fixture.
+export function readPrintBoxes(bbox) {
+  return [...bbox.matchAll(/<page width="([0-9.]+)" height="([0-9.]+)">([\s\S]*?)<\/page>/g)]
+    .map(([, width, height, contents]) => {
+      width = Number(width);
+      height = Number(height);
+      const folios = [...contents.matchAll(
+        /<word xMin="([0-9.]+)" yMin="([0-9.]+)" xMax="([0-9.]+)" yMax="([0-9.]+)">([^<]*)<\/word>/g,
+      )].filter(([, x1, y1, x2, y2]) =>
+        Number(y1) >= height - 46 && Number(y2) <= height - 4 &&
+        Math.abs((Number(x1) + Number(x2)) / 2 - width / 2) <= 10,
+      ).map(word => word[5]);
+      return {width, height, folios};
+    });
+}
+
+const persianDigits = value => String(value).replace(/[0-9]/g, digit => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
+
+function assessPrint(layout, evidence, count) {
+  const boxes = evidence.printBoxes ?? [];
+  const outline = evidence.resolvedOutline ?? [];
+  return {
+    printPaper: boxes.length === count && boxes.every(({width,height}) =>
+      Math.abs(width - layout.width_pt) <= 1.5 && Math.abs(height - layout.height_pt) <= 1.5),
+    printFolios: boxes.length === count && boxes.every(({folios}, index) =>
+      index === 0 ? folios.length === 0 :
+        folios.length === 1 && folios[0] === persianDigits(index + 1)),
+    printDestinations: outline.length === layout.outline.length &&
+      layout.outline.every(({title,page}, index) => outline[index]?.title === title &&
+        outline[index]?.page === page),
+  };
+}
+
 export function assess(fixture, evidence) {
   const fonts = evidence.fonts ?? [];
   const clips = evidence.clips ?? [];
@@ -70,6 +119,9 @@ export function assess(fixture, evidence) {
       fixture.fonts.every(name => fonts.some(font => font.name.replace(/^[A-Z]{6}\+/, "") === name)),
     trustedCopy: clips.length === fixture.pages && clips.every(x => x.trusted === true),
   };
+  if (fixture.print_layout) {
+    Object.assign(structure, assessPrint(fixture.print_layout, evidence, fixture.pages));
+  }
   const expectedMatch = (anchor, page) => {
     const counts = Object.hasOwn(evidence.matches ?? {}, anchor.id) ? evidence.matches[anchor.id] : null;
     return Array.isArray(counts) && counts.length === fixture.pages &&

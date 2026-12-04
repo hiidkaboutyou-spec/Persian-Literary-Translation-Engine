@@ -262,3 +262,30 @@ rendered output from requested format conformance. Run the existing
 [actual PDF.js/Poppler reviewer](../../tools/pdf-quality-gate/README.md)
 with the generated paper/renderer JSON manifest for each output. No tool
 installation, executable discovery, or PDF is added to the runtime.
+
+
+## Print-book layout is not a Persian text pass
+
+The same stored synthetic edits were exercised with the book-style
+cover, explicit chapter openings and pinned Vazirmatn. The optional
+`--print-book` [diagnostic](../../tools/pdf-quality-gate/README.md)
+builds the fixed acceptance manifest alongside the generated HTML.
+The test used Chrome Headless Shell 158.0.8127.107, PDF.js 6.5.438
+and independent Poppler, with no network in the print/review process.
+At measurement time, the combined font and layout CLI was a staged
+branch, not a released product.
+
+| Layout | Sheet and pages | Actual outline pages | Bottom-center folios | Exact text controls |
+| --- | --- | --- | --- | --- |
+| A5 Compact Paperback | 420 × 594.96 pt, 5 pages | 1, 2, 4 | Cover none; ۲ through ۵ | 5/10 |
+| ISO B5 Large Reading | 498.96 × 708.96 pt, 7 pages | 1, 2, 5 | Cover none; ۲ through ۷ | 5/10 |
+
+Both retain tags, embedded Unicode font mappings and the exact Latin
+tokens. In A5, half-space, kasra, combining marks, the full mixed line
+and the later edited sentence each failed actual clipboard, Find and
+independent extraction. B5 recovered the half-space in Poppler, but
+not in the PDF.js clipboard or Find; the other four failures remained.
+The absent control still reported zero matches. Both profiles are
+blocked, notwithstanding the successful pagination and link targets. The raster review also
+showed short carryover pages in the larger type profile; these
+fixed paper/numbering checks do not qualify editorial page balance.

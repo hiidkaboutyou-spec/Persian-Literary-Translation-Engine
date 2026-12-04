@@ -39,7 +39,8 @@ CH1 = """<?xml version="1.0" encoding="utf-8"?>
 CH2 = """<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" lang="fa" dir="rtl">
 <head><title>فصل دو</title></head>
-<body><h1>فصل دو</h1><p>متن دوم با <code>English()</code>.</p></body></html>
+<body><h1>فصل دو</h1><section class="chapter"><p>متن دوم با <code>English()</code> و
+<bdi dir="ltr" lang="en">editor@example.org</bdi>.</p></section></body></html>
 """
 
 
@@ -65,6 +66,9 @@ class EpubWebPreviewTests(unittest.TestCase):
             self.assertNotIn("<iframe", chapters[0].body_html)
             self.assertNotIn("onclick", chapters[0].body_html)
             self.assertNotIn("https://example.com", chapters[0].body_html)
+            self.assertIn('<bdi dir="ltr" lang="en">editor@example.org</bdi>', chapters[1].body_html)
+            self.assertIn("<section><p>متن دوم", chapters[1].body_html)
+            self.assertNotIn('class="chapter"', chapters[1].body_html)
 
     def test_build_is_self_contained_rtl_and_deterministic(self):
         with tempfile.TemporaryDirectory() as temp:
