@@ -112,7 +112,12 @@ function updateBookPreviewControls(enabled) {
   $("preview-font").disabled = disabled;
   const flow = $("preview-chapter-layout");
   flow.disabled = disabled || !hasPaper;
-  if (!hasPaper) flow.value = "continuous";
+  const paragraphs = $("preview-paragraph-style");
+  paragraphs.disabled = disabled || !hasPaper;
+  if (!hasPaper) {
+    flow.value = "continuous";
+    paragraphs.value = "spaced";
+  }
 }
 
 function updateEditorTransferButtons(enabled) {
@@ -1086,10 +1091,14 @@ $("save-book-preview").addEventListener("click", async () => {
   const font = $("preview-font").value || "system";
   const chapterLayout = previewHasPaper(profile)
     ? ($("preview-chapter-layout").value || "continuous") : "continuous";
+  const args = { projectRoot, profile, font, chapterLayout };
+  if (previewHasPaper(profile) && $("preview-paragraph-style").value === "first-line") {
+    args.paragraphStyle = "first-line";
+  }
   state.previewSaving = true;
   updateBookPreviewControls(true);
   try {
-    const saved = await invoke("save_local_book_preview", { projectRoot, profile, font, chapterLayout });
+    const saved = await invoke("save_local_book_preview", args);
     if (saved && state.projectRoot === projectRoot) {
       showNotice("Private HTML preview saved. Open the file locally to view it.");
     }

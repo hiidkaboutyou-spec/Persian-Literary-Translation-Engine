@@ -3,11 +3,12 @@ use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
-    BookPilotAudit, BookPrintProfile, CheckedChapterRevision, CheckedChapterTitle,
-    CheckedManualEdit, DecisionAction, HistoryEvent, LiteraryReviewArtifactView,
-    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
-    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
-    TranslatedChapter, TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
+    BookParagraphStyle, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
+    CheckedChapterTitle, CheckedManualEdit, DecisionAction, HistoryEvent,
+    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
+    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
+    ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationConfig, TranslationProgress,
+    TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -158,10 +159,19 @@ pub enum LocalPreviewChapterLayout {
     PrintBook,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewParagraphStyle {
+    #[default]
+    Spaced,
+    FirstLine,
+}
+
 fn local_book_preview_options(
     profile: LocalPreviewProfile,
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
+    paragraph_style: Option<LocalPreviewParagraphStyle>,
 ) -> Result<BookHtmlOptions, ApplicationError> {
     let print_profile = match profile {
         LocalPreviewProfile::BrowserDefault => None,
@@ -177,6 +187,15 @@ fn local_book_preview_options(
             "Choose A5 or ISO B5 before using the print-book layout.".into(),
         ));
     }
+    let paragraph_style = match paragraph_style.unwrap_or_default() {
+        LocalPreviewParagraphStyle::Spaced => BookParagraphStyle::Spaced,
+        LocalPreviewParagraphStyle::FirstLine => BookParagraphStyle::FirstLine,
+    };
+    if paragraph_style == BookParagraphStyle::FirstLine && print_profile.is_none() {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose A5 or ISO B5 before using first-line indents.".into(),
+        ));
+    }
     let font_profile = match font.unwrap_or_default() {
         LocalPreviewFont::System => BookFontProfile::System,
         LocalPreviewFont::Vazirmatn => BookFontProfile::Vazirmatn,
@@ -185,6 +204,7 @@ fn local_book_preview_options(
         print_profile,
         font_profile,
         chapter_layout,
+        paragraph_style,
     })
 }
 
@@ -195,8 +215,10 @@ pub async fn save_local_book_preview(
     profile: LocalPreviewProfile,
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
+    paragraph_style: Option<LocalPreviewParagraphStyle>,
 ) -> CommandResult<bool> {
-    let options = local_book_preview_options(profile, font, chapter_layout).map_err(payload)?;
+    let options = local_book_preview_options(profile, font, chapter_layout, paragraph_style)
+        .map_err(payload)?;
     let html = blocking(move || {
         let project = load_project(project_root)?;
         ApplicationService.render_book_preview_html_with_options(&project, options)
@@ -745,22 +767,33 @@ mod tests {
     #[test]
     fn desktop_typed_preview_options_preserve_default_and_require_paper_for_books() {
         assert_eq!(
-            local_book_preview_options(LocalPreviewProfile::BrowserDefault, None, None).unwrap(),
+            local_book_preview_options(LocalPreviewProfile::BrowserDefault, None, None, None)
+                .unwrap(),
             BookHtmlOptions::default(),
         );
         let options = local_book_preview_options(
             LocalPreviewProfile::LargeReading,
             Some(LocalPreviewFont::Vazirmatn),
             Some(LocalPreviewChapterLayout::PrintBook),
+            Some(LocalPreviewParagraphStyle::FirstLine),
         )
         .unwrap();
         assert_eq!(options.print_profile, Some(BookPrintProfile::LargeReading));
         assert_eq!(options.font_profile, BookFontProfile::Vazirmatn);
         assert_eq!(options.chapter_layout, BookChapterLayout::PrintBook);
+        assert_eq!(options.paragraph_style, BookParagraphStyle::FirstLine);
         assert!(local_book_preview_options(
             LocalPreviewProfile::BrowserDefault,
             None,
             Some(LocalPreviewChapterLayout::PrintBook),
+            None,
+        )
+        .is_err());
+        assert!(local_book_preview_options(
+            LocalPreviewProfile::BrowserDefault,
+            None,
+            None,
+            Some(LocalPreviewParagraphStyle::FirstLine),
         )
         .is_err());
     }

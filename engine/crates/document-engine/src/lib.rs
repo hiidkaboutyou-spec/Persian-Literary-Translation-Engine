@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 pub use book_html::{
     render_persian_book_html, render_persian_book_html_with_chapter_layout,
     render_persian_book_html_with_options, render_persian_book_html_with_print_profile,
-    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookPrintProfile,
+    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookParagraphStyle, BookPrintProfile,
 };
 pub use book_ir::{
     BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind,

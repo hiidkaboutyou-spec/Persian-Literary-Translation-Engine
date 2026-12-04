@@ -67,14 +67,16 @@ The frontend is static, locally bundled HTML/CSS/JS. There is no Node/Vite/runti
 In **Workflow → Publication**, choose Browser default, A5 paperback, or ISO B5
 large reading. You can keep the system font or embed the licensed Vazirmatn
 fonts. A5 and B5 can also use a book-style title page, new pages at each
-main chapter, and Persian folios. Continuous layout and system fonts are
-the defaults.
+main chapter, and Persian folios. On either paper, **First-line indent**
+prints successive paragraphs with a modest RTL indent and no extra gap.
+Opening paragraphs after headings and scene breaks stay flush. Spaced
+paragraphs, continuous layout and system fonts are unchanged defaults.
 
 Choose **Save local HTML preview**, select a new `.html` file in the native save
 dialog, and open it locally in a browser. The preview contains the last saved
 translated manuscript, not unsaved editor text. It needs a complete translation,
 does not overwrite existing files, and does not upload content or record
-a publication. Paper and chapter choices affect print styling only; the
+a publication. Paper, chapter layout and paragraph style affect print styling only; the
 result is not a PDF.
 
 ## Development

@@ -66,6 +66,7 @@ fn main() -> Result<(), String> {
             print_profile: Some(paper),
             font_profile,
             chapter_layout: BookChapterLayout::PrintBook,
+            ..BookHtmlOptions::default()
         },
     )
     .map_err(|error| format!("could not prepare synthetic print layout: {error:?}"))?;

@@ -45,6 +45,28 @@ test("save sends only the captured project and fixed preview choices, and cancel
   assert.equal(element("save-book-preview").disabled, false);
 });
 
+test("first-line indent only crosses IPC for an explicitly selected paper", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const paragraphs = element("preview-paragraph-style");
+  paper.value = "compact-paperback";
+  paper.events.change();
+  assert.equal(paragraphs.disabled, false);
+  paragraphs.value = "first-line";
+  await element("save-book-preview").events.click();
+  assert.equal(calls[0][1].paragraphStyle, "first-line");
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(paragraphs.disabled, true);
+  assert.equal(paragraphs.value, "spaced");
+  await element("save-book-preview").events.click();
+  assert.equal(Object.hasOwn(calls[1][1], "paragraphStyle"), false);
+});
+
 test("switching to browser paper resets chapter flow, but keeps the selected font", async () => {
   const calls = [];
   const { element } = harness(async (command, args) => {
@@ -82,6 +104,7 @@ test("in-flight preview cannot open a second dialog or surface a stale success",
   assert.equal(button.disabled, true);
   assert.equal(element("preview-font").disabled, true);
   assert.equal(element("preview-chapter-layout").disabled, true);
+  assert.equal(element("preview-paragraph-style").disabled, true);
   await button.events.click?.();
   assert.equal(calls.length, 1);
   vm.runInContext('state.projectRoot = "/other/project";', ctx);
