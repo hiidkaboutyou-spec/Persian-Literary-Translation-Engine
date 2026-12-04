@@ -1,5 +1,4 @@
 //! An opt-in private, single-chapter loopback proof. Not a publishing server.
-use super::{open, project_path, Result};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},
@@ -115,17 +114,31 @@ struct Session {
     token: String,
 }
 
-pub(super) fn serve(service: &ApplicationService, args: &[String]) -> Result<()> {
-    let [_, chapter] = args else {
-        return Err("Usage: project editor-probe <dir> <1-based chapter>".into());
+type Result<T> = std::result::Result<T, String>;
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match serve(&ApplicationService, &args) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn serve(service: &ApplicationService, args: &[std::ffi::OsString]) -> Result<()> {
+    let [dir, chapter] = args else {
+        return Err("Usage: local-browser-editor-probe <dir> <1-based chapter>".into());
     };
     let chapter_index = chapter
-        .parse::<usize>()
-        .ok()
+        .to_str()
+        .and_then(|value| value.parse::<usize>().ok())
         .and_then(|n| n.checked_sub(1))
         .ok_or("chapter must be a positive number")?;
-    let root = ProjectRoot::capture(&project_path(args, true)?)?;
-    let project = open(service, &root.canonical)?;
+    let root = ProjectRoot::capture(Path::new(dir))?;
+    let project = ApplicationService::open_project(&root.canonical)
+        .map_err(|error| error.code().to_owned())?;
     let project_id = service
         .offline_book_editor_chapter(&project, chapter_index)
         .map_err(|error| error.code().to_owned())?

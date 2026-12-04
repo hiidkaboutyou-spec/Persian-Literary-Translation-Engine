@@ -2,7 +2,7 @@
 import os, pathlib, re, subprocess, sys, tempfile, urllib.request, urllib.error, json, zipfile
 import xml.etree.ElementTree as ET
 from playwright.sync_api import sync_playwright
-bin,chrome,*engine=sys.argv[1:]
+bin,probe,chrome,*engine=sys.argv[1:]
 engine=engine[0] if engine else 'chromium'
 with tempfile.TemporaryDirectory(prefix='local-editor-proof-') as tmp:
     root=pathlib.Path(tmp)
@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='local-editor-proof-') as tmp:
     cli('import',project,book)
     cli('analyze',project)
     cli('translate',project,'--provider','echo')
-    server=subprocess.Popen([bin,'project','editor-probe',str(project),'1'],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'NO_PROXY':'127.0.0.1'})
+    server=subprocess.Popen([probe,str(project),'1'],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'NO_PROXY':'127.0.0.1'})
     try:
         assert 'private browser link' in server.stdout.readline()
         url=server.stdout.readline().strip()
@@ -189,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix='local-editor-proof-') as tmp:
     # Model a legitimate local folder move and restored copy, preserving project
     # ID and manuscript which are not sufficient to bind a live browser tab.
     import shutil
-    server=subprocess.Popen([bin,'project','editor-probe',str(project),'1'],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'NO_PROXY':'127.0.0.1'})
+    server=subprocess.Popen([probe,str(project),'1'],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'NO_PROXY':'127.0.0.1'})
     try:
         assert 'private browser link' in server.stdout.readline()
         base,token=server.stdout.readline().strip().split('/#')

@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
-binary, chrome, repo = map(Path, sys.argv[1:])
+binary, probe, chrome, repo = map(Path, sys.argv[1:])
 fixture = repo / 'engine/crates/project-engine/tests/fixtures/cycle14-inline-edit.epub'
 xhtml = '{http://www.w3.org/1999/xhtml}'
 ops = '{http://www.idpf.org/2007/ops}'
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='synthetic-browser-epub-') as tmp:
     target = project / 'exports/manuscript.epub'
     cli('export', project, '--export-format', 'epub')
     original_hrefs = check_documents(target, 'Chapter One')
-    server = subprocess.Popen([binary, 'project', 'editor-probe', project, '1'], stdout=subprocess.PIPE,
+    server = subprocess.Popen([probe, project, '1'], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     try:
         assert 'private browser link' in server.stdout.readline()

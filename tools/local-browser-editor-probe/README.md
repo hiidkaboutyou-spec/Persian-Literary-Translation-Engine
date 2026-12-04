@@ -7,7 +7,7 @@ background service, deploy a site, or grant browser access to local files.
 Do not use production books, reachability proxies, a shared computer, or a
 tunnel. Always use the repository's synthetic fixtures.
 
-A person explicitly starts the feature-enabled CLI on the same Unix
+A person explicitly starts the separate experimental executable on the same Unix
 computer as their browser. One private session is bound to one already
 translated chapter of a single project. Title and paragraph writes call the
 same checked Rust application methods as the other adapters. Original draft
@@ -17,12 +17,13 @@ A chapter title is the only structural edit; this is not a full editor.
 
 ## Reproduce
 
-Build the experimental binary separately from the distributable binary:
+Build each target from the repository root. The ordinary CLI still builds
+from its original manifest and lock. The proof has its own unpublished
+Cargo workspace, manifest, and lock, and is not included in release builds.
 
 ```bash
-cd engine
-cargo build --locked -p literary-engine --features local-browser-editor-probe
-cargo test --locked --workspace --features local-browser-editor-probe
+cargo build --locked --manifest-path engine/Cargo.toml -p literary-engine
+cargo build --locked --manifest-path tools/local-browser-editor-probe/Cargo.toml
 ```
 
 From the repository root, run the two local harnesses with a separately
@@ -36,12 +37,12 @@ The EPUB proof uses the checked-in EPUB and the repository's pinned
 probe=tools/local-browser-editor-probe
 bin="$PWD/engine/target/debug/literary-engine"
 chrome=/verified/chrome-headless-shell
-python3 "$probe/check_session.py" "$bin" "$chrome"
-python3 "$probe/check_epub.py" "$bin" "$chrome" "$PWD"
+python3 "$probe/check_session.py" "$bin" "$PWD/$probe/target/debug/local-browser-editor-probe" "$chrome"
+python3 "$probe/check_epub.py" "$bin" "$PWD/$probe/target/debug/local-browser-editor-probe" "$chrome" "$PWD"
 ```
 
 For separately installed Playwright Firefox and WebKit, pass `firefox` or
-`webkit` as the third argument to `check_session.py`. This selects the installed Playwright build; the explicit
+`webkit` as the fourth argument to `check_session.py`. This selects the installed Playwright build; the explicit
 Chrome executable is ignored for those engines. Linux WebKit evidence is
 not Safari evidence. The test routes nonlocal page requests to a deny rule;
 it does not assert an OS-level egress sandbox.
@@ -72,14 +73,11 @@ visible URL once open, does not send it as a referrer, and does not explicitly s
 it in browser storage. The OS account and local processes are trusted.
 This is not suitable for a public or shared host.
 
-Hyper's HTTP/1 server feature, Hyper-util runtime adapter, HTTP-body-util,
-Tokio and getrandom are build-time opt-in. The experimental lock adds
-httpdate through the Hyper server feature; the ordinary build does not
-activate that server. These are candidates, not an approved runtime
-architecture. The previous stripped same-profile Linux debug comparison
-was about 0.4 MB larger in the opt-in binary. No external runtime transit or
-hosting is added. Re-review dependency advisories, lockfile, distribution
-and platform-specific behavior before promotion.
+Hyper's HTTP/1 server feature and its runtime adapter are confined to
+the separate proof workspace. The ordinary engine manifests and lock remain
+byte-for-byte unchanged. These are candidates, not an approved runtime
+architecture. No external runtime transit or hosting is added. Re-review
+dependency advisories, distribution and platform behavior before promotion.
 
 The evidence from Chromium, Firefox and Linux WebKit does not establish
 native Safari, native Word, release signing, or searchable Persian PDF

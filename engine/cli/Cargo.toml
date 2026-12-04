@@ -8,15 +8,7 @@ default-run = "literary-engine"
 name = "literary-engine"
 path = "src/main.rs"
 
-[features]
-local-browser-editor-probe = ["dep:getrandom", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
-
 [dependencies]
-getrandom = { version = "=0.4.3", optional = true }
-http-body-util = { version = "=0.1.5", optional = true }
-hyper = { version = "=1.11.1", features = ["server", "http1"], optional = true }
-hyper-util = { version = "=0.1.20", features = ["tokio"], optional = true }
-tokio = { version = "=1.54.1", features = ["net", "rt", "sync", "time"], optional = true }
 character-engine = { path = "../crates/character-engine" }
 document-engine = { path = "../crates/document-engine" }
 literary-intelligence-engine = { path = "../crates/literary-intelligence-engine" }
