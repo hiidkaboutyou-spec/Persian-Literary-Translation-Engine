@@ -368,6 +368,7 @@ async function loadGlossary() {
 function clearChapterEditor() {
   state.editorLoadEpoch++;
   state.chapterEditor = null;
+  $("editor-chapter-title").value = "";
   refreshChapterSaveControls();
   $("chapter-meta").replaceChildren();
   const editor = $("paragraph-editor");
@@ -384,6 +385,9 @@ function refreshChapterSaveControls() {
   const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
     || state.chapterNavigationPending;
   $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
+  $("editor-chapter-title").disabled = !currentChapterEditor(editor);
+  $("editor-chapter-title").readOnly = state.chapterNavigationPending;
+  $("save-chapter-title").disabled = disabled || !editor?.projectId || editor.titleStale;
   for (const row of editor?.rows || []) {
     row.save.disabled = disabled || row.stale;
     // Keep the text selectable while preventing new edits after consent.
@@ -396,14 +400,16 @@ function confirmChapterReplacement(action) {
   const count = currentChapterEditor(editor)
     ? editor.rows.filter(row => row.textarea.value !== row.paragraph.translated).length
     : 0;
-  if (!count) return true;
+  const titleDirty = currentChapterEditor(editor)
+    && $("editor-chapter-title").value !== editor.savedTitle;
+  if (!count && !titleDirty) return true;
   const dialog = $("discard-editor-drafts");
   if (typeof dialog.showModal !== "function") {
     throw new Error("This app could not confirm discarding drafts. Save the edits before continuing.");
   }
-  $("discard-editor-detail").textContent = count === 1
-    ? `One paragraph has unsaved edits. ${action} will discard those edits.`
-    : `${count} paragraphs have unsaved edits. ${action} will discard those edits.`;
+  const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : ""]
+    .filter(Boolean).join(" and ");
+  $("discard-editor-detail").textContent = `Unsaved changes in ${fields}. ${action} will discard those changes.`;
   dialog.returnValue = "";
   return new Promise((resolve, reject) => {
     const onClose = () => resolve(dialog.returnValue === "discard");
@@ -448,6 +454,57 @@ function visibleChapterSave(editor, message, kind = "success") {
   showNotice(message, kind);
 }
 
+function chapterSaveIdentity(editor) {
+  return {
+    project_id: editor.projectId,
+    chapter_index: editor.chapter.chapter_index,
+    chapter_id: editor.chapter.chapter_id,
+    source_fingerprint: editor.chapter.source_fingerprint,
+    context_fingerprint: editor.chapter.context_fingerprint,
+    translation_plan_fingerprint: editor.chapter.translation_plan_fingerprint,
+    reviewer: $("reviewer-name").value.trim() || "desktop-user",
+  };
+}
+
+function renderChapterMeta(chapter, title) {
+  $("chapter-meta").replaceChildren(
+    textNode("p", title + " · " + chapter.paragraphs.length + " paragraphs · style " + chapter.style_profile)
+  );
+}
+
+$("save-chapter-title").addEventListener("click", async () => {
+  const editor = state.chapterEditor;
+  if (!currentChapterEditor(editor) || $("save-chapter-title").disabled) return;
+  const title = $("editor-chapter-title").value;
+  if (title === editor.savedTitle) return showNotice("No unsaved title change.");
+  if (!title.trim()) return showNotice("Enter a nonempty chapter title.", "error");
+  setChapterWritePending(true);
+  try {
+    const count = await invoke("apply_chapter_title_revision", {
+      projectRoot: editor.projectRoot,
+      input: {
+        ...chapterSaveIdentity(editor),
+        expected_title: editor.savedTitle,
+        expected_revision_count: editor.titleRevisionCount,
+        new_title: title,
+      },
+    });
+    editor.savedTitle = title;
+    editor.titleRevisionCount = count;
+    editor.chapter.translated_title = title;
+    if (state.projectRoot === editor.projectRoot) {
+      invalidatePilotUi("The chapter title changed. Refresh pilot review before inspecting it again.");
+    }
+    if (currentChapterEditor(editor)) renderChapterMeta(editor.chapter, title);
+    visibleChapterSave(editor, "Chapter title saved.");
+  } catch (error) {
+    if (error?.code === "edit_conflict") editor.titleStale = true;
+    visibleChapterSave(editor, errorMessage(error), "error");
+  } finally {
+    setChapterWritePending(false);
+  }
+});
+
 $("save-chapter-revisions").addEventListener("click", async () => {
   const editor = state.chapterEditor;
   if (!currentChapterEditor(editor) || $("save-chapter-revisions").disabled) return;
@@ -470,13 +527,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
     const saved = await invoke("apply_chapter_revisions", {
       projectRoot: editor.projectRoot,
       input: {
-        project_id: editor.projectId,
-        chapter_index: editor.chapter.chapter_index,
-        chapter_id: editor.chapter.chapter_id,
-        source_fingerprint: editor.chapter.source_fingerprint,
-        context_fingerprint: editor.chapter.context_fingerprint,
-        translation_plan_fingerprint: editor.chapter.translation_plan_fingerprint,
-        reviewer: $("reviewer-name").value.trim() || "desktop-user",
+        ...chapterSaveIdentity(editor),
         edits: drafts.map(({row, ...edit}) => edit),
       },
     });
@@ -500,14 +551,17 @@ $("save-chapter-revisions").addEventListener("click", async () => {
 });
 
 function renderChapter(chapter, focusParagraphId, projectRoot) {
-  $("chapter-meta").replaceChildren(
-    textNode("p", chapter.title + " · " + chapter.paragraphs.length + " paragraphs · style " + chapter.style_profile)
-  );
+  const savedTitle = chapter.translated_title ?? chapter.title;
+  renderChapterMeta(chapter, savedTitle);
+  $("editor-chapter-title").value = savedTitle;
   const editor = $("paragraph-editor");
   editor.replaceChildren();
   editor.className = "paragraph-editor";
 
-  const editorState = {chapter, projectRoot, projectId: state.snapshot?.project_id, rows: [], batchStale: false};
+  const editorState = {
+    chapter, projectRoot, projectId: state.snapshot?.project_id, rows: [], batchStale: false,
+    savedTitle, titleRevisionCount: chapter.title_revisions?.length || 0, titleStale: false,
+  };
   state.chapterEditor = editorState;
   chapter.paragraphs.forEach((paragraph) => {
     const block = document.createElement("div");

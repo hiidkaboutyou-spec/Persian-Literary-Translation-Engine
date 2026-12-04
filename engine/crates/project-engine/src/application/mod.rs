@@ -30,10 +30,10 @@ pub use literary_review::{
     LiteraryReviewRunSummary, LiteraryReviewSettings,
 };
 pub use models::{
-    ApplicationCapabilities, ArtifactState, HistoryEvent, NextAction, ProjectEvent,
-    ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary, ReviewSummary,
-    TranslatedChapter, TranslatedParagraph, TranslationProgress, TranslationRevision,
-    TranslationState, VecEventSink,
+    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, HistoryEvent, NextAction,
+    ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary,
+    ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
+    TranslationRevision, TranslationState, VecEventSink,
 };
 pub use offline_editor_html::OfflineEditorImport;
 pub use pilot_audit::{
@@ -47,7 +47,7 @@ pub use pilot_review::{
 };
 pub use service::{
     silent_sink, ApplicationService, CheckedChapterParagraph, CheckedChapterRevision,
-    CheckedManualEdit, Project,
+    CheckedChapterTitle, CheckedManualEdit, Project,
 };
 pub use translation::TranslationConfig;
 

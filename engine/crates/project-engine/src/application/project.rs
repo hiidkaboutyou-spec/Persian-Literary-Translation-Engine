@@ -454,6 +454,14 @@ fn history_detail(event: &ProjectEvent) -> (String, String) {
             "manual_translation_edit".into(),
             format!("chapter={chapter_index},revision={revision_id}"),
         ),
+        ProjectEvent::ManualChapterTitleEdit {
+            chapter_index,
+            revision_id,
+            ..
+        } => (
+            "manual_chapter_title_edit".into(),
+            format!("chapter={chapter_index},revision={revision_id}"),
+        ),
         ProjectEvent::PilotReviewRecorded {
             target_id, outcome, ..
         } => (
