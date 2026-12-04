@@ -11,9 +11,9 @@ mod offline_editor;
 use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
-    AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookPrintProfile,
-    DecisionAction, LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig,
-    VecEventSink,
+    AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookFontProfile,
+    BookHtmlOptions, BookPrintProfile, DecisionAction, LiteraryReviewSettings, Project,
+    ReviewedValue, TranslationConfig, VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -72,7 +72,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -663,7 +663,7 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] > preview.html";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] > preview.html";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
@@ -672,6 +672,7 @@ fn preview_html(
     };
     let mut profile = None;
     let mut layout = None;
+    let mut font_profile = None;
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
             return Err(USAGE.to_string());
@@ -691,6 +692,13 @@ fn preview_html(
                     _ => return Err(format!("unknown chapter layout; {USAGE}")),
                 });
             }
+            "--font-profile" if font_profile.is_none() => {
+                font_profile = Some(match value.as_str() {
+                    "system" => BookFontProfile::System,
+                    "vazirmatn" => BookFontProfile::Vazirmatn,
+                    _ => return Err(format!("unknown font profile; {USAGE}")),
+                });
+            }
             _ => return Err(USAGE.to_string()),
         }
     }
@@ -703,7 +711,14 @@ fn preview_html(
     let dir = project_path(args, true)?;
     let project = open(service, &dir)?;
     let html = service
-        .render_book_preview_html_with_chapter_layout(&project, profile, layout)
+        .render_book_preview_html_with_options(
+            &project,
+            BookHtmlOptions {
+                print_profile: profile,
+                font_profile: font_profile.unwrap_or_default(),
+                chapter_layout: layout,
+            },
+        )
         .map_err(|error| format!("preview failed: {error}"))?;
     std::io::stdout()
         .lock()

@@ -83,6 +83,64 @@ fn print_options_preview_persisted_edits_without_changing_project_state() {
         assert!(html.contains(&format!("@page {{ size: {size};")));
         assert_eq!(html.split_once("</head>").unwrap().1, body);
     }
+    let font_only = as_html(preview(&root, &["--font-profile", "vazirmatn"]));
+    assert!(!font_only.contains("@page"));
+    assert_eq!(font_only.matches("data:font/woff2;base64,").count(), 2);
+    assert_eq!(font_only.split_once("</head>").unwrap().1, body);
+    assert_eq!(
+        as_html(preview(&root, &["--font-profile", "system"])),
+        default,
+    );
+    let font_and_paper = as_html(preview(
+        &root,
+        &[
+            "--font-profile",
+            "vazirmatn",
+            "--print-profile",
+            "large-reading",
+        ],
+    ));
+    assert!(font_and_paper.contains("@page { size: 176mm 250mm;"));
+    assert_eq!(font_and_paper.split_once("</head>").unwrap().1, body);
+    assert_eq!(font_and_paper.matches("data:font/woff2;base64,").count(), 2);
+    assert_eq!(
+        as_html(preview(
+            &root,
+            &[
+                "--print-profile",
+                "large-reading",
+                "--font-profile",
+                "vazirmatn"
+            ],
+        )),
+        font_and_paper,
+    );
+    for profile in ["compact-paperback", "large-reading"] {
+        let base_flags = ["--chapter-layout", "print-book", "--print-profile", profile];
+        let system_print = as_html(preview(&root, &base_flags));
+        let with_font_flags = [
+            "--font-profile",
+            "vazirmatn",
+            "--print-profile",
+            profile,
+            "--chapter-layout",
+            "print-book",
+        ];
+        let print_book_with_font = as_html(preview(&root, &with_font_flags));
+        assert_eq!(
+            system_print.split_once("</head>").unwrap().1,
+            print_book_with_font.split_once("</head>").unwrap().1,
+        );
+        assert!(print_book_with_font.contains("print-book-cover"));
+        assert!(print_book_with_font.contains("counter(page, persian)"));
+        assert!(print_book_with_font.contains("font-src data:;"));
+        assert_eq!(
+            print_book_with_font
+                .matches("data:font/woff2;base64,")
+                .count(),
+            2
+        );
+    }
     assert_eq!(as_html(preview(&root, &[])), default);
     assert_eq!(std::fs::read(root.join("project.json")).unwrap(), manifest);
     assert_eq!(service.history(&project).unwrap().len(), history);
@@ -101,6 +159,15 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
             "--print-profile",
             "compact-paperback",
         ][..],
+        &["--font-profile", "remote-font"][..],
+        &["--font-profile"][..],
+        &["--font-profile", "system", "--font-profile", "vazirmatn"][..],
+        &[
+            "--chapter-layout",
+            "print-book",
+            "--font-profile",
+            "vazirmatn",
+        ][..],
         &["--unknown-option"][..],
     ] {
         let output = preview(&missing, options);
@@ -108,7 +175,9 @@ fn invalid_options_fail_before_opening_a_project_or_writing_any_html() {
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr.contains("usage:") || stderr.contains("unknown print profile"),
+            stderr.contains("usage:")
+                || stderr.contains("unknown print profile")
+                || stderr.contains("unknown font profile"),
             "{stderr}"
         );
         assert!(!stderr.contains("no project found"), "{stderr}");

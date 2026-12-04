@@ -1476,13 +1476,26 @@ pub fn render_book_preview_html_with_chapter_layout(
     profile: Option<document_engine::BookPrintProfile>,
     chapter_layout: document_engine::BookChapterLayout,
 ) -> Result<String, ApplicationError> {
+    render_book_preview_html_with_options(
+        layout,
+        document_engine::BookHtmlOptions {
+            print_profile: profile,
+            chapter_layout,
+            ..document_engine::BookHtmlOptions::default()
+        },
+    )
+}
+
+pub(super) fn render_book_preview_html_with_options(
+    layout: &ProjectLayout,
+    options: document_engine::BookHtmlOptions,
+) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest.name)?;
-    document_engine::render_persian_book_html_with_chapter_layout(&book, profile, chapter_layout)
-        .map_err(|error| {
-            ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
-        })
+    document_engine::render_persian_book_html_with_options(&book, options).map_err(|error| {
+        ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
+    })
 }
 
 pub fn export_translation_as(

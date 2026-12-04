@@ -193,8 +193,11 @@ manual edits), so do not upload or commit it. To preview print layout in the
 browser, add `--print-profile compact-paperback` (A5) or
 `--print-profile large-reading` (ISO B5) after the project directory. This only
 changes print styling; the on-screen manuscript and default command are
-unchanged. The preview does not record a publication, load external assets,
-or produce a PDF.
+unchanged. Add `--font-profile vazirmatn` to embed the licensed Persian
+preview fonts offline, or leave the option out for system fonts. The typography
+option can be combined with either paper size and the print-book chapter layout;
+protected Latin text stays on the system font. The preview does not record a
+publication, load external assets, or produce a PDF.
 
 To preview a separate title sheet, new pages at top-level chapter headings,
 and Persian page numbers, add `--chapter-layout print-book` with either
