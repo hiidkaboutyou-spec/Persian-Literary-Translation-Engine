@@ -35,6 +35,13 @@ The web app is the canonical editing surface. A single structured **Book IR** is
 
 All substantive editing happens against the persisted Book IR in the web app. Any edit to translated text, headings, notes, names, paragraph structure, or publication settings can regenerate every export format.
 
+When reopening a local project, carry the entire project folder. Its
+chapter and paragraph identities survive equivalent relative/absolute paths
+and moving that folder; the old filesystem path is not a data source.
+Pre-existing analyzed projects retain the verified identity from their
+original deterministic analysis. Keep that analysis file with the old
+project to preserve its saved translation checkpoints and edits.
+
 ### DOCX / Microsoft Word
 
 DOCX is the primary externally editable office format. The exporter must create real paragraph styles, headings, page/section settings, RTL paragraph properties, RTL Persian runs, LTR protected runs, page numbers, headers/footers, footnotes where present, bookmarks, hyperlinks, and a real table of contents where supported.

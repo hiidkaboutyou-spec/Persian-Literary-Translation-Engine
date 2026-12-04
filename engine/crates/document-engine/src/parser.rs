@@ -75,14 +75,21 @@ impl DocumentIngestor {
         self.parsers.insert(parser.format(), parser);
     }
     pub fn ingest(&self, path: impl AsRef<Path>) -> Result<Manuscript, DocumentError> {
-        let path = path.as_ref();
+        self.ingest_with_book_id(path.as_ref(), None)
+    }
+
+    pub(crate) fn ingest_with_book_id(
+        &self,
+        path: &Path,
+        book_id: Option<&str>,
+    ) -> Result<Manuscript, DocumentError> {
         let format = DocumentFormat::from_path(path)
             .ok_or_else(|| DocumentError::UnsupportedFormat(path.to_path_buf()))?;
         let parser = self
             .parsers
             .get(&format)
             .ok_or_else(|| DocumentError::UnsupportedFormat(path.to_path_buf()))?;
-        build_manuscript(parser.parse(path)?)
+        build_manuscript(parser.parse(path)?, book_id)
     }
 }
 
@@ -126,9 +133,33 @@ fn stable_id(parts: &[&str]) -> String {
     format!("doc-{hash:016x}")
 }
 
-fn build_manuscript(parsed: ParsedDocument) -> Result<Manuscript, DocumentError> {
-    let path_key = parsed.source.path.to_string_lossy();
-    let book_id = stable_id(&[&path_key, &parsed.title]);
+/// Reproduce the historical document ID without reading the supplied path.
+pub fn legacy_document_identity(path: &Path, title: &str) -> String {
+    stable_id(&[&path.to_string_lossy(), title])
+}
+
+fn build_manuscript(
+    parsed: ParsedDocument,
+    book_id: Option<&str>,
+) -> Result<Manuscript, DocumentError> {
+    let book_id = match book_id {
+        None => legacy_document_identity(&parsed.source.path, &parsed.title),
+        Some(id)
+            if id.strip_prefix("doc-").is_some_and(|suffix| {
+                suffix.len() == 16
+                    && suffix
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            }) =>
+        {
+            id.to_owned()
+        }
+        Some(_) => {
+            return Err(DocumentError::InvalidStructure(
+                "invalid persisted manuscript identity".into(),
+            ))
+        }
+    };
     let mut groups: Vec<(String, SourceLocation, Vec<ParsedBlock>)> = Vec::new();
     let mut title = None;
     let mut source = parsed.source.clone();
@@ -323,7 +354,7 @@ mod tests {
                 },
             ],
         };
-        let manuscript = build_manuscript(parsed).unwrap();
+        let manuscript = build_manuscript(parsed, None).unwrap();
         assert_eq!(manuscript.chapters[0].scenes.len(), 2);
         assert_eq!(
             manuscript.chapters[0].scenes[1].paragraphs[0].source.scene,

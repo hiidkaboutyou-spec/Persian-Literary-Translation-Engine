@@ -17,7 +17,9 @@ use advanced_literary_analysis::{
     OpenAIAnalysisProvider, ADVANCED_ANALYSIS_SCHEMA_VERSION,
 };
 use chrono::Utc;
-use document_engine::ingest_file;
+use document_engine::{
+    ingest_file, ingest_file_for_book, legacy_document_identity, DocumentFormat,
+};
 use human_review_workflow::{LiteraryFindingProposal, ReviewProposal};
 use literary_intelligence_engine::{
     AnalysisCanon, Confidence, ConfidenceLevel, DeterministicManuscriptAnalyzer, EvidenceRef,
@@ -60,8 +62,44 @@ pub fn load_manuscript(
     let source_path = layout
         .source_dir
         .join(record.stored_relative_path.trim_start_matches("source/"));
-    ingest_file(&source_path)
-        .map_err(|error| ApplicationError::ImportFailed(source_path, error.to_string()))
+    let book_id = if let Some(recorded) = manifest
+        .analysis
+        .as_ref()
+        .filter(|analysis| analysis.source_fingerprint == record.fingerprint)
+    {
+        if let Some(id) = &recorded.manuscript_id {
+            Some(id.clone())
+        } else if let Some(legacy) = load_deterministic_artifact(layout)? {
+            // Recover only the identity, not the file. The old path is a
+            // string input to the legacy digest and is never opened.
+            if legacy.schema_version != recorded.schema_version
+                || legacy.manuscript_title != record.title
+                || DocumentFormat::from_path(&source_path) != Some(legacy.source.format)
+                || legacy.manuscript_id
+                    != legacy_document_identity(&legacy.source.path, &legacy.manuscript_title)
+            {
+                return Err(ApplicationError::InvalidProject(
+                    "saved legacy analysis does not match the imported source identity".into(),
+                ));
+            }
+            Some(legacy.manuscript_id)
+        } else if !layout.progress_file.exists() && manifest.translation.is_none() {
+            None
+        } else {
+            return Err(ApplicationError::InvalidProject(
+                "restore the deterministic analysis file to reopen this project's saved translation identity".into(),
+            ));
+        }
+    } else {
+        None
+    };
+    // First analysis keeps the existing parser identity algorithm. Only a
+    // previously recorded identity is reused when the filesystem path changes.
+    let manuscript = match book_id {
+        Some(id) => ingest_file_for_book(&source_path, &id),
+        None => ingest_file(&source_path),
+    };
+    manuscript.map_err(|error| ApplicationError::ImportFailed(source_path, error.to_string()))
 }
 
 /// Deterministic Phase 13 analysis + Phase 14 reconcile in one application op.
@@ -121,6 +159,7 @@ pub fn analyze_book(
 
     let record = AnalysisRecord {
         source_fingerprint: source_record.fingerprint.clone(),
+        manuscript_id: Some(intelligence.manuscript_id.clone()),
         schema_version: intelligence.schema_version,
         analyzer: intelligence.analysis.analyzer.clone(),
         analyzed_at: Utc::now(),
