@@ -39,6 +39,7 @@ pub fn run() {
             commands::get_literary_review,
             commands::accept_literary_review_revision,
             commands::export_project,
+            commands::save_publication_metadata,
             commands::save_local_book_preview,
             commands::save_local_chapter_editor,
             commands::apply_local_editor_packet,

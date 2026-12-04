@@ -31,6 +31,8 @@ pub struct ProjectFile {
     pub canon_fingerprint: String,
     pub translation: Option<TranslationRecord>,
     pub export: Option<ExportRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_metadata: Option<super::publication_metadata::PublicationMetadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,6 +197,8 @@ pub struct ProjectSnapshot {
     pub canon: CanonSummary,
     pub translation: Option<TranslationSummary>,
     pub export: Option<ExportSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_metadata: Option<super::publication_metadata::PublicationMetadataView>,
     pub status: ProjectStatus,
     pub next_action: NextAction,
     pub warnings: Vec<String>,

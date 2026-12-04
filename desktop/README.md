@@ -17,6 +17,20 @@ access. The project still checks paragraph revisions and rejects a stale or
 wrong-project packet as a unit. Apply does not discard unsaved text currently
 typed into the desktop editor. Copy those drafts before reloading the chapter.
 
+## Switch books during a workflow operation
+
+Switching books does not cancel a native operation the desktop already
+started. Its analysis, translation and source verification remain tied to
+the selection that started them. Late responses, progress and errors cannot
+replace the newly selected book's workflow or publication details, even
+when reopening the same folder or importing a replacement source.
+
+The selected book also owns the **Intelligence Review**, **Canon**, and
+**History** panels. After changing books or replacing a source, refresh each
+panel to load its new records. If you have an unsaved canon edit, you can
+keep editing instead of discarding it. A decision or canon save already
+submitted still belongs to the original book.
+
 ## Architecture
 
 ```text
@@ -190,3 +204,20 @@ with one blank line between the two parts of a prose draft. This changes only
 preview/Word paragraph layout; the same source paragraph and history stay
 in the editor. Save the option as part of the checked paragraph revision, or
 uncheck it to rejoin. EPUB source structure is not modified by this option.
+
+### Export an EPUB with the optional Persian font
+
+For plain TXT projects, choose **EPUB with Vazirmatn font** in Publication
+to save `exports/manuscript-vazirmatn.epub`. Both font weights and their
+license travel with the file, with no network fetch. Existing EPUB projects
+keep their original typography and assets with the plain **EPUB** option.
+Readers can still override the publisher font in their app.
+
+### Keep manual review decisions with the correct book
+
+Opening a different project, reopening the same folder, or importing another
+source clears the literary and pilot review workspace. Confirm discarding any
+unsaved pilot note, finding, or decision first. Results from the previous
+workspace cannot replace the current review or issue actions in a new book.
+A review already submitted continues in its original project, and its result
+does not overwrite a newer draft in the visible workspace.

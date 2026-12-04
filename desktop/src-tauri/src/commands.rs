@@ -739,12 +739,25 @@ pub fn accept_literary_review_revision(
         .map_err(payload)
 }
 
+#[tauri::command]
+pub async fn save_publication_metadata(
+    project_root: String,
+    edit: project_engine::application::CheckedPublicationMetadata,
+) -> CommandResult<project_engine::application::PublicationMetadataView> {
+    blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService.save_publication_metadata(&project, edit)
+    })
+    .await
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DesktopPublicationFormat {
     Docx,
     WordContents,
     Epub,
+    EpubVazirmatn,
 }
 
 fn publish(
@@ -759,6 +772,9 @@ fn publish(
             service.export_project_with_word_contents(project, &mut sink)
         }
         DesktopPublicationFormat::Epub => service.export_project_as(project, "epub", &mut sink),
+        DesktopPublicationFormat::EpubVazirmatn => {
+            service.export_project_as(project, "epub-vazirmatn", &mut sink)
+        }
     }
 }
 
@@ -833,11 +849,77 @@ mod tests {
     }
 
     #[test]
-    fn desktop_publication_format_accepts_only_the_three_ui_choices() {
+    fn native_publication_metadata_command_saves_and_serializes_stale_errors() {
+        use project_engine::application::CheckedPublicationMetadata;
+        use std::{fs, time::SystemTime};
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "literary-desktop-metadata-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let source = dir.join("fixture.txt");
+        fs::write(
+            &source,
+            "CHAPTER 1\n\nA project-owned synthetic paragraph.\n",
+        )
+        .unwrap();
+        let root = dir.join("project");
+        let project = ApplicationService::create_project(
+            &root,
+            "Fixture",
+            Some(&source),
+            &mut VecEventSink::new(),
+        )
+        .unwrap();
+        let before = ApplicationService
+            .snapshot(&project)
+            .unwrap()
+            .publication_metadata
+            .unwrap();
+        let root = root.to_str().unwrap().to_owned();
+        let edit = CheckedPublicationMetadata {
+            basis: before.basis,
+            title: Some("کتاب آزمایشی".into()),
+            author: Some("نویسندهٔ نمونه".into()),
+        };
+
+        let saved =
+            tauri::async_runtime::block_on(save_publication_metadata(root.clone(), edit.clone()))
+                .unwrap();
+        assert_eq!(saved.basis.revision, 1);
+        assert_eq!(saved.title, edit.title);
+        assert_eq!(saved.author, edit.author);
+        let error =
+            tauri::async_runtime::block_on(save_publication_metadata(root, edit)).unwrap_err();
+        assert_eq!(error.code, "publication_metadata_conflict");
+        assert_eq!(
+            ApplicationService
+                .snapshot(&project)
+                .unwrap()
+                .publication_metadata,
+            Some(saved)
+        );
+    }
+
+    #[test]
+    fn desktop_publication_format_accepts_only_the_listed_ui_choices() {
         for (wire, expected) in [
             ("docx", DesktopPublicationFormat::Docx),
             ("word-contents", DesktopPublicationFormat::WordContents),
             ("epub", DesktopPublicationFormat::Epub),
+            ("epub-vazirmatn", DesktopPublicationFormat::EpubVazirmatn),
         ] {
             let serialized = serde_json::Value::String(wire.into());
             let actual: DesktopPublicationFormat = serde_json::from_value(serialized).unwrap();

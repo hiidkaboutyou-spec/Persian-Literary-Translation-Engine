@@ -42,6 +42,19 @@ Pre-existing analyzed projects retain the verified identity from their
 original deterministic analysis. Keep that analysis file with the old
 project to preserve its saved translation checkpoints and edits.
 
+### Editable book title and author credit
+
+For non-EPUB sources, **Workflow → Publication** lets an editor save a
+publication title and author together. The saved pair feeds the same Book IR
+that generates the local HTML cover, the editable Word cover and properties
+and, for plain TXT, authored EPUB metadata. Blank fields restore the project title and the source credit
+when present. Saving does not rename the project, edit its source or change
+chapter/paragraph identity. Save rejects stale windows without losing their
+draft, and the previous files remain on disk until explicitly regenerated.
+Re-importing a source resets the optional overrides; imported EPUB packages
+keep their source metadata. The CLI equivalent is `project
+publication-metadata <dir> --title <text> --author <text>`.
+
 ### Target paragraph layout
 
 Before a saved title or paragraph edit, the editor verifies the complete
@@ -105,6 +118,13 @@ epub`. This is not a layout reconstruction for Markdown, DOCX or PDF, and
 does not replace the original-package EPUB round trip. Plain TXT URLs are
 rendered as literal text, not newly invented links. The acceptance fixture
 runs EPUBCheck and independently re-imports the saved Persian text.
+For TXT projects only, the separate **EPUB with Vazirmatn font** edition
+(`--export-format epub-vazirmatn`) writes `manuscript-vazirmatn.epub`
+without replacing the default file. The edition bundles local, pinned
+Vazirmatn Non-Latin regular and bold WOFF2 faces with the original OFL
+license. Reading remains reflowable, protected Latin strings keep their
+serif fallback, and EPUB readers may override publisher fonts. The
+default EPUB uses reader fonts; an imported EPUB keeps its source package.
 
 Manual prose edits to an imported EPUB keep the source inline structure. A
 source-confirmed XHTML line break also becomes a soft break in the local
@@ -144,6 +164,15 @@ apparently successful result.
 PDF is a publication/final-render format, not a reliable rich-editing source format. The product must therefore make PDF **regenerable from the editable web project**, with immediate preview after edits. We should not misrepresent arbitrary PDF reverse-editing as lossless.
 
 The PDF export should preserve selectable/searchable Persian Unicode text, embedded fonts, correct BiDi shaping, links, bookmarks where practical, and professional book pagination.
+
+### Publication source verification
+
+Preview and export verify the project's copied source against the original
+import, even when a change leaves the translated paragraphs identical.
+This prevents a same-length edit to the source credit, formatting, or
+structure from silently changing the book. Restore the original copy or
+explicitly re-import the new source before regenerating. A rejected
+publication leaves the previous files intact.
 
 ### Local preview navigation
 

@@ -12,8 +12,9 @@ use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookFontProfile,
-    BookHtmlOptions, BookParagraphStyle, BookPrintProfile, DecisionAction, LiteraryReviewSettings,
-    Project, ReviewedValue, TranslationConfig, VecEventSink,
+    BookHtmlOptions, BookParagraphStyle, BookPrintProfile, CheckedPublicationMetadata,
+    DecisionAction, LiteraryReviewSettings, Project, ReviewedValue, TranslationConfig,
+    VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -41,6 +42,7 @@ pub fn run_project(args: &[String], format: &OutputFormat) -> Result<()> {
         "resume" => resume(&service, rest),
         "progress" => progress(&service, rest, format),
         "export" => export(&service, rest),
+        "publication-metadata" => publication_metadata(&service, rest, format),
         "preview-html" => preview_html(&service, rest, format),
         "editor-html" => offline_editor::write_html(&service, rest),
         "editor-apply" => offline_editor::apply(&service, rest),
@@ -65,6 +67,7 @@ fn project_help() -> &'static str {
        status <dir>                                     structured project snapshot (text or --format json)\n\
        editor-html <dir> <chapter> <new .html>          create a private offline chapter editor\n\
        editor-apply <dir> <edit.json>                   apply a browser chapter packet with stale-save protection\n\
+       publication-metadata <dir> [--title <text>] [--author <text>] (empty text restores defaults)\n\
        analyze <dir>                                    deterministic Phase 13 analysis + review reconcile\n\
        analyze-advanced <dir> [--provider mock|openai]  provider-assisted Phase 15 literary findings\n\
        review <dir> <list|approve-all|promote>          review lifecycle through the application layer\n\
@@ -72,7 +75,7 @@ fn project_help() -> &'static str {
        translate <dir> [--provider echo|auto|openai] [--style-profile literary|adult-intimacy] [--confirm-adult-characters] [--max-chapters <n>]\n\
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
-       export <dir> [--export-format docx|epub] [--word-contents]\n\
+       export <dir> [--export-format docx|epub|epub-vazirmatn] [--word-contents]\n\
        preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
@@ -776,6 +779,63 @@ fn write_new_local_html(path: &Path, html: &str, kind: &str) -> Result<()> {
         // Do not unlink by name: a concurrent local rename could put a different
         // file at that path. The message warns this new file may be incomplete.
         return Err(format!("{kind} file may be incomplete: {error}"));
+    }
+    Ok(())
+}
+
+fn publication_metadata(
+    service: &ApplicationService,
+    args: &[String],
+    format: &OutputFormat,
+) -> Result<()> {
+    const USAGE: &str =
+        "usage: literary-engine project publication-metadata <dir> [--title <text>] [--author <text>]";
+    let Some((dir, flags)) = args.split_first() else {
+        return Err(USAGE.into());
+    };
+    let mut title = None;
+    let mut author = None;
+    for pair in flags.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(USAGE.into());
+        };
+        match flag.as_str() {
+            "--title" if title.is_none() => title = Some(value.clone()),
+            "--author" if author.is_none() => author = Some(value.clone()),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let project = open(service, Path::new(dir))?;
+    let view = service
+        .snapshot(&project)
+        .map_err(|error| error.to_string())?
+        .publication_metadata
+        .ok_or("Import a source other than EPUB to edit its publication title and author.")?;
+    let view = if title.is_some() || author.is_some() {
+        service
+            .save_publication_metadata(
+                &project,
+                CheckedPublicationMetadata {
+                    basis: view.basis,
+                    title: title.or(view.title),
+                    author: author.or(view.author),
+                },
+            )
+            .map_err(|error| error.to_string())?
+    } else {
+        view
+    };
+    match format {
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&view).map_err(|e| e.to_string())?
+        ),
+        OutputFormat::Text => println!(
+            "Title: {}\nAuthor credit: {}\nPublication revision: {}",
+            view.title.as_deref().unwrap_or(&view.inherited_title),
+            view.author.as_deref().unwrap_or("(from source)"),
+            view.basis.revision
+        ),
     }
     Ok(())
 }
