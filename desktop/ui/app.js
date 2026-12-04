@@ -12,6 +12,9 @@ const state = {
   literaryRequestEpoch: 0,
   pilotSummaryEpoch: 0,
   reviewProjectEpoch: 0,
+  localLists: {},
+  canonBasis: {},
+  canonWrites: {},
   pilotSummary: null,
   pilotTarget: null,
   pilotChapter: null,
@@ -377,7 +380,55 @@ async function runTranslation(command) {
   }
 }
 
-function renderReviewItems(items) {
+const canonFields = {
+  character: ["character-name", "character-voice", "character-personality"],
+  glossary: ["glossary-source", "glossary-target", "glossary-context"],
+};
+
+function canonValues(kind) {
+  return canonFields[kind].map((id) => $(id).value);
+}
+
+function canonDirty(kind) {
+  const basis = state.canonBasis[kind] ?? ["", "", ""];
+  return canonValues(kind).some((value, i) => value !== basis[i]);
+}
+
+function setCanonBasis(kind, values, show = true) {
+  state.canonBasis[kind] = values;
+  if (show) canonFields[kind].forEach((id, i) => { $(id).value = values[i]; });
+}
+
+async function pickCanonEntry(kind, values, current) {
+  if (!current() || state.chapterNavigationPending || state.canonWrites[kind]) return;
+  if (canonDirty(kind) && !await confirmDiscard("Opening another canon entry will discard this draft.")) return;
+  if (current()) setCanonBasis(kind, values);
+}
+
+function resetLocalProjectPanels() {
+  state.localLists = {};
+  state.canonWrites = {};
+  setCanonBasis("character", ["", "", ""]);
+  setCanonBasis("glossary", ["", "", ""]);
+  $("review-status-filter").value = "";
+  for (const id of ["review-list", "character-list", "glossary-list", "history-list"]) {
+    const list = $(id);
+    list.className = "list empty-state";
+    list.textContent = "Refresh to load this project's records.";
+  }
+}
+
+function loadLocalList(key, command, args, render, project = captureProjectSelection()) {
+  if (!project?.current()) return false;
+  const ticket = {};
+  state.localLists[key] = ticket;
+  const current = () => project.current() && state.localLists[key] === ticket;
+  return withProjectResponse(command, args, (items) => render(items, current, project), {
+    projectRoot: project.projectRoot, current,
+  });
+}
+
+function renderReviewItems(items, current, project) {
   const list = $("review-list");
   list.replaceChildren();
   if (!items.length) {
@@ -399,16 +450,19 @@ function renderReviewItems(items) {
     candidates.forEach(([action, label]) => {
       const button = textNode("button", label);
       button.addEventListener("click", async () => {
+        if (!current() || button.disabled) return;
         const reviewer = $("reviewer-name").value.trim() || "desktop-user";
-        await call("decide_review_item", {
-          projectRoot: state.projectRoot,
-          itemId: item.id,
-          action,
-          reviewer,
-          reason: "desktop review decision",
-        });
-        await loadReviewItems();
-        await refreshSnapshot();
+        button.disabled = true;
+        try {
+          await withProjectResponse("decide_review_item", {
+            itemId: item.id, action, reviewer, reason: "desktop review decision",
+          }, async () => {
+            if (current()) await loadReviewItems(project);
+            if (project.current()) await refreshSnapshot(project);
+          }, project);
+        } finally {
+          if (current()) button.disabled = false;
+        }
       });
       actions.append(button);
     });
@@ -417,18 +471,12 @@ function renderReviewItems(items) {
   });
 }
 
-async function loadReviewItems() {
-  if (!state.projectRoot) return;
-  const status = $("review-status-filter").value || null;
-  const items = await call("list_review_items", {
-    projectRoot: state.projectRoot,
-    kindFilter: null,
-    statusFilter: status,
-  });
-  renderReviewItems(items);
+function loadReviewItems(project) {
+  const statusFilter = $("review-status-filter").value || null;
+  return loadLocalList("review", "list_review_items", { kindFilter: null, statusFilter }, renderReviewItems, project);
 }
 
-function renderCharacters(items) {
+function renderCharacters(items, current) {
   const list = $("character-list");
   list.replaceChildren();
   if (!items.length) {
@@ -440,21 +488,15 @@ function renderCharacters(items) {
     row.className = "list-row";
     row.append(textNode("strong", item.name));
     row.append(textNode("div", item.voice_notes || "No voice notes", "meta"));
-    row.addEventListener("click", () => {
-      $("character-name").value = item.name;
-      $("character-voice").value = item.voice_notes;
-      $("character-personality").value = item.personality_notes;
-    });
+    row.addEventListener("click", () => pickCanonEntry("character", [item.name ?? "", item.voice_notes ?? "", item.personality_notes ?? ""], current));
     list.append(row);
   });
 }
 
-async function loadCharacters() {
-  if (!state.projectRoot) return;
-  renderCharacters(await call("list_characters", { projectRoot: state.projectRoot }));
+function loadCharacters(project) {
+  return loadLocalList("character", "list_characters", {}, renderCharacters, project);
 }
-
-function renderGlossary(items) {
+function renderGlossary(items, current) {
   const list = $("glossary-list");
   list.replaceChildren();
   if (!items.length) {
@@ -466,20 +508,14 @@ function renderGlossary(items) {
     row.className = "list-row";
     row.append(textNode("strong", item.source_term + " → " + item.preferred_translation));
     row.append(textNode("div", item.context || "No context note", "meta"));
-    row.addEventListener("click", () => {
-      $("glossary-source").value = item.source_term;
-      $("glossary-target").value = item.preferred_translation;
-      $("glossary-context").value = item.context;
-    });
+    row.addEventListener("click", () => pickCanonEntry("glossary", [item.source_term ?? "", item.preferred_translation ?? "", item.context ?? ""], current));
     list.append(row);
   });
 }
 
-async function loadGlossary() {
-  if (!state.projectRoot) return;
-  renderGlossary(await call("list_glossary_entries", { projectRoot: state.projectRoot }));
+function loadGlossary(project) {
+  return loadLocalList("glossary", "list_glossary_entries", {}, renderGlossary, project);
 }
-
 function clearChapterEditor() {
   state.editorLoadEpoch++;
   state.chapterEditor = null;
@@ -579,9 +615,10 @@ function confirmChapterReplacement(action, changingBook = false) {
     || ["pilot-note", "pilot-finding-note", "pilot-source-start", "pilot-source-end",
       "pilot-target-start", "pilot-target-end"].some((id) => $(id).value.trim())
   );
-  if (!count && !titleDirty && !reviewDraft) return true;
+  const canonDraft = changingBook && Object.keys(canonFields).some(canonDirty);
+  if (!count && !titleDirty && !reviewDraft && !canonDraft) return true;
   const fields = [titleDirty ? "the chapter title" : "", count ? `${count} paragraph${count === 1 ? "" : "s"}` : "",
-    reviewDraft ? "the pilot review" : ""].filter(Boolean).join(" and ");
+    reviewDraft ? "the pilot review" : "", canonDraft ? "canon" : ""].filter(Boolean).join(" and ");
   return confirmDiscard(`Unsaved changes in ${fields}. ${action} will discard those changes.`);
 }
 
@@ -866,6 +903,7 @@ function reviewProject() {
 
 function resetReviewWorkspace(message) {
   state.reviewProjectEpoch++;
+  resetLocalProjectPanels();
   state.literaryRequestEpoch++;
   renderLiteraryEvidence(null);
   invalidatePilotUi(message);
@@ -1445,51 +1483,49 @@ $("export-project").addEventListener("click", async () => {
   }
 });
 
-$("refresh-review").addEventListener("click", loadReviewItems);
-$("review-status-filter").addEventListener("change", loadReviewItems);
+$("refresh-review").addEventListener("click", () => loadReviewItems());
+$("review-status-filter").addEventListener("change", () => loadReviewItems());
 
-$("refresh-characters").addEventListener("click", loadCharacters);
-$("save-character").addEventListener("click", async () => {
-  const name = $("character-name").value.trim();
-  if (!name) {
-    showNotice("Character name is required.", "error");
+async function saveCanon(kind) {
+  const project = captureProjectSelection();
+  if (!project?.current() || state.chapterNavigationPending || state.canonWrites[kind]) return;
+  const raw = canonValues(kind);
+  const first = raw[0].trim();
+  const second = kind === "glossary" ? raw[1].trim() : raw[1];
+  if (!first || (kind === "glossary" && !second)) {
+    showNotice(kind === "character" ? "Character name is required."
+      : "Source term and preferred Persian translation are required.", "error");
     return;
   }
-  await call("upsert_character", {
-    projectRoot: state.projectRoot,
-    profile: {
-      name,
-      voice_notes: $("character-voice").value,
-      personality_notes: $("character-personality").value,
-    },
-    replaceExisting: true,
-  });
-  await loadCharacters();
-  await refreshSnapshot();
-  showNotice("Character canon saved.");
-});
-
-$("refresh-glossary").addEventListener("click", loadGlossary);
-$("save-glossary").addEventListener("click", async () => {
-  const source = $("glossary-source").value.trim();
-  const target = $("glossary-target").value.trim();
-  if (!source || !target) {
-    showNotice("Source term and preferred Persian translation are required.", "error");
-    return;
+  const values = [first, second, raw[2]];
+  const args = kind === "character"
+    ? { profile: { name: first, voice_notes: second, personality_notes: raw[2] }, replaceExisting: true }
+    : { entry: { source_term: first, preferred_translation: second, context: raw[2] }, replaceExisting: true };
+  const button = $("save-" + kind);
+  const ticket = {};
+  state.canonWrites[kind] = ticket;
+  button.disabled = true;
+  try {
+    await withProjectResponse(kind === "character" ? "upsert_character" : "upsert_glossary_entry", args, async () => {
+      const unchanged = canonValues(kind).every((value, i) => value === raw[i]);
+      setCanonBasis(kind, values, unchanged);
+      const refreshed = await (kind === "character" ? loadCharacters(project) : loadGlossary(project));
+      if (project.current() && refreshed && await refreshSnapshot(project) && project.current()) {
+        showNotice(kind === "character" ? "Character canon saved." : "Glossary canon saved.");
+      }
+    }, project);
+  } finally {
+    if (project.current() && state.canonWrites[kind] === ticket) {
+      delete state.canonWrites[kind];
+      button.disabled = false;
+    }
   }
-  await call("upsert_glossary_entry", {
-    projectRoot: state.projectRoot,
-    entry: {
-      source_term: source,
-      preferred_translation: target,
-      context: $("glossary-context").value,
-    },
-    replaceExisting: true,
-  });
-  await loadGlossary();
-  await refreshSnapshot();
-  showNotice("Glossary canon saved.");
-});
+}
+
+$("refresh-characters").addEventListener("click", () => loadCharacters());
+$("save-character").addEventListener("click", () => saveCanon("character"));
+$("refresh-glossary").addEventListener("click", () => loadGlossary());
+$("save-glossary").addEventListener("click", () => saveCanon("glossary"));
 
 async function withEditorTransfer(action) {
   const projectRoot = state.projectRoot;
@@ -1639,9 +1675,8 @@ $("open-pilot-editor").addEventListener("click", () => withChapterNavigation("Op
   renderChapter(state.pilotChapter, state.pilotTarget.target.paragraph_id || null, state.projectRoot);
 }));
 
-$("refresh-history").addEventListener("click", async () => {
-  renderHistory(await call("project_history", { projectRoot: state.projectRoot }));
-});
+$("refresh-history").addEventListener("click", () =>
+  loadLocalList("history", "project_history", {}, renderHistory));
 
 $("set-key").addEventListener("click", async () => {
   const key = $("openai-key").value;
