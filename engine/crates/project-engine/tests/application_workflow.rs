@@ -3183,10 +3183,13 @@ fn saved_publication_metadata_is_atomic_reversible_and_shared_by_offline_outputs
         assert_eq!(book.author.as_deref(), Some(author));
     }
     let fresh = std::fs::read(&old_epub).unwrap();
-    service
+    let latest_epub = service
         .export_project_as(&reopened, "epub", &mut sink)
         .unwrap();
+    let latest_epub = reopened.layout.export_dir.join(latest_epub.relative_path);
+    assert_ne!(latest_epub, old_epub);
     assert_eq!(std::fs::read(&old_epub).unwrap(), fresh);
+    assert_eq!(fresh, previous_epub);
     // An imported EPUB must keep its own package metadata.
     let attached = ApplicationService::create_project(
         temp.path().join("from-epub"),

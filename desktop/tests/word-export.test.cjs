@@ -91,3 +91,15 @@ test("embedded-font EPUB is opt-in and reports its separate export file", async 
   assert.equal(element("export-result").textContent, "manuscript-vazirmatn.epub");
   assert.match(element("notice").textContent, /Vazirmatn/);
 });
+
+test("repeat export shows the new filename and confirms earlier files were kept", async () => {
+  const relative_path = "manuscript-with-contents-cafe.docx";
+  const { element } = harness(async (command) => {
+    if (command === "open_project") return { name: "Book", status: "exported", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
+    return { format: "docx", relative_path, default_path: "manuscript-with-contents.docx" };
+  });
+  element("export-format").value = "word-contents";
+  await element("export-project").events.click();
+  assert.equal(element("export-result").textContent, relative_path);
+  assert.match(element("notice").textContent, /Earlier files were kept/);
+});
