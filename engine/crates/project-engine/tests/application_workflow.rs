@@ -3841,3 +3841,101 @@ fn product_word_figure_and_footnote_survive_generated_word_reimport() {
     }
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }
+
+#[test]
+fn export_preserves_consecutive_decimal_footnotes_across_the_digit_boundary() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-sequential-footnotes.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&source, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Larger notes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let cases = [
+        (
+            "Near the old pier",
+            "A recorded clarification.",
+            "کنارِ اسکله<m1><m2>98</m2></m1>، یک سطر معمولی.",
+            "کنارِ اسکله98، یک سطر معمولی.",
+            "پاورقیِ ثبت‌شدهٔ اول.",
+        ),
+        (
+            "Under the wooden steps",
+            "A second clarification.",
+            "پایِ پله‌های چوبی<m1><m2>99</m2></m1>، سکوت برمی‌گردد.",
+            "پایِ پله‌های چوبی99، سکوت برمی‌گردد.",
+            "پاورقیِ ثبت‌شدهٔ دوم.",
+        ),
+        (
+            "Through the garden gate",
+            "A third clarification.",
+            "از دروازهٔ باغ<m1><m2>100</m2></m1>، روز شروع می‌شود.",
+            "از دروازهٔ باغ100، روز شروع می‌شود.",
+            "پاورقیِ ثبت‌شدهٔ سوم.",
+        ),
+    ];
+    for (prose, note, translated, _, explanation) in cases {
+        let find = |name| {
+            &chapter
+                .paragraphs
+                .iter()
+                .find(|p| p.source.contains(name))
+                .unwrap()
+                .paragraph_id
+        };
+        service
+            .apply_manual_translation_edit(&project, 0, find(prose), translated, None, &mut sink)
+            .unwrap();
+        service
+            .apply_manual_translation_edit(
+                &project,
+                0,
+                find(note),
+                &format!("{explanation} <m1>بازگشت</m1>"),
+                None,
+                &mut sink,
+            )
+            .unwrap();
+    }
+    let project = ApplicationService::open_project(&root).unwrap();
+    let plain = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let contents = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    for record in [plain, contents] {
+        assert!(!record.epub_footnotes_as_text);
+        let path = project.layout.export_dir.join(record.relative_path);
+        let doc = document_engine::ingest_file(path).unwrap();
+        let paragraphs = doc.translation_units().collect::<Vec<_>>();
+        let mut last = 0;
+        for (_, _, _, exact, body) in cases {
+            let at = paragraphs
+                .iter()
+                .position(|u| u.original_text == exact)
+                .unwrap();
+            assert!(at >= last);
+            last = at + 2;
+            assert_eq!(paragraphs[at + 1].original_text, format!("{body} بازگشت"));
+            assert!(paragraphs[at + 1].source.docx_footnote);
+        }
+    }
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let published =
+        document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
+    for (_, _, translated, _, _) in cases {
+        assert!(published
+            .translation_units()
+            .any(|u| u.original_text == translated));
+    }
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}

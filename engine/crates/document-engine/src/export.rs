@@ -26,6 +26,7 @@ enum WordLayout<'a> {
         with_cover_credit: bool,
         has_quotes: bool,
         native_notes: Option<&'a str>,
+        note_settings: Option<&'a str>,
         figures: &'a figures::WordFigures<'a>,
     },
 }
@@ -143,12 +144,17 @@ fn export_canonical_book_with_assets(
         notes.as_ref(),
         &figures,
     );
+    let proposed_settings = notes
+        .as_ref()
+        .and_then(|n| n.automatic_start)
+        .map(notes::automatic_settings);
     if let Some(candidate) = notes.as_ref() {
         // Use the reader's exact bounded profile before writing the package.
         // Leave the old in-flow representation intact if it cannot be read.
         if crate::docx::native_notes::verify_generated_xml(
             &crate::docx::without_generated_contents(&document),
             &candidate.xml,
+            proposed_settings.as_deref(),
             expected,
         )
         .is_none()
@@ -175,6 +181,7 @@ fn export_canonical_book_with_assets(
             with_cover_credit: cover_credit.is_some(),
             has_quotes: book.has_quotes(),
             native_notes: notes.as_ref().map(|n| n.xml.as_str()),
+            note_settings: proposed_settings.as_deref().filter(|_| notes.is_some()),
             figures: &figures,
         },
     )?;
@@ -220,13 +227,14 @@ fn write_docx_package(
             )),
         ),
     };
-    let (native_notes, figures) = match layout {
+    let (native_notes, note_settings, figures) = match layout {
         WordLayout::CanonicalBook {
             native_notes,
+            note_settings,
             figures,
             ..
-        } => (native_notes, Some(figures)),
-        WordLayout::Legacy => (None, None),
+        } => (native_notes, note_settings, Some(figures)),
+        WordLayout::Legacy => (None, None, None),
     };
     if let Some(figures) = figures.filter(|f| !f.is_empty()) {
         // Word package defaults precede overrides.
@@ -258,6 +266,17 @@ fn write_docx_package(
             )
             .into();
         styles = styles.replace("</w:styles>", r#"<w:style w:type="paragraph" w:styleId="BookFootnote"><w:name w:val="Book Footnote"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:spacing w:after="80" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style></w:styles>"#).into();
+    }
+    if note_settings.is_some() {
+        types = types
+            .replace("</Types>", &format!("{}\n</Types>", notes::SETTINGS_TYPE))
+            .into();
+        relationships = relationships
+            .replace(
+                "</Relationships>",
+                &format!("{}\n</Relationships>", notes::SETTINGS_REL),
+            )
+            .into();
     }
     write_part(&mut archive, "[Content_Types].xml", &types, stored)?;
     write_part(
@@ -304,6 +323,14 @@ fn write_docx_package(
 
     if let Some(xml) = native_notes {
         write_part(&mut archive, crate::docx::native_notes::PART, xml, deflated)?;
+    }
+    if let Some(xml) = note_settings {
+        write_part(
+            &mut archive,
+            crate::docx::native_notes::SETTINGS,
+            xml,
+            deflated,
+        )?;
     }
     if let Some(figures) = figures {
         for (name, bytes) in figures.parts() {
@@ -614,10 +641,14 @@ fn book_ir_document_xml_with_figures(
         }
     }
 
+    let note_properties = notes
+        .and_then(|n| n.automatic_start)
+        .map(notes::automatic_properties)
+        .unwrap_or_default();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <w:body>{body}<w:sectPr><w:footerReference w:type="default" r:id="rIdPageFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1276" w:bottom="1134" w:left="1276" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/></w:sectPr></w:body>
+  <w:body>{body}<w:sectPr><w:footerReference w:type="default" r:id="rIdPageFooter"/>{note_properties}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1276" w:bottom="1134" w:left="1276" w:header="708" w:footer="708" w:gutter="0"/><w:cols w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/></w:sectPr></w:body>
 </w:document>"#
     )
 }
@@ -771,7 +802,11 @@ fn directional_run_xml_with_marks(
             if start > last { emit(&mut xml, &text[last..start], previous_cr); }
             let id = mark.id;
             let label = escape_xml(mark.label);
-            let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
+            if mark.automatic {
+                let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}"/></w:r>"#);
+            } else {
+                let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
+            }
             *previous_cr = false;
             last = end;
         }
@@ -1141,6 +1176,7 @@ mod tests {
                     with_cover_credit: verified_profile,
                     has_quotes: false,
                     native_notes: None,
+                    note_settings: None,
                     figures: &Default::default(),
                 },
             )

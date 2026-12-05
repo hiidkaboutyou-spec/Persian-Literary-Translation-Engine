@@ -12,6 +12,11 @@ const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-ty
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
 const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
 pub(crate) const PART: &str = "word/footnotes.xml";
+pub(crate) const SETTINGS: &str = "word/settings.xml";
+const SETTINGS_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+const SETTINGS_MIME: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
 pub(crate) const MAX_PART: usize = 512 * 1024;
 pub(crate) const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_NOTES: usize = 512;
@@ -24,11 +29,14 @@ struct Node {
     attrs: BTreeMap<String, String>,
     text: String,
     offset: usize,
+    end: usize,
+    empty_element: bool,
 }
 
 pub(crate) struct Note {
     pub id: u32,
     pub text: String,
+    pub automatic_label: Option<(usize, String)>,
 }
 
 fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
@@ -137,6 +145,8 @@ fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>>
             parent,
             attrs,
             offset,
+            end: usize::try_from(reader.buffer_position()).ok()?,
+            empty_element: !start,
             ..Node::default()
         });
         if start {
@@ -155,7 +165,7 @@ fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
     node.attrs.get(name).map(String::as_str)
 }
 
-fn good_relationship(xml: &str) -> Option<()> {
+fn good_relationship(xml: &str, role: &str, member: &str) -> Option<()> {
     let nodes = parse_xml(xml, RELS, MAX_PART)?;
     let parent = root(&nodes, "Relationships")?;
     let mut ids = BTreeSet::new();
@@ -165,10 +175,10 @@ fn good_relationship(xml: &str) -> Option<()> {
         if rel.name != "Relationship" || !rel.children.is_empty() || !ids.insert(attr(rel, "Id")?) {
             return None;
         }
-        if attr(rel, "Type")? == REL || attr(rel, "Target")? == "footnotes.xml" {
+        if attr(rel, "Type")? == role || attr(rel, "Target")? == member {
             if found
-                || attr(rel, "Type")? != REL
-                || attr(rel, "Target")? != "footnotes.xml"
+                || attr(rel, "Type")? != role
+                || attr(rel, "Target")? != member
                 || !matches!(attr(rel, "TargetMode"), None | Some("Internal"))
             {
                 return None;
@@ -179,29 +189,99 @@ fn good_relationship(xml: &str) -> Option<()> {
     found.then_some(())
 }
 
-fn good_content_type(xml: &str) -> Option<()> {
+fn good_content_type(xml: &str, part: &str, mime: &str) -> Option<()> {
     let nodes = parse_xml(xml, TYPES, MAX_PART)?;
     let types = root(&nodes, "Types")?;
     let notes = types
         .children
         .iter()
         .map(|&i| &nodes[i])
-        .filter(|n| {
-            attr(n, "PartName") == Some("/word/footnotes.xml")
-                || attr(n, "ContentType") == Some(MIME)
-        })
+        .filter(|n| attr(n, "PartName") == Some(part) || attr(n, "ContentType") == Some(mime))
         .collect::<Vec<_>>();
     match notes.as_slice() {
         [note]
             if note.name == "Override"
                 && note.children.is_empty()
-                && attr(note, "PartName") == Some("/word/footnotes.xml")
-                && attr(note, "ContentType") == Some(MIME) =>
+                && attr(note, "PartName") == Some(part)
+                && attr(note, "ContentType") == Some(mime) =>
         {
             Some(())
         }
         _ => None,
     }
+}
+
+// Only a bounded, canonical ASCII source sequence is eligible for the
+// automatic writer. Leading zeros, localized digits and brackets aren't
+// interchangeable with decimal numbering.
+pub(crate) fn automatic_label(label: &str) -> Option<u32> {
+    if label.is_empty()
+        || label.len() > 4
+        || label.starts_with('0')
+        || !label.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    label.parse().ok()
+}
+
+fn child_only<'a>(nodes: &'a [Node], parent: &Node, name: &str) -> Option<&'a Node> {
+    let mut matching = parent
+        .children
+        .iter()
+        .map(|&ix| &nodes[ix])
+        .filter(|child| child.name == name);
+    let node = matching.next()?;
+    matching.next().is_none().then_some(node)
+}
+
+fn decimal_properties(nodes: &[Node], parent: &Node, document_wide: bool) -> Option<u32> {
+    let props = child_only(nodes, parent, "footnotePr")?;
+    if !props.attrs.is_empty() {
+        return None;
+    }
+    let mut start = None;
+    let mut decimal = false;
+    let mut restart = false;
+    let mut specials = BTreeSet::new();
+    for &ix in &props.children {
+        let c = &nodes[ix];
+        if !c.children.is_empty() || c.attrs.len() != 1 {
+            return None;
+        }
+        match c.name.as_str() {
+            "numFmt" if !decimal && attr(c, "val") == Some("decimal") => decimal = true,
+            "numStart" if start.is_none() => start = Some(automatic_label(attr(c, "val")?)?),
+            "numRestart" if !restart && attr(c, "val") == Some("continuous") => restart = true,
+            "footnote" if document_wide && specials.len() < 2 => {
+                let id = attr(c, "id")?;
+                if !matches!(id, "-1" | "0" | "1") || !specials.insert(id) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    decimal.then_some(start).flatten()
+}
+
+fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str) -> Option<u32> {
+    // Default continuous is equivalent only for this single-section profile.
+    if nodes.iter().filter(|n| n.name == "sectPr").count() != 1 {
+        return None;
+    }
+    let section = child_only(nodes, body, "sectPr")?;
+    if !body
+        .children
+        .last()
+        .is_some_and(|&ix| std::ptr::eq(section, &nodes[ix]))
+    {
+        return None;
+    }
+    let local = decimal_properties(nodes, section, false)?;
+    let settings = parse_xml(settings_xml, WORD, MAX_PART)?;
+    let global = decimal_properties(&settings, root(&settings, "settings")?, true)?;
+    (local == global).then_some(local)
 }
 
 fn note_id(node: &Node) -> Option<u32> {
@@ -261,7 +341,7 @@ fn is_resaved_label(nodes: &[Node], run: &Node, label: &str) -> bool {
         && text.text == label
 }
 
-fn note_paragraph(nodes: &[Node], paragraph: &Node, label: &str) -> Option<String> {
+fn note_paragraph(nodes: &[Node], paragraph: &Node, custom_label: Option<&str>) -> Option<String> {
     let mut text = String::new();
     let mut has_ref = false;
     let mut first_run = true;
@@ -275,7 +355,7 @@ fn note_paragraph(nodes: &[Node], paragraph: &Node, label: &str) -> Option<Strin
         }
         // Some writing applications save the custom mark as a separate,
         // explicitly styled body run. Require an exact main-story match.
-        if first_run && is_resaved_label(nodes, run, label) {
+        if first_run && custom_label.is_some_and(|label| is_resaved_label(nodes, run, label)) {
             first_run = false;
             has_ref = true;
             continue;
@@ -327,18 +407,39 @@ pub(super) fn read_notes<R: Read + Seek>(
     if archive.has_overlapping_entries().ok()? {
         return None;
     }
-    good_relationship(&read_part(archive, "word/_rels/document.xml.rels")?)?;
-    good_content_type(&read_part(archive, "[Content_Types].xml")?)?;
+    let rels = read_part(archive, "word/_rels/document.xml.rels")?;
+    let types = read_part(archive, "[Content_Types].xml")?;
+    good_relationship(&rels, REL, "footnotes.xml")?;
+    good_content_type(&types, "/word/footnotes.xml", MIME)?;
     let note_xml = read_part(archive, PART)?;
-    map_note_xml(document, &note_xml)
+    let has_unique_settings = archive
+        .file_names()
+        .filter(|n| n.as_ref().is_ok_and(|n| n.eq_ignore_ascii_case(SETTINGS)))
+        .count()
+        == 1;
+    let settings = (has_unique_settings
+        && good_relationship(&rels, SETTINGS_REL, "settings.xml").is_some()
+        && good_content_type(&types, "/word/settings.xml", SETTINGS_MIME).is_some())
+    .then(|| read_part(archive, SETTINGS))
+    .flatten();
+    map_note_xml(document, &note_xml, settings.as_deref())
 }
 
-pub(crate) fn verify_generated_xml(document: &str, notes: &str, expected: usize) -> Option<()> {
-    let notes = map_note_xml(document, notes)?;
+pub(crate) fn verify_generated_xml(
+    document: &str,
+    notes: &str,
+    settings: Option<&str>,
+    expected: usize,
+) -> Option<()> {
+    let notes = map_note_xml(document, notes, settings)?;
     (notes.values().map(Vec::len).sum::<usize>() == expected).then_some(())
 }
 
-fn map_note_xml(document: &str, note_xml: &str) -> Option<BTreeMap<usize, Vec<Note>>> {
+fn map_note_xml(
+    document: &str,
+    note_xml: &str,
+    settings: Option<&str>,
+) -> Option<BTreeMap<usize, Vec<Note>>> {
     let story_nodes = parse_xml(note_xml, WORD, MAX_PART)?;
     let root_node = root(&story_nodes, "footnotes")?;
     let mut bodies = BTreeMap::new();
@@ -379,15 +480,20 @@ fn map_note_xml(document: &str, note_xml: &str) -> Option<BTreeMap<usize, Vec<No
     if nodes[*body].name != "body" {
         return None;
     }
+    let refs = || nodes.iter().filter(|n| n.name == "footnoteReference");
+    let start = match attr(refs().next()?, "customMarkFollows") {
+        None => Some(automatic_start(&nodes, &nodes[*body], settings?)?),
+        Some("1") => None,
+        _ => return None,
+    };
     let mut result = BTreeMap::<usize, Vec<Note>>::new();
-    for n in nodes.iter().filter(|n| n.name == "footnoteReference") {
+    for (ordinal, n) in refs().enumerate() {
         let run = &nodes[n.parent];
         let paragraph = &nodes[run.parent];
         if run.name != "r"
             || paragraph.name != "p"
             || paragraph.parent != *body
             || !n.children.is_empty()
-            || attr(n, "customMarkFollows") != Some("1")
         {
             return None;
         }
@@ -398,31 +504,46 @@ fn map_note_xml(document: &str, note_xml: &str) -> Option<BTreeMap<usize, Vec<No
             .map(|&i| &nodes[i])
             .filter(|n| n.name != "rPr")
             .collect::<Vec<_>>();
-        let [reference, label] = children.as_slice() else {
-            return None;
-        };
-        if !std::ptr::eq(n, *reference)
-            || label.name != "t"
-            || !label.children.is_empty()
-            || !label_ok(&label.text)
-            || !document.get(label.offset..).is_some_and(|tail| {
-                tail.split_once('>').is_some_and(|(tag, rest)| {
-                    (tag == "<w:t" || tag.starts_with("<w:t "))
-                        && rest
-                            .strip_prefix(&label.text)
-                            .is_some_and(|s| s.starts_with("</w:t>"))
+        let (custom_label, automatic_label) = if let Some(start) = start {
+            let [reference] = children.as_slice() else {
+                return None;
+            };
+            let label = start.checked_add(u32::try_from(ordinal).ok()?)?.to_string();
+            if !std::ptr::eq(n, *reference) || !n.empty_element || n.attrs.len() != 1 {
+                return None;
+            }
+            self::automatic_label(&label)?;
+            (None, Some((n.end, label)))
+        } else {
+            let [reference, label] = children.as_slice() else {
+                return None;
+            };
+            if !std::ptr::eq(n, *reference)
+                || attr(n, "customMarkFollows") != Some("1")
+                || label.name != "t"
+                || !label.children.is_empty()
+                || !label_ok(&label.text)
+                || !document.get(label.offset..).is_some_and(|tail| {
+                    tail.split_once('>').is_some_and(|(tag, rest)| {
+                        (tag == "<w:t" || tag.starts_with("<w:t "))
+                            && rest
+                                .strip_prefix(&label.text)
+                                .is_some_and(|s| s.starts_with("</w:t>"))
+                    })
                 })
-            })
-        {
-            return None;
-        }
+            {
+                return None;
+            }
+            (Some(label.text.as_str()), None)
+        };
         let id = note_id(n)?;
         let paragraph_note = bodies.remove(&id)?;
-        let text = note_paragraph(&story_nodes, paragraph_note, &label.text)?;
-        result
-            .entry(paragraph.offset)
-            .or_default()
-            .push(Note { id, text });
+        let text = note_paragraph(&story_nodes, paragraph_note, custom_label)?;
+        result.entry(paragraph.offset).or_default().push(Note {
+            id,
+            text,
+            automatic_label,
+        });
     }
     (!result.is_empty() && bodies.is_empty()).then_some(result)
 }
@@ -626,6 +747,67 @@ mod tests {
                 "{name}"
             );
             assert!(crate::load_docx_file(&file).is_err(), "{name}");
+        }
+    }
+    #[test]
+    fn automatic_note_labels_require_one_consistent_continuous_decimal_scope() {
+        let props = r#"<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="98"/><w:numRestart w:val="continuous"/></w:footnotePr>"#;
+        let section = format!("<w:sectPr>{props}</w:sectPr>");
+        let settings = format!(
+            "<w:settings xmlns:w=\"{}\">{props}</w:settings>",
+            std::str::from_utf8(WORD).unwrap()
+        );
+        let one = r#"<w:footnoteReference w:id="7" w:customMarkFollows="1"/><w:t>۳</w:t>"#;
+        let two = r#"<w:footnoteReference w:id="2" w:customMarkFollows="1"/><w:t>[7]</w:t>"#;
+        let doc = XML
+            .replace(one, r#"<w:footnoteReference w:id="7"/>"#)
+            .replace(two, r#"<w:footnoteReference w:id="2"/>"#)
+            .replace("</w:body>", &format!("{section}</w:body>"));
+        let labels = |map: BTreeMap<usize, Vec<Note>>| {
+            map.into_values()
+                .flatten()
+                .map(|n| n.automatic_label.unwrap().1)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(map_note_xml(&doc, NOTES, Some(&settings)).unwrap()),
+            ["98", "99"]
+        );
+        let resaved_settings = settings.replace(
+            r#"<w:numRestart w:val="continuous"/>"#,
+            r#"<w:footnote w:id="0"/><w:footnote w:id="1"/>"#,
+        );
+        let resaved_document = doc.replace(r#"<w:numRestart w:val="continuous"/>"#, "");
+        assert_eq!(
+            labels(map_note_xml(&resaved_document, NOTES, Some(&resaved_settings)).unwrap()),
+            ["98", "99"]
+        );
+
+        assert!(map_note_xml(&doc, NOTES, None).is_none());
+        for independent in [
+            settings.replace("continuous", "eachPage"),
+            settings.replace("decimal", "decimalZero"),
+            settings.replace("\"98\"", "\"99\""),
+            settings.replace(props, &format!("{props}{props}")),
+        ] {
+            assert!(map_note_xml(&doc, NOTES, Some(&independent)).is_none());
+        }
+        for independent in [
+            doc.replace("continuous", "eachSect"),
+            doc.replace(&section, &format!("{section}{section}")),
+            doc.replace(
+                r#"<w:footnoteReference w:id="2"/>"#,
+                r#"<w:footnoteReference w:id="2"/><w:t>99</w:t>"#,
+            ),
+            doc.replace(r#"<w:footnoteReference w:id="2"/>"#, two),
+        ] {
+            assert!(map_note_xml(&independent, NOTES, Some(&settings)).is_none());
+        }
+        for malformed_num in ["0", "00", "099", "۹۸", "٩٨", "10000", "9999"] {
+            let local = doc.replace("\"98\"", &format!("\"{malformed_num}\""));
+            let global = settings.replace("\"98\"", &format!("\"{malformed_num}\""));
+            // With two references even a 9999 start overflows our profile.
+            assert!(map_note_xml(&local, NOTES, Some(&global)).is_none());
         }
     }
 }
