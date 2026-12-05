@@ -31,6 +31,12 @@ impl BookIr {
         }
     }
 
+    pub(crate) fn has_quotes(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| matches!(block, BookBlock::Paragraph(p) if p.quote))
+    }
+
     pub fn validate(&self) -> Result<(), BookIrError> {
         if self.schema_version != BOOK_IR_SCHEMA_VERSION {
             return Err(BookIrError::UnsupportedSchema(self.schema_version));
@@ -104,6 +110,9 @@ pub struct HeadingBlock {
 pub struct ParagraphBlock {
     pub id: String,
     pub runs: Vec<InlineRun>,
+    /// Indented, source-confirmed block quotation; false for ordinary prose.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +356,7 @@ mod tests {
         );
         let mut book = BookIr::new("book", "title");
         let p = ParagraphBlock {
+            quote: false,
             id: "p".into(),
             runs: vec![run],
         };
@@ -368,6 +378,7 @@ mod tests {
     fn versioned_book_ir_round_trips_without_losing_protected_runs() {
         let mut book = BookIr::new("book-1", "نمونه");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p-1".to_string(),
             runs: vec![
                 InlineRun::persian("به "),
@@ -398,6 +409,7 @@ mod tests {
         let mut book = BookIr::new("book-1", "نمونه");
         for _ in 0..2 {
             book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "same-id".to_string(),
                 runs: vec![InlineRun::persian("متن")],
             }));

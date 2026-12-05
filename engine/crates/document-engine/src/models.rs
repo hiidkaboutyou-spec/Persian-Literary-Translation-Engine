@@ -61,6 +61,9 @@ pub struct SourceLocation {
     /// Nested DOCX heading level retained on a paragraph, not a chapter boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_level: Option<u8>,
+    /// Source-confirmed EPUB block quote or known Word quotation style.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publication_quote: bool,
     /// Explicit DOCX scene ornament immediately preceding this scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_break_marker: Option<String>,
@@ -83,6 +86,7 @@ impl SourceLocation {
             epub_sub_marker_ids: Vec::new(),
             epub_break_marker_ids: Vec::new(),
             heading_level: None,
+            publication_quote: false,
             scene_break_marker: None,
         }
     }

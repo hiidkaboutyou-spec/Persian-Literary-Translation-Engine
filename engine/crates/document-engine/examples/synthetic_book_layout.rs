@@ -32,6 +32,7 @@ fn main() -> Result<(), String> {
     };
     let paragraph = |id: &str, runs| {
         BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: id.into(),
             runs,
         })

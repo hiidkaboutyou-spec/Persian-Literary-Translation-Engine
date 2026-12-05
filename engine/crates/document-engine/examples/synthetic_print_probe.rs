@@ -29,6 +29,7 @@ fn main() -> Result<(), String> {
         }));
         for n in 1..=20 {
             book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: format!("p-{chapter}-{n}"),
                 runs: vec![
                     InlineRun::persian("می‌روم به باغ روشن؛ نشانی "),
@@ -49,6 +50,7 @@ fn main() -> Result<(), String> {
         }
     }
     book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+        quote: false,
         id: "last-sentinel".into(),
         runs: vec![InlineRun::persian("پایانِ باغ روشن")],
     }));
