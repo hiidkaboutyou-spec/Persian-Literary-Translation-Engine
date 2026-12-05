@@ -150,6 +150,10 @@ Vazirmatn Non-Latin regular and bold WOFF2 faces with the original OFL
 license. Reading remains reflowable, protected Latin strings keep their
 serif fallback, and EPUB readers may override publisher fonts. The
 default EPUB uses reader fonts; an imported EPUB keeps its source package.
+Authored prose uses actual XHTML line breaks within the same stable paragraph.
+A saved Windows-style CRLF, standalone CR, or LF renders as one soft break;
+consecutive breaks remain consecutive. This does not rewrite the saved draft
+or the imported manuscript.
 
 Manual prose edits to an imported EPUB keep the source inline structure. A
 source-confirmed XHTML line break also becomes a soft break in the local

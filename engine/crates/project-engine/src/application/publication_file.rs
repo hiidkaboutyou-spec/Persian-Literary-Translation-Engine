@@ -172,30 +172,62 @@ fn same_copy(a: &fs::Metadata, b: &fs::Metadata) -> bool {
         && a.created().ok() == b.created().ok()
 }
 
-#[cfg(unix)]
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
 fn open_local_copy(dir: &Path, name: &str) -> io::Result<fs::File> {
-    use std::ffi::CString;
+    use std::ffi::{c_char, c_int, CString};
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::fs::OpenOptionsExt;
+    use std::path::Component;
+
+    // POSIX openat and the open(2) ABI flags on our supported Unix targets.
+    // Darwin: XNU bsd/sys/fcntl.h. Linux: asm-generic/fcntl.h, with
+    // O_DIRECTORY/O_NOFOLLOW overridden by arch/arm64/include/uapi/asm/fcntl.h.
+    #[cfg(target_os = "macos")]
+    const FLAGS: (c_int, c_int, c_int, c_int) = (0x00100000, 0x00000100, 4, 0x01000000);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    const FLAGS: (c_int, c_int, c_int, c_int) = (1 << 16, 1 << 17, 1 << 11, 1 << 19);
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    const FLAGS: (c_int, c_int, c_int, c_int) = (1 << 14, 1 << 15, 1 << 11, 1 << 19);
+    const O_RDONLY: c_int = 0;
+    let (directory, no_follow, nonblock, close_on_exec) = FLAGS;
+
+    unsafe extern "C" {
+        fn openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    }
+
+    let mut components = Path::new(name).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(component)), None) if component == name
+    ) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let anchor = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .custom_flags(directory | no_follow)
         .open(dir)?;
     let name = CString::new(name).map_err(|_| io::ErrorKind::InvalidInput)?;
-    // The fd and nul-terminated relative name live through the call. Open
-    // this direct child without following a swapped symlink or blocking on
-    // a substituted pipe; metadata on the handle must still be a plain file.
+    // SAFETY: the live directory fd and NUL-terminated direct child name
+    // live through the call. Read-only flags neither create nor truncate,
+    // so the variadic mode is absent. No symlink is followed; NONBLOCK
+    // prevents a substituted pipe from blocking while checking its type.
     let fd = unsafe {
-        libc::openat(
+        openat(
             anchor.as_raw_fd(),
             name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            O_RDONLY | no_follow | nonblock | close_on_exec,
         )
     };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // A successful openat returns an owned descriptor.
+    // SAFETY: a successful openat returns an owned descriptor.
     Ok(unsafe { fs::File::from_raw_fd(fd) })
 }
 
@@ -219,7 +251,14 @@ fn open_local_copy(dir: &Path, name: &str) -> io::Result<fs::File> {
     Ok(file)
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+)))]
 fn open_local_copy(_dir: &Path, _name: &str) -> io::Result<fs::File> {
     Err(io::ErrorKind::Unsupported.into())
 }
@@ -316,6 +355,36 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(fs::read(&path).unwrap(), b"original copy");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )
+    ))]
+    #[test]
+    fn guarded_reader_accepts_only_a_direct_child_of_a_real_local_directory() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let exports = temp.path().join("exports");
+        let alias = temp.path().join("alias");
+        fs::create_dir(&exports).unwrap();
+        let word = exports.join("manuscript.docx");
+        fs::write(&word, b"publication bytes").unwrap();
+        symlink(&exports, &alias).unwrap();
+        symlink(&word, exports.join("alias.docx")).unwrap();
+        assert!(open_local_copy(&alias, "manuscript.docx").is_err());
+        assert!(open_local_copy(&exports, "alias.docx").is_err());
+        assert!(open_local_copy(&exports, "../exports/manuscript.docx").is_err());
+        assert!(open_local_copy(&exports, word.to_str().unwrap()).is_err());
+        let mut contents = Vec::new();
+        open_local_copy(&exports, "manuscript.docx")
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
+        assert_eq!(contents, b"publication bytes");
     }
 
     #[cfg(unix)]

@@ -310,6 +310,14 @@ fn regenerating_word_never_overwrites_a_copy_edited_outside_the_project() {
 }
 
 #[test]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
 fn export_copy_verification_does_not_confuse_external_bytes_with_manuscript_freshness() {
     use project_engine::application::ExportCopyState::*;
     let dir = tempfile::tempdir().unwrap();
