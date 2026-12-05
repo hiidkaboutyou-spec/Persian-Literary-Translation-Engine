@@ -217,6 +217,10 @@ Normalization must not damage:
 - source-language evidence/provenance identifiers;
 - inline code and machine-readable metadata.
 
+Local print previews keep a recognized ISBN on one line when it fits the
+paper's text area, without inserting non-breaking spaces or changing the
+source. An oversized identifier can still wrap; long URLs are unaffected.
+
 ### Mixed-script direction
 
 "Right aligned" is not enough. Paragraph and inline direction must follow actual language/script semantics.
