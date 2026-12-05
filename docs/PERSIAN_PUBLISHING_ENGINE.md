@@ -47,6 +47,12 @@ Use **Review unsaved edits** before reloading or after a save conflict to
 select exact draft title and paragraph text, including blank lines and
 Persian half-spaces. The private dialog lists only changed fields, shows the
 proposed paragraph split, and does not save or copy anything automatically.
+**Refresh and keep drafts** loads the same saved chapter under the same
+source/run identity. If the saved title or paragraphs you changed still match
+their original text, split state and revision counters, unrelated saved
+changes appear while your changes remain unsaved. On any overlap, changed
+generation or read error, nothing moves; copy the drafts and resolve manually.
+The next explicit save still checks for further concurrent changes.
 
 ### Canonical editing
 

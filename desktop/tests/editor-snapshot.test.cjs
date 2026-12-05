@@ -707,3 +707,102 @@ test("draft review exposes only edited Unicode fields, including a layout-only e
   assert.deepEqual(nodes.get("chapter-draft-items").children, []);
   assert.equal(review.disabled, true);
 });
+
+function draftRefreshHarness(invoke) {
+  const ui = batchHarness(invoke);
+  vm.runInContext(`
+    state.snapshot.source = {format:"txt"};
+    const basis = state.chapterEditor.chapter;
+    basis.paragraphs[0].translated = "اول\\n\\nپایان";
+    renderChapter(basis, null, "/project/a");
+  `, ui.context);
+  const {nodes, context} = ui;
+  const dialog = nodes.get("chapter-drafts");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.events.close(); };
+  const editor = () => vm.runInContext("state.chapterEditor", context);
+  const reopen = () => nodes.get("view-chapter-drafts").events.click();
+  const refresh = nodes.get("refresh-keep-chapter-drafts");
+  const status = nodes.get("chapter-drafts-refresh-status");
+  const latest = () => JSON.parse(JSON.stringify(editor().chapter));
+  return {...ui, dialog, editor, reopen, refresh, status, latest};
+}
+
+test("refresh carries non-overlapping title and split as drafts, accepting a newer untouched paragraph", async () => {
+  const calls = [];
+  let fresh;
+  const ui = draftRefreshHarness(async (name,args) => {
+    calls.push({name, args});
+    if (name === "get_translated_chapter") return fresh;
+    throw {code:"edit_conflict", message:"Another revision arrived."};
+  });
+  const title = ui.nodes.get("editor-chapter-title");
+  const draftTitle = "عنوانِ می‌رود";
+  title.value = draftTitle;
+  ui.editor().rows[0].layoutCheckbox.checked = true;
+  fresh = ui.latest();
+  fresh.paragraphs[1].translated = "بند همکار";
+  fresh.paragraphs[1].revisions.push({});
+  ui.reopen();
+  await ui.refresh.events.click();
+  assert.equal(ui.dialog.open,false);
+  assert.equal(ui.editor().savedTitle,"Test");
+  assert.equal(title.value,draftTitle);
+  assert.equal(ui.editor().rows[0].textarea.value,"اول\n\nپایان");
+  assert.equal(ui.editor().rows[0].layoutCheckbox.checked,true);
+  assert.equal(ui.editor().rows[1].textarea.value,"بند همکار");
+  assert.deepEqual(calls.map(c=>c.name),["get_translated_chapter"]);
+  assert.equal(calls[0].args.chapterIndex,3);
+  assert.equal(calls[0].args.projectRoot,"/project/a");
+  await ui.batch.events.click();
+  assert.equal(calls[1].name,"apply_chapter_save");
+  const checked = calls[1].args;
+  assert.equal(checked.generation,"batch-generation");
+  assert.equal(checked.input.title.expected_title,"Test");
+  assert.equal(checked.input.prose.edits.length,1);
+  assert.equal(checked.input.prose.edits[0].publication_split,true);
+  assert.equal(title.value,draftTitle);
+  assert.equal(ui.editor().rows[0].layoutCheckbox.checked,true);
+});
+
+test("refresh refuses overlapping revision history or a different run without replacing any drafts", async () => {
+  const calls = [];
+  let fresh;
+  const ui = draftRefreshHarness(async (name) => {calls.push(name);return fresh;});
+  const old = ui.editor();
+  old.rows[0].textarea.value = "پیش‌نویس\n\nعه";
+  fresh = ui.latest();
+  fresh.paragraphs[0].revisions.push({});
+  ui.reopen();
+  await ui.refresh.events.click();
+  assert.match(ui.status.textContent,/also changed: paragraph 1/);
+  assert.equal(ui.editor(),old);
+  assert.equal(old.rows[0].textarea.value,"پیش‌نویس\n\nعه");
+  assert.equal(ui.dialog.open,true);
+  fresh = ui.latest();
+  fresh.generation = "new-generation";
+  await ui.refresh.events.click();
+  assert.match(ui.status.textContent,/source, translation run, or paragraph identities changed/);
+  assert.equal(ui.editor(),old);
+  assert.deepEqual(calls,["get_translated_chapter","get_translated_chapter"]);
+});
+
+test("closing and reopening draft review ignores an in-flight reply to the old dialog", async () => {
+  let finish;
+  const ui = draftRefreshHarness(() => new Promise(resolve=>{finish=resolve;}));
+  const old = ui.editor();
+  old.rows[0].textarea.value = "می‌رود";
+  const fresh = ui.latest();
+  fresh.paragraphs[1].translated = "ویرایش بیرونی";
+  ui.reopen();
+  const pending = ui.refresh.events.click();
+  assert.equal(ui.refresh.disabled,true);
+  ui.dialog.close();
+  ui.reopen();
+  finish(fresh);
+  await pending;
+  assert.equal(ui.dialog.open,true);
+  assert.equal(ui.editor(),old);
+  assert.equal(old.rows[1].textarea.value,"دوم");
+  assert.equal(ui.status.textContent,"");
+});
