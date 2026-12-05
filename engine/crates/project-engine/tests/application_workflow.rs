@@ -3394,3 +3394,84 @@ fn epub_explicit_quote_survives_saved_persian_prose_in_preview_and_word() {
     assert!(recovered.source.publication_quote);
     assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
 }
+
+#[test]
+fn epub_primary_chapter_heading_keeps_native_emphasis_and_scripts_after_checked_edit() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-chapter-title-edit.epub");
+    const EDITED: &str = "H<m4>۲</m4>O، <m2>شبِ آرام</m2> و <m1>باغ</m1> الف<m3>۳</m3>";
+    const VISIBLE: &str = "H۲O، شبِ آرام و باغ الف۳";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("styled-title.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&source, SOURCE).unwrap();
+    let imported = document_engine::ingest_file(&source).unwrap();
+    let title_source = &imported.chapters[0].source;
+    assert_eq!(title_source.epub_strong_marker_ids, ["m1"]);
+    assert_eq!(title_source.epub_em_marker_ids, ["m2"]);
+    assert_eq!(title_source.epub_sup_marker_ids, ["m3"]);
+    assert_eq!(title_source.epub_sub_marker_ids, ["m4"]);
+
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Title", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    let mut draft = checked_title(&service, &project, VISIBLE);
+    assert!(matches!(
+        service.apply_checked_chapter_title(&project, &draft, &mut sink),
+        Err(project_engine::application::ApplicationError::EditStructureConflict)
+    ));
+    assert_eq!(service.get_translated_chapter(&project, 0).unwrap(), before);
+    draft.new_title = EDITED.to_string();
+    service
+        .apply_checked_chapter_title(&project, &draft, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert!(
+        preview.contains("H<sub>۲</sub>O، <em>شبِ آرام</em> و <strong>باغ</strong> الف<sup>۳</sup>")
+    );
+    assert!(!preview.contains("<m1>") && !preview.contains("<m4>"));
+    let word = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let word_path = reopened.layout.export_dir.join(word.relative_path);
+    assert_eq!(
+        document_engine::ingest_file(&word_path).unwrap().chapters[0].title,
+        VISIBLE
+    );
+    let edition = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let rebuilt =
+        document_engine::ingest_file(reopened.layout.export_dir.join(edition.relative_path))
+            .unwrap();
+    let title = &rebuilt.chapters[0];
+    let (visible, roles) = document_engine::visible_epub_publication_with_scripts(
+        &title.title,
+        &title.title,
+        &title.source.epub_strong_marker_ids,
+        &title.source.epub_em_marker_ids,
+        &title.source.epub_break_marker_ids,
+        &title.source.epub_sup_marker_ids,
+        &title.source.epub_sub_marker_ids,
+    )
+    .unwrap();
+    assert_eq!(visible, VISIBLE);
+    for (spans, word) in [
+        (roles.strong, "باغ"),
+        (roles.em, "شبِ آرام"),
+        (roles.sup, "۳"),
+        (roles.sub, "۲"),
+    ] {
+        assert_eq!(spans.len(), 1);
+        assert_eq!(&visible[spans[0].start..spans[0].end], word);
+    }
+    let saved = service.get_translated_chapter(&reopened, 0).unwrap();
+    assert_eq!(saved.chapter_id, before.chapter_id);
+    assert_eq!(saved.title_source_block_id, before.title_source_block_id);
+    assert_eq!(saved.translated_title.as_deref(), Some(EDITED));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}

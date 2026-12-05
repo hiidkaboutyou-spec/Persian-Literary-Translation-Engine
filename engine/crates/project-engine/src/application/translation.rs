@@ -491,18 +491,43 @@ fn epub_book_ir_text<'a>(
     translated: &'a str,
     chapter_index: usize,
 ) -> Result<Cow<'a, str>, ApplicationError> {
+    epub_book_ir_roles(location, original, translated, chapter_index).map(|(text, _)| text)
+}
+
+fn epub_book_ir_roles<'a>(
+    location: &SourceLocation,
+    original: &str,
+    translated: &'a str,
+    chapter_index: usize,
+) -> Result<(Cow<'a, str>, document_engine::EpubEmphasisRanges), ApplicationError> {
     if !is_bookforge_block(location) {
-        return Ok(Cow::Borrowed(translated));
+        return Ok((Cow::Borrowed(translated), Default::default()));
     }
-    document_engine::visible_epub_publication_with_roles(
+    document_engine::visible_epub_publication_with_scripts(
         original,
         translated,
-        &[],
-        &[],
+        &location.epub_strong_marker_ids,
+        &location.epub_em_marker_ids,
         &location.epub_break_marker_ids,
+        &location.epub_sup_marker_ids,
+        &location.epub_sub_marker_ids,
     )
-    .map(|(text, _)| text)
     .ok_or_else(|| conflicting_epub_style_markers(chapter_index))
+}
+
+fn record_publication_roles(
+    id: &str,
+    roles: document_engine::EpubEmphasisRanges,
+    maps: [&mut BTreeMap<String, Vec<InlineSpan>>; 4],
+) {
+    for (spans, map) in [roles.strong, roles.em, roles.sup, roles.sub]
+        .into_iter()
+        .zip(maps)
+    {
+        if !spans.is_empty() {
+            map.insert(id.to_owned(), spans);
+        }
+    }
 }
 
 fn conflicting_epub_style_markers(chapter_index: usize) -> ApplicationError {
@@ -565,7 +590,7 @@ fn translated_manuscript_for_book_ir(
             )));
         }
 
-        let visible_title = epub_book_ir_text(
+        let (visible_title, title_roles) = epub_book_ir_roles(
             &chapter.source,
             &chapter.title,
             artifact
@@ -580,6 +605,16 @@ fn translated_manuscript_for_book_ir(
         {
             return Err(missing_book_ir_epub_provenance(chapter.index));
         }
+        record_publication_roles(
+            &document_engine::primary_heading_block_id(&chapter.id),
+            title_roles,
+            [
+                &mut strong_spans,
+                &mut em_spans,
+                &mut sup_spans,
+                &mut sub_spans,
+            ],
+        );
         chapter.title = visible_title.into_owned();
 
         let source_paragraph_count = chapter
@@ -636,44 +671,23 @@ fn translated_manuscript_for_book_ir(
                         split_after.push((offset + 1, continuation));
                         continue;
                     }
-                    if is_bookforge_block(&paragraph.source)
-                        && (!paragraph.source.epub_strong_marker_ids.is_empty()
-                            || !paragraph.source.epub_em_marker_ids.is_empty()
-                            || !paragraph.source.epub_sup_marker_ids.is_empty()
-                            || !paragraph.source.epub_sub_marker_ids.is_empty())
-                    {
-                        let (text, spans) = document_engine::visible_epub_publication_with_scripts(
-                            &paragraph.original_text,
-                            saved,
-                            &paragraph.source.epub_strong_marker_ids,
-                            &paragraph.source.epub_em_marker_ids,
-                            &paragraph.source.epub_break_marker_ids,
-                            &paragraph.source.epub_sup_marker_ids,
-                            &paragraph.source.epub_sub_marker_ids,
-                        )
-                        .ok_or_else(|| conflicting_epub_style_markers(chapter.index))?;
-                        paragraph.original_text = text.into_owned();
-                        if !spans.strong.is_empty() {
-                            strong_spans.insert(paragraph.id.clone(), spans.strong);
-                        }
-                        if !spans.em.is_empty() {
-                            em_spans.insert(paragraph.id.clone(), spans.em);
-                        }
-                        if !spans.sup.is_empty() {
-                            sup_spans.insert(paragraph.id.clone(), spans.sup);
-                        }
-                        if !spans.sub.is_empty() {
-                            sub_spans.insert(paragraph.id.clone(), spans.sub);
-                        }
-                    } else {
-                        paragraph.original_text = epub_book_ir_text(
-                            &paragraph.source,
-                            &paragraph.original_text,
-                            saved,
-                            chapter.index,
-                        )?
-                        .into_owned();
-                    }
+                    let (text, roles) = epub_book_ir_roles(
+                        &paragraph.source,
+                        &paragraph.original_text,
+                        saved,
+                        chapter.index,
+                    )?;
+                    record_publication_roles(
+                        &paragraph.id,
+                        roles,
+                        [
+                            &mut strong_spans,
+                            &mut em_spans,
+                            &mut sup_spans,
+                            &mut sub_spans,
+                        ],
+                    );
+                    paragraph.original_text = text.into_owned();
                 }
                 for (after, continuation) in split_after.into_iter().rev() {
                     scene.paragraphs.insert(after, continuation);
