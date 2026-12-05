@@ -23,7 +23,7 @@ pub mod translation;
 pub use analysis::AdvancedAnalysisSettings;
 pub use document_engine::{
     BookChapterLayout, BookFontProfile, BookHtmlOptions, BookParagraphStyle, BookPrintProfile,
-    BookPrintText,
+    BookPrintSceneBreak, BookPrintText,
 };
 pub use error::{ApplicationError, ApplicationErrorPayload, RecoveryHint};
 pub use human_review_workflow::{

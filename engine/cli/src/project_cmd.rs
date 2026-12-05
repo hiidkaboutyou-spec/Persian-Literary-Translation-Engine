@@ -12,7 +12,7 @@ use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookFontProfile,
-    BookHtmlOptions, BookParagraphStyle, BookPrintProfile, BookPrintText,
+    BookHtmlOptions, BookParagraphStyle, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
     CheckedPublicationMetadata, DecisionAction, LiteraryReviewSettings, Project, ReviewedValue,
     TranslationConfig, VecEventSink,
 };
@@ -76,7 +76,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub|epub-vazirmatn] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--output <new .html>]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -675,7 +675,7 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--output <new .html>]";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--output <new .html>]";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
@@ -687,6 +687,7 @@ fn preview_html(
     let mut font_profile = None;
     let mut paragraph_style = None;
     let mut print_text = None;
+    let mut print_scene_break = None;
     let mut destination = None;
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
@@ -728,6 +729,13 @@ fn preview_html(
                     _ => return Err(format!("unknown print text size; {USAGE}")),
                 });
             }
+            "--print-scene-break" if print_scene_break.is_none() => {
+                print_scene_break = Some(match value.as_str() {
+                    "as-authored" => BookPrintSceneBreak::AsAuthored,
+                    "short-rule" => BookPrintSceneBreak::ShortRule,
+                    _ => return Err(format!("unknown print scene break; {USAGE}")),
+                });
+            }
             "--output" if destination.is_none() => {
                 let path = Path::new(value);
                 if !has_html_extension(path) {
@@ -741,6 +749,12 @@ fn preview_html(
     let layout = layout.unwrap_or_default();
     let paragraph_style = paragraph_style.unwrap_or_default();
     let print_text = print_text.unwrap_or_default();
+    let print_scene_break = print_scene_break.unwrap_or_default();
+    if print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
+        return Err(format!(
+            "short print scene rule requires --print-profile; {USAGE}"
+        ));
+    }
     if print_text != BookPrintText::ProfileDefault && profile.is_none() {
         return Err(format!(
             "larger print text requires --print-profile; {USAGE}"
@@ -767,6 +781,7 @@ fn preview_html(
                 chapter_layout: layout,
                 paragraph_style,
                 print_text,
+                print_scene_break,
             },
         )
         .map_err(|error| format!("preview failed: {error}"))?;
