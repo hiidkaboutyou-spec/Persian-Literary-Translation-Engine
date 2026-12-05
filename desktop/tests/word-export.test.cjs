@@ -33,7 +33,7 @@ test("plain Word remains first; Word contents is an explicit choice using saved 
     if (command === "open_project") return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
     return { format: "docx", relative_path: "manuscript-with-contents.docx" };
   });
-  assert.match(markup, /<option value="docx">DOCX<\/option>\s*<option value="word-contents">[^<]+<\/option>\s*<option value="epub">/);
+  assert.match(markup, /<option value="docx">DOCX<\/option>\s*<option value="word-contents">[^<]+<\/option>\s*<option [^>]*value="epub"[^>]*>/);
   assert.match(markup, /saved translation, not unsaved editor drafts/i);
   element("export-format").value = "word-contents";
   await element("export-project").events.click();
@@ -79,12 +79,13 @@ test("export failure does not display prior path or prevent retry", async () => 
 
 test("embedded-font EPUB is opt-in and reports its separate export file", async () => {
   const calls = [];
-  const { element, markup } = harness(async (command, args) => {
+  const { ctx, element, markup } = harness(async (command, args) => {
     calls.push([command, JSON.parse(JSON.stringify(args))]);
     if (command === "open_project") return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
     return { format: "epub", relative_path: "manuscript-vazirmatn.epub" };
   });
-  assert.match(markup, /<option value="epub">[^<]+<\/option>\s*<option value="epub-vazirmatn">[^<]+plain TXT source only/);
+  assert.match(markup, /<option [^>]*value="epub"[^>]*>[^<]+<\/option>\s*<option [^>]*value="epub-vazirmatn"[^>]*>[^<]+plain TXT source only/);
+  vm.runInContext('state.snapshot = { source: { format: "txt" }, translation: { target_language: "fa-IR" } };', ctx);
   element("export-format").value = "epub-vazirmatn";
   await element("export-project").events.click();
   assert.deepEqual(calls[0], ["export_project", { projectRoot: "/project/book", format: "epub-vazirmatn" }]);
@@ -144,4 +145,46 @@ test("in-flight copy check neither duplicates nor displays results after switchi
   await first;
   assert.equal(calls, 1);
   assert.equal(button.disabled, true);
+});
+
+
+test("source and saved translation constrain the offered EPUB editions", () => {
+  const { ctx, element } = harness(async () => assert.fail("no native request"));
+  const set = (format, language) => {
+    vm.runInContext(`state.snapshot = { source: { format: ${JSON.stringify(format)} },
+      target_language: "fa", translation: { target_language: ${JSON.stringify(language)} } };
+      updatePublicationControls(true);`, ctx);
+    return [element("export-epub").disabled, element("export-epub-vazirmatn").disabled];
+  };
+  assert.deepEqual(set("TXT", "fa-IR"), [false, false]);
+  assert.deepEqual(set("txt", "en"), [true, true]);
+  assert.deepEqual(set("epub", "en"), [false, true]);
+  assert.match(element("export-format-hint").textContent, /preserve the imported ebook/i);
+  for (const format of ["docx", "md", "pdf"]) assert.deepEqual(set(format, "fa"), [true, true]);
+});
+
+test("incompatible selection after changing sources never dispatches a substitute export", async () => {
+  const calls = [];
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    if (command === "open_project") return { name: "Book", source: { format: "epub" }, review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 } };
+    return { format: "epub", relative_path: "manuscript.epub" };
+  });
+  const button = element("export-project");
+  const select = element("export-format");
+  select.value = "epub-vazirmatn";
+  vm.runInContext(`state.snapshot = { source: { format: "epub" } };
+    updatePublicationControls(true);`, ctx);
+  assert.equal(select.value, "");
+  assert.equal(button.disabled, true);
+  await button.events.click();
+  select.value = "epub-vazirmatn"; // stale or programmatically set option
+  await button.events.click();
+  assert.equal(calls.length, 0);
+  assert.equal(button.disabled, true);
+  select.value = "epub";
+  select.events.change();
+  assert.equal(button.disabled, false);
+  await button.events.click();
+  assert.deepEqual(calls[0], ["export_project", { projectRoot: "/project/book", format: "epub" }]);
 });

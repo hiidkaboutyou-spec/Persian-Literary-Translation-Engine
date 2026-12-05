@@ -143,15 +143,17 @@
           </div>
           <div class="button-row">
             <label for="export-format">Export format</label>
-            <select id="export-format" disabled>
+            <select id="export-format" aria-describedby="export-format-hint" disabled>
               <option value="docx">DOCX</option>
               <option value="word-contents">DOCX with table of contents</option>
-              <option value="epub">EPUB (EPUB or plain TXT source)</option>
-              <option value="epub-vazirmatn">EPUB with Vazirmatn font (plain TXT source only)</option>
+              <option id="export-epub" value="epub" disabled>EPUB (EPUB or plain TXT source)</option>
+              <option id="export-epub-vazirmatn" value="epub-vazirmatn" disabled>EPUB with Vazirmatn font (plain TXT source only)</option>
+              <option value="" disabled>Choose an export format</option>
             </select>
             <button id="export-project" class="primary" disabled>Export</button>
             <span id="export-result" class="path-label" aria-live="polite"></span>
           </div>
+          <p id="export-format-hint" class="meta" aria-live="polite"></p>
           <p class="meta">Export uses the saved translation, not unsaved editor drafts, and the saved book details. In Word, update the entire table after editing titles or pagination.</p>
           <div class="button-row">
             <label for="preview-print-profile">Paper size</label>

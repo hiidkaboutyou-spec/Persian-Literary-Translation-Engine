@@ -30,7 +30,7 @@ function setup(invoke) {
   let intervalId = 0;
   const element = (id) => {
     if (!nodes.has(id)) nodes.set(id, {
-      events: {}, textContent: "", value: "", placeholder: "", disabled: false, style: {},
+      events: {}, textContent: "", value: id === "export-format" ? "docx" : "", placeholder: "", disabled: false, style: {},
       addEventListener(event, callback) { this.events[event] = callback; },
       append() {}, replaceChildren() {},
     });

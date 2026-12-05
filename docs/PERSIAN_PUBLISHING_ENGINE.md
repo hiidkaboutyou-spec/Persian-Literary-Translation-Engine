@@ -141,7 +141,10 @@ A project imported from plain UTF-8 TXT can also author a new reflowable
 Persian EPUB 3 from the same saved Book IR as Word and HTML. It includes a
 right-to-left spine, a linked chapter contents, stable target paragraph
 anchors, protected left-to-right text, and saved paragraph and scene breaks.
-Choose EPUB in desktop Publication or use `project export --export-format
+Desktop Publication enables only the EPUB editions supported by the selected
+source and translation language. If a previously selected edition is not
+available for the next project, choose another rather than silently exporting
+a different format. Choose EPUB in desktop Publication or use `project export --export-format
 epub`. This is not a layout reconstruction for Markdown, DOCX or PDF, and
 does not replace the original-package EPUB round trip. Plain TXT URLs are
 rendered as literal text, not newly invented links. The acceptance fixture
