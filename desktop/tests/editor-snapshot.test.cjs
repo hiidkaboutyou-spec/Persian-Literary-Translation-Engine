@@ -14,6 +14,7 @@ function harness(invoke) {
       replaceChildren(...children) { this.children = children; },
       addEventListener(event, callback) { this.events[event] = callback; },
       focus() { this.focused = true; },
+      scrollIntoView() { this.scrolls = (this.scrolls || 0) + 1; },
       setAttribute(key, value) { this[key] = value; },
     };
   }
@@ -570,4 +571,43 @@ test("a rejected draft leaves a current export visible", async () => {
   assert.equal(ui.input.value, "پیش‌نویس");
   assert.equal(ui.nodes.get("export-result").textContent, "manuscript.docx");
   assert.equal(vm.runInContext("state.snapshot.export.stale", ui.context), false);
+});
+
+test("chapter find follows exact Persian drafts, wraps, and makes no native call", () => {
+  const { context, nodes, rows } = batchHarness(() => assert.fail("search must stay local"));
+  const find = nodes.get("chapter-find-text");
+  const next = nodes.get("chapter-find-next");
+  const result = nodes.get("chapter-find-status");
+  rows[0][0].value = "او می‌رود.";
+  rows[1][0].value = "او هم می‌رود.";
+  find.value = "می‌رود";
+  find.events.input();
+  assert.equal(result.textContent, "2 matching paragraphs");
+  next.events.click();
+  const blocks = nodes.get("paragraph-editor").children;
+  assert.equal(blocks[0].scrolls, 1);
+  assert.match(blocks[0].className, /chapter-find-match/);
+  next.events.click();
+  assert.equal(result.textContent, "Match 2 of 2 · paragraph 2");
+  assert.doesNotMatch(blocks[0].className, /chapter-find-match/);
+  assert.match(blocks[1].className, /chapter-find-match/);
+  next.events.click();
+  assert.equal(result.textContent, "Match 1 of 2 · paragraph 1");
+  rows[0][0].value = "او می رود.";
+  rows[0][0].events.input();
+  assert.equal(result.textContent, "1 matching paragraph");
+  assert.doesNotMatch(blocks[0].className, /chapter-find-match/);
+  find.value = "Original";
+  find.events.input();
+  assert.equal(result.textContent, "No match in this chapter.");
+  find.value = "One";
+  find.events.input();
+  assert.equal(result.textContent, "1 matching paragraph");
+  next.events.click();
+  assert.equal(rows[0][0].value, "او می رود.");
+  vm.runInContext("clearChapterEditor()", context);
+  assert.equal(find.value, "");
+  assert.equal(find.disabled, true);
+  assert.equal(next.disabled, true);
+  assert.equal(result.textContent, "");
 });
