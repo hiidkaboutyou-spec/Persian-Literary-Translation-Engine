@@ -125,6 +125,28 @@ pub enum BookParagraphStyle {
     FirstLine,
 }
 
+/// Body readability for the physical print preview, not the screen view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintText {
+    #[default]
+    ProfileDefault,
+    Larger,
+}
+
+impl BookPrintText {
+    fn css(self, profile: BookPrintProfile) -> &'static str {
+        match (self, profile) {
+            (Self::ProfileDefault, _) => "",
+            (Self::Larger, BookPrintProfile::CompactPaperback) => {
+                "\n@media print { main > p[data-block-id] { font-size: 13pt; line-height: 1.85; } }\n"
+            }
+            (Self::Larger, BookPrintProfile::LargeReading) => {
+                "\n@media print { main > p[data-block-id] { font-size: 16pt; line-height: 1.9; } }\n"
+            }
+        }
+    }
+}
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -135,6 +157,8 @@ pub struct BookHtmlOptions {
     /// Whether print preserves continuous flow or opens chapters on new pages.
     pub chapter_layout: BookChapterLayout,
     pub paragraph_style: BookParagraphStyle,
+    /// Optional larger prose and extra leading without changing the trim.
+    pub print_text: BookPrintText,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -190,6 +214,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     let profile = options.print_profile;
     let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
     let first_line = options.paragraph_style == BookParagraphStyle::FirstLine;
+    if options.print_text != BookPrintText::ProfileDefault && profile.is_none() {
+        return Err(BookIrError::PrintTextRequiresPaper);
+    }
     if first_line && profile.is_none() {
         return Err(BookIrError::ParagraphStyleRequiresPaper);
     }
@@ -231,6 +258,7 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if let Some(profile) = profile {
         html.push_str(profile.css());
+        html.push_str(options.print_text.css(profile));
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
@@ -538,6 +566,44 @@ mod tests {
         assert!(!baseline.contains(scheme));
         assert!(!baseline.contains("font-src data:;"));
         assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
+    }
+
+    #[test]
+    fn larger_print_text_changes_only_the_prose_for_each_existing_trim() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![InlineRun::persian("می‌رود.")],
+        }));
+        let options = BookHtmlOptions {
+            print_text: BookPrintText::Larger,
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, options),
+            Err(BookIrError::PrintTextRequiresPaper)
+        );
+        for (profile, size) in [
+            (
+                BookPrintProfile::CompactPaperback,
+                "13pt; line-height: 1.85",
+            ),
+            (BookPrintProfile::LargeReading, "16pt; line-height: 1.9"),
+        ] {
+            let baseline = render_persian_book_html_with_print_profile(&book, profile).unwrap();
+            let styled = render_persian_book_html_with_options(
+                &book,
+                BookHtmlOptions {
+                    print_profile: Some(profile),
+                    ..options
+                },
+            )
+            .unwrap();
+            let only_change = BookPrintText::Larger.css(profile);
+            assert!(only_change.contains(size));
+            assert!(only_change.contains("@media print { main > p[data-block-id]"));
+            assert_eq!(styled.replacen(only_change, "", 1), baseline);
+        }
     }
 
     #[test]

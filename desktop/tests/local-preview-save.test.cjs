@@ -179,3 +179,29 @@ test("an old preview cannot overwrite the notice after a source change in the sa
     assert.equal(button.disabled, false);
   }
 });
+
+test("larger print text is opt-in and resets when browser paper is selected", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const type = element("preview-print-text");
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(type.disabled, true);
+  assert.equal(type.value, "profile-default");
+  paper.value = "compact-paperback";
+  paper.events.change();
+  assert.equal(type.disabled, false);
+  type.value = "larger";
+  await element("save-book-preview").events.click();
+  assert.equal(calls[0][1].printText, "larger");
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(type.disabled, true);
+  assert.equal(type.value, "profile-default");
+  await element("save-book-preview").events.click();
+  assert.equal(Object.hasOwn(calls[1][1], "printText"), false);
+});

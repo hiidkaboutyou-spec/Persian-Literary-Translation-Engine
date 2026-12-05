@@ -336,7 +336,10 @@ Each profile is a tokenized publication theme, not a separate exporter.
 
 - book/trim size and margins;
 - body font and heading font from approved bundled families;
-- body size, leading, paragraph indent/spacing;
+- body size, leading, paragraph indent/spacing. In local HTML print
+  previews choose **Larger text and more line space** (CLI
+  `--print-text larger`) for either A5 or ISO B5 to enlarge prose
+  without changing the trim, print headings, or any archive export;
 - chapter-opening style;
 - scene-break ornament/text;
 - page-number position;
