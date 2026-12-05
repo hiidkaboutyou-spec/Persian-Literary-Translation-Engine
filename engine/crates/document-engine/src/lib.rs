@@ -28,8 +28,8 @@ pub use book_epub::{render_persian_book_epub, render_persian_book_epub_with_font
 pub use book_html::{
     render_persian_book_html, render_persian_book_html_with_chapter_layout,
     render_persian_book_html_with_options, render_persian_book_html_with_print_profile,
-    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookParagraphStyle, BookPrintMargins,
-    BookPrintProfile, BookPrintSceneBreak, BookPrintText,
+    BookChapterLayout, BookFontProfile, BookHtmlOptions, BookParagraphStyle, BookPrintFolios,
+    BookPrintMargins, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
 };
 pub use book_ir::{
     BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, InlineSpan, ParagraphBlock,
