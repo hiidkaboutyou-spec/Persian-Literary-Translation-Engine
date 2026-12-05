@@ -27,6 +27,11 @@ book text out of repository workflows and issue attachments.
 
 The product must not stop at "translated text". It must turn a translated manuscript into a professional Persian book with correct RTL behavior, Persian orthography, reliable mixed Persian/Latin text, publication-grade layout, and editable outputs.
 
+Replacing a source does not make an older review actionable. Run analysis again.
+If the new source has a different manuscript identity, the previous review is
+kept privately in the project's `review/archive` folder, and the new manuscript
+starts with independent review decisions. The project canon is not deleted.
+
 The web app is the canonical editing surface. A single structured **Book IR** is the source of truth for chapters, paragraphs, inline runs, scene breaks, notes, images, captions, headings, metadata, and approved typography decisions. DOCX, EPUB, and PDF are generated from that same model so they do not drift apart.
 
 ## Editability contract

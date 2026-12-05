@@ -130,11 +130,11 @@ fn export_summary(record: &ExportRecord, layout: &ProjectLayout) -> ExportSummar
 
 fn review_summary(
     layout: &ProjectLayout,
-    project_id: &str,
+    manifest: &ProjectFile,
 ) -> Result<ReviewSummary, ApplicationError> {
     use human_review_workflow::{ProposalAvailability, ReviewKind, ReviewStatus};
     let mut summary = ReviewSummary::default();
-    if !layout.review_file.exists() {
+    if !layout.review_file.exists() || !super::review::review_basis_is_current(manifest) {
         return Ok(summary);
     }
     let ledger = super::review::load_ledger(layout)?;
@@ -155,7 +155,6 @@ fn review_summary(
             summary.literary += 1;
         }
     }
-    let _ = project_id;
     Ok(summary)
 }
 
@@ -231,7 +230,7 @@ fn derive_status_and_action(
 /// Assemble the full project snapshot from persisted metadata only.
 pub fn snapshot(
     layout: &ProjectLayout,
-    project_id: &str,
+    _project_id: &str,
 ) -> Result<ProjectSnapshot, ApplicationError> {
     let manifest = load_manifest(layout)?;
     let (source, mut warnings) = source_state(layout, &manifest);
@@ -239,7 +238,7 @@ pub fn snapshot(
         source.as_ref().map(|summary| summary.state),
         Some(ArtifactState::Fresh)
     );
-    let review = review_summary(layout, project_id)?;
+    let review = review_summary(layout, &manifest)?;
     let canon = canon_summary(layout, &manifest);
     let translation = manifest
         .translation
