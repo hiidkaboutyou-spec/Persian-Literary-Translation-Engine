@@ -128,6 +128,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .map(|block| (block.id.0.as_str(), block))
         .collect::<HashMap<_, _>>();
     let mut parsed_blocks = Vec::new();
+    let mut cross_pairs = read_cross_note_pairs(path, &book, &block_by_id).unwrap_or_default();
     let mut supplemental = None;
     let mut note_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
     let repeated_hrefs = book.spine.iter().filter_map(|s| s.href.as_deref()).fold(
@@ -257,6 +258,9 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source.resource = Some(section.href.clone());
             source.paragraph = Some(paragraph_index);
             source.epub_note_references = note_pairs.remove(&block_id).unwrap_or_default();
+            if let Some(additional) = cross_pairs.remove(&block_id) {
+                source.epub_note_references.extend(additional);
+            }
             source.block_id = Some(block_id);
             source.epub_strong_marker_ids = strong_ids;
             source.epub_em_marker_ids = em_ids;
@@ -322,6 +326,86 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source: root,
         blocks: parsed_blocks,
     })
+}
+
+#[cfg(feature = "bookforge-epub")]
+fn read_cross_note_pairs(
+    path: &Path,
+    book: &bookforge_core::ir::Book,
+    block_by_id: &HashMap<&str, &bookforge_core::ir::Block>,
+) -> Option<crate::epub_note_pairs::NotePairs> {
+    use crate::epub_note_pairs::{
+        find_cross_pairs, NoteDocument, MAX_CROSS_NOTE_BYTES, MAX_CROSS_NOTE_MEMBERS,
+        MAX_NOTE_RESOURCE,
+    };
+    if !(2..=MAX_CROSS_NOTE_MEMBERS).contains(&book.spine.len())
+        || !book
+            .blocks
+            .iter()
+            .any(|b| b.kind == BookForgeBlockKind::Footnote)
+    {
+        return None;
+    }
+    let sections = book
+        .sections
+        .iter()
+        .filter(|section| section.spine_index < book.spine.len())
+        .collect::<Vec<_>>();
+    if sections.len() != book.spine.len() {
+        return None;
+    }
+    let mut indices = std::collections::BTreeSet::new();
+    if sections.iter().any(|section| {
+        !indices.insert(section.spine_index)
+            || book.spine[section.spine_index].href.as_deref() != Some(section.href.as_str())
+    }) {
+        return None;
+    }
+    let mut archive = ZipArchive::new(File::open(path).ok()?).ok()?;
+    if archive.len() > 10_000 || archive.has_overlapping_entries().ok()? {
+        return None;
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for name in archive.file_names() {
+        *counts
+            .entry(name.ok()?.to_ascii_lowercase())
+            .or_insert(0_u32) += 1;
+    }
+    // A whole bounded set of spine documents is necessary to disambiguate
+    // incoming links. Never bind a cross-document note from a partial scan.
+    let mut snapshots = Vec::new();
+    let mut remaining = MAX_CROSS_NOTE_BYTES;
+    for section in sections {
+        if counts.get(&section.href.to_ascii_lowercase()) != Some(&1) {
+            return None;
+        }
+        let entry = archive.by_name(&section.href).ok()?;
+        let limit = MAX_NOTE_RESOURCE.min(remaining);
+        if entry.is_dir() || entry.size() > limit {
+            return None;
+        }
+        let mut xhtml = String::new();
+        entry.take(limit + 1).read_to_string(&mut xhtml).ok()?;
+        if xhtml.len() as u64 > limit {
+            return None;
+        }
+        remaining -= xhtml.len() as u64;
+        let blocks = section
+            .block_ids
+            .iter()
+            .map(|id| block_by_id.get(id.0.as_str()).copied())
+            .collect::<Option<Vec<_>>>()?;
+        snapshots.push((section.href.as_str(), xhtml, blocks));
+    }
+    let documents = snapshots
+        .iter()
+        .map(|(member, xhtml, blocks)| NoteDocument {
+            member,
+            xhtml,
+            blocks,
+        })
+        .collect::<Vec<_>>();
+    find_cross_pairs(&documents)
 }
 
 #[cfg(feature = "bookforge-epub")]

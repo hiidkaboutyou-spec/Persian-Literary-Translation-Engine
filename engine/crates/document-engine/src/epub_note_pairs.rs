@@ -13,6 +13,8 @@ struct Node {
     start: bool,
     note: bool,
     noteref: bool,
+    backlink: bool,
+    hidden: bool,
     id: Option<String>,
     href: Option<String>,
     label: Option<String>,
@@ -122,6 +124,252 @@ pub(crate) fn find_pairs(xhtml: &str, member: &str, blocks: &[&Block]) -> Option
                     crate::models::EpubNoteReference {
                         marker_id: marker.id.clone(),
                         target_block_id: target.to_string(),
+                        target_resource: None,
+                        label: label.to_owned(),
+                    },
+                );
+            }
+        }
+    }
+    Some(pairs)
+}
+
+/// A real spine member, analyzed only inside a fully bounded cross-resource
+/// scan. Anchors are never interpreted as URLs outside this EPUB.
+pub(crate) struct NoteDocument<'a> {
+    pub member: &'a str,
+    pub xhtml: &'a str,
+    pub blocks: &'a [&'a Block],
+}
+
+pub(crate) const MAX_CROSS_NOTE_MEMBERS: usize = 64;
+pub(crate) const MAX_CROSS_NOTE_BYTES: u64 = 8 * 1024 * 1024;
+
+fn safe_path_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !matches!(value, "." | "..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn safe_member(member: &str) -> bool {
+    member.len() <= 512 && member.split('/').all(safe_path_component)
+}
+
+fn note_target(from: &str, href: &str) -> Option<(String, String)> {
+    if !safe_member(from) || href.len() > 610 {
+        return None;
+    }
+    let (to, fragment) = href.split_once('#')?;
+    if !simple_id(fragment) {
+        return None;
+    }
+    if to.is_empty() {
+        return Some((from.to_owned(), fragment.to_owned()));
+    }
+    let mut parts = from.split('/').collect::<Vec<_>>();
+    parts.pop();
+    for piece in to.split('/') {
+        match piece {
+            "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s if safe_path_component(s) => parts.push(s),
+            _ => return None,
+        }
+    }
+    let normalized = parts.join("/");
+    safe_member(&normalized).then(|| (normalized, fragment.to_owned()))
+}
+
+struct NoteIndex<'a> {
+    document: &'a NoteDocument<'a>,
+    nodes: Vec<Node>,
+    ids: BTreeMap<String, Option<usize>>,
+}
+
+impl<'a> NoteIndex<'a> {
+    fn build(document: &'a NoteDocument<'a>) -> Option<Self> {
+        let nodes = xml_nodes(document.xhtml)?;
+        // As with the same-member path, don't correlate DOM addresses after
+        // a potential named-anchor re-segmentation by the pinned EPUB reader.
+        if nodes
+            .iter()
+            .any(|n| n.name == "a" && n.id.is_some() && n.href.is_none())
+        {
+            return None;
+        }
+        let mut ids = BTreeMap::<String, Option<usize>>::new();
+        for (ix, node) in nodes.iter().enumerate() {
+            if let Some(id) = node.id.as_deref().filter(|v| simple_id(v)) {
+                ids.entry(id.to_owned())
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(ix));
+            }
+        }
+        Some(Self {
+            document,
+            nodes,
+            ids,
+        })
+    }
+
+    fn unique_id<'b>(&self, node: &'b Node, ix: usize) -> Option<&'b str> {
+        let id = node.id.as_deref()?;
+        (self.ids.get(id) == Some(&Some(ix))).then_some(id)
+    }
+}
+
+/// Pair one explicit numeric noteref with one typed footnote in another
+/// document, only if a verified backlink returns to that exact source anchor.
+/// Same-document notes still use their original independently bounded path.
+pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePairs> {
+    if documents.len() < 2 || documents.len() > MAX_CROSS_NOTE_MEMBERS {
+        return None;
+    }
+    let mut indexed = BTreeMap::new();
+    let mut unique_members = BTreeSet::new();
+    let mut incoming = BTreeMap::<(String, String), u32>::new();
+    let mut total_nodes = 0_usize;
+    for document in documents {
+        if !safe_member(document.member)
+            || !unique_members.insert(document.member.to_ascii_lowercase())
+        {
+            return None;
+        }
+        let doc = NoteIndex::build(document)?;
+        total_nodes = total_nodes.checked_add(doc.nodes.len())?;
+        if total_nodes > 65_536 {
+            return None;
+        }
+        for node in &doc.nodes {
+            if let Some(target) = node
+                .href
+                .as_deref()
+                .and_then(|href| note_target(document.member, href))
+            {
+                *incoming.entry(target).or_default() += 1;
+                if incoming.len() > 8192 {
+                    return None;
+                }
+            }
+        }
+        indexed.insert(document.member, doc);
+    }
+
+    let mut targets = BTreeMap::new();
+    for doc in indexed.values() {
+        for block in doc
+            .document
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::Footnote)
+        {
+            let Some(ix) = from_dom_path(&doc.nodes, &block.dom_path.0) else {
+                continue;
+            };
+            let node = &doc.nodes[ix];
+            let Some(id) = doc.unique_id(node, ix).filter(|_| node.note) else {
+                continue;
+            };
+            let Some(mark_nodes) = marks_match(&doc.nodes, ix, block) else {
+                continue;
+            };
+            let mut backlinks = mark_nodes
+                .into_iter()
+                .map(|j| &doc.nodes[j])
+                .filter(|n| n.backlink && !n.noteref);
+            let Some(back) = backlinks.next().and_then(|n| n.href.as_deref()) else {
+                continue;
+            };
+            if backlinks.next().is_some() {
+                continue;
+            }
+            let Some(destination) = note_target(doc.document.member, back) else {
+                continue;
+            };
+            if targets
+                .insert(
+                    (doc.document.member.to_owned(), id.to_owned()),
+                    (block.id.0.as_str(), destination),
+                )
+                .is_some()
+            {
+                return None;
+            }
+        }
+    }
+    let mut pairs = NotePairs::new();
+    let mut bound_nodes = BTreeSet::new();
+    for doc in indexed.values() {
+        for block in doc
+            .document
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.kind, BlockKind::Paragraph | BlockKind::Heading(_)))
+        {
+            if !block.inline_marks.iter().any(|m| m.kind == "a") {
+                continue;
+            }
+            let Some(ix) = from_dom_path(&doc.nodes, &block.dom_path.0) else {
+                continue;
+            };
+            if !matches!(
+                doc.nodes[ix].name.as_str(),
+                "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+            ) {
+                continue;
+            }
+            let Some(mark_nodes) = marks_match(&doc.nodes, ix, block) else {
+                continue;
+            };
+            for (marker, j) in block.inline_marks.iter().zip(mark_nodes) {
+                let node = &doc.nodes[j];
+                if !node.noteref
+                    || node.backlink
+                    || !node.start
+                    || !node.children.is_empty()
+                    || node.hidden
+                {
+                    continue;
+                }
+                let Some(id) = doc.unique_id(node, j) else {
+                    continue;
+                };
+                let Some(target) = node
+                    .href
+                    .as_deref()
+                    .and_then(|href| note_target(doc.document.member, href))
+                    .filter(|(member, _)| member != doc.document.member)
+                else {
+                    continue;
+                };
+                let Some(&(body, ref reciprocal)) = targets.get(&target) else {
+                    continue;
+                };
+                if incoming.get(&target) != Some(&1)
+                    || reciprocal.0 != doc.document.member
+                    || reciprocal.1 != id
+                {
+                    continue;
+                }
+                let Some(label) = node.label.as_deref().filter(|v| valid_label(v)) else {
+                    continue;
+                };
+                if ir_marker_label(block, &marker.id).as_deref() != Some(label) {
+                    continue;
+                }
+                if !bound_nodes.insert((doc.document.member, j)) {
+                    return None;
+                }
+                pairs.entry(block.id.0.clone()).or_default().push(
+                    crate::models::EpubNoteReference {
+                        marker_id: marker.id.clone(),
+                        target_block_id: body.to_owned(),
+                        target_resource: Some(target.0),
                         label: label.to_owned(),
                     },
                 );
@@ -218,6 +466,8 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         start: true,
         note: false,
         noteref: false,
+        backlink: false,
+        hidden: false,
         id: None,
         href: None,
         label: None,
@@ -273,6 +523,7 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         let mut roles = None;
         let mut id = None;
         let mut href = None;
+        let mut hidden = nodes[parent].hidden;
         for attribute in tag.attributes() {
             let attr = attribute.ok()?;
             let (namespace, key) = reader.resolver().resolve_attribute(attr.key);
@@ -291,6 +542,13 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
                     if id.replace(value).is_some() {
                         return None;
                     }
+                }
+                (ResolveResult::Unbound, b"hidden") if is_xhtml => hidden = true,
+                (ResolveResult::Unbound, b"aria-hidden") if is_xhtml => {
+                    hidden |= attr
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?
+                        .eq_ignore_ascii_case("true");
                 }
                 (ResolveResult::Unbound, b"href") if name == "a" => {
                     href = Some(
@@ -327,6 +585,8 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         nodes.push(Node {
             note: name == "aside" && has_role("footnote"),
             noteref: is_ref,
+            backlink: name == "a" && has_role("backlink"),
+            hidden,
             name,
             start,
             id,
@@ -431,5 +691,120 @@ mod tests {
         assert!(find_pairs(SOURCE, "OPS/chapter.xhtml", &[&main, &target])
             .unwrap()
             .is_empty());
+    }
+    #[test]
+    fn separate_notes_require_unique_spine_members_and_reciprocal_typed_links() {
+        let [main, mut target] = blocks();
+        target.dom_path = DomPath(vec![0, 0, 0]);
+        target.inline_marks.push(InlineMark {
+            id: "m1".into(),
+            kind: "a".into(),
+        });
+        let start = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops"><body>"#;
+        let prose = format!(
+            r##"{start}<p>Opening<sup><a id="r" e:type="noteref" href="../Notes/notes.xhtml#n">1</a></sup></p></body></html>"##
+        );
+        let notes = format!(
+            r##"{start}<aside e:type="footnote" id="n">Note. <a e:type="backlink" href="../Text/chapter.xhtml#r">Return</a></aside></body></html>"##
+        );
+        let result = |source: &str, note: &str| {
+            find_cross_pairs(&[
+                NoteDocument {
+                    member: "OPS/Text/chapter.xhtml",
+                    xhtml: source,
+                    blocks: &[&main],
+                },
+                NoteDocument {
+                    member: "OPS/Notes/notes.xhtml",
+                    xhtml: note,
+                    blocks: &[&target],
+                },
+            ])
+            .unwrap_or_default()
+        };
+        let found = result(&prose, &notes);
+        assert_eq!(found["prose"][0].marker_id, "m2");
+        assert_eq!(found["prose"][0].label, "1");
+        assert_eq!(found["prose"][0].target_block_id, "note-body");
+        for changed in [
+            prose.replace("../Notes/", "../../Notes/"),
+            prose.replace("../Notes/", "https://example.invalid/Notes/"),
+            prose.replace("../Notes/", "../No%74es/"),
+            prose.replace("id=\"r\"", "id=\"x\""),
+            prose.replace("<p>", "<p hidden=\"hidden\">"),
+            prose.replace("e:type=\"noteref\"", "e:type=\"link\""),
+            prose.replace(">1</", ">2</"),
+        ] {
+            assert!(result(&changed, &notes).is_empty(), "{changed}");
+        }
+        for changed in [
+            notes.replace("chapter.xhtml#r", "chapter.xhtml#other"),
+            notes.replace("chapter.xhtml#r", "chapter.xhtml#%72"),
+            notes.replace("e:type=\"backlink\"", "e:type=\"link\""),
+            notes.replace("e:type=\"footnote\"", "e:type=\"endnote\""),
+            notes.replace("</body>", "<p id=\"n\">Second</p></body>"),
+            notes.replace("<body>", "<body xml:base=\"elsewhere/\">"),
+        ] {
+            assert!(result(&prose, &changed).is_empty(), "{changed}");
+        }
+        let extra = format!(
+            r##"{start}<p><a href="Notes/notes.xhtml#n">An ordinary duplicate reference</a></p></body></html>"##
+        );
+        let duplicated = find_cross_pairs(&[
+            NoteDocument {
+                member: "OPS/Text/chapter.xhtml",
+                xhtml: &prose,
+                blocks: &[&main],
+            },
+            NoteDocument {
+                member: "OPS/Notes/notes.xhtml",
+                xhtml: &notes,
+                blocks: &[&target],
+            },
+            NoteDocument {
+                member: "OPS/extra.xhtml",
+                xhtml: &extra,
+                blocks: &[],
+            },
+        ])
+        .unwrap_or_default();
+        assert!(duplicated.is_empty());
+
+        let members = (0..63)
+            .map(|n| format!("OPS/chapter-{n}.xhtml"))
+            .collect::<Vec<_>>();
+        let ordinary = format!("{start}<p>Ordinary prose</p></body></html>");
+        let source_blocks = [&main];
+        let note_blocks = [&target];
+        let mut long = vec![
+            NoteDocument {
+                member: "OPS/Text/chapter.xhtml",
+                xhtml: &prose,
+                blocks: &source_blocks,
+            },
+            NoteDocument {
+                member: "OPS/Notes/notes.xhtml",
+                xhtml: &notes,
+                blocks: &note_blocks,
+            },
+        ];
+        for member in &members[..22] {
+            long.push(NoteDocument {
+                member,
+                xhtml: &ordinary,
+                blocks: &[],
+            });
+        }
+        assert_eq!(long.len(), 24);
+        assert_eq!(find_cross_pairs(&long).unwrap()["prose"][0].label, "1");
+        for member in &members[22..] {
+            long.push(NoteDocument {
+                member,
+                xhtml: &ordinary,
+                blocks: &[],
+            });
+        }
+        assert_eq!(long.len(), 65);
+        assert!(find_cross_pairs(&long).is_none());
     }
 }

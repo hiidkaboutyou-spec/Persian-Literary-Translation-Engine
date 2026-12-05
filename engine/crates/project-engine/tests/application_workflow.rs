@@ -4060,3 +4060,124 @@ fn word_retains_caption_and_reports_an_omitted_epub_image_in_reopened_status() {
         .any(|e| e.format == "epub" && e.epub_figures_omitted == 0));
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }
+
+#[test]
+fn cross_document_epub_note_protects_the_marker_and_keeps_its_notes_section() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-cross-document-footnote.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("split-notes.epub");
+    std::fs::write(&source, SOURCE).unwrap();
+    let root = dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Separate notes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let imported = document_engine::ingest_file(&source).unwrap();
+    let original = imported
+        .translation_units()
+        .find(|p| p.original_text.contains("old pier"))
+        .unwrap();
+    let note = imported
+        .translation_units()
+        .find(|p| p.source.epub_footnote)
+        .unwrap();
+    assert_eq!(
+        note.source.resource.as_deref(),
+        Some("EPUB/Supplement/notes.xhtml")
+    );
+    assert_eq!(original.source.epub_note_references.len(), 1);
+    let binding = &original.source.epub_note_references[0];
+    assert_eq!(binding.marker_id, "m2");
+    assert_eq!(
+        binding.target_resource.as_deref(),
+        note.source.resource.as_deref()
+    );
+    assert_eq!(binding.label, "1");
+    assert_eq!(
+        Some(&binding.target_block_id),
+        note.source.block_id.as_ref()
+    );
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let p = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("old pier"))
+        .unwrap();
+    let captioned = "کنارِ بندر<m1><m2>1</m2></m1>، آن روز آرام بود.";
+    assert!(matches!(
+        service.apply_manual_translation_edit(
+            &project,
+            0,
+            &p.paragraph_id,
+            &captioned.replace(">1<", ">2<"),
+            None,
+            &mut sink
+        ),
+        Err(project_engine::application::ApplicationError::EditStructureConflict)
+    ));
+    service
+        .apply_manual_translation_edit(&project, 0, &p.paragraph_id, captioned, None, &mut sink)
+        .unwrap();
+    let (notes_index, notes_id) = (1..imported.chapters.len())
+        .find_map(|index| {
+            let chapter = service.get_translated_chapter(&project, index).unwrap();
+            chapter
+                .paragraphs
+                .into_iter()
+                .find(|p| p.source.contains("clarification"))
+                .map(|p| (index, p.paragraph_id))
+        })
+        .unwrap();
+    let saved_note = "توضیحِ ثبت‌شده در بخش یادداشت‌ها. <m1>بازگشت</m1>";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            notes_index,
+            &notes_id,
+            saved_note,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let html = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(html.matches("role=\"doc-noteref\"").count(), 1);
+    assert_eq!(html.matches("role=\"doc-footnote\"").count(), 1);
+    assert_eq!(html.matches("role=\"doc-backlink\"").count(), 1);
+    assert!(html.contains("توضیحِ ثبت‌شده در بخش یادداشت‌ها."));
+    assert!(!html.contains("Supplement/notes.xhtml#") && !html.contains("../chapter.xhtml#"));
+    let word = service
+        .export_project_with_word_contents(&reopened, &mut sink)
+        .unwrap();
+    assert!(word.epub_footnotes_as_text);
+    let word_doc =
+        document_engine::ingest_file(reopened.layout.export_dir.join(word.relative_path)).unwrap();
+    let paragraphs = word_doc.translation_units().collect::<Vec<_>>();
+    let prose_at = paragraphs
+        .iter()
+        .position(|u| u.original_text.contains("کنارِ بندر1،"))
+        .unwrap();
+    let note_at = paragraphs
+        .iter()
+        .position(|u| u.original_text.contains("توضیحِ ثبت‌شده"))
+        .unwrap();
+    assert!(note_at > prose_at + 1);
+    assert!(!paragraphs[note_at].source.docx_footnote);
+
+    let epub = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let edition =
+        document_engine::ingest_file(reopened.layout.export_dir.join(epub.relative_path)).unwrap();
+    assert!(edition
+        .translation_units()
+        .any(|u| u.original_text == saved_note && u.source.epub_footnote));
+    assert!(edition
+        .translation_units()
+        .any(|u| u.original_text == captioned && u.source.epub_note_references.len() == 1));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}
