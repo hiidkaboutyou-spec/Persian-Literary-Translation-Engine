@@ -3,7 +3,7 @@ use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
-    BookParagraphStyle, BookPilotAudit, BookPrintProfile, CheckedChapterRevision,
+    BookParagraphStyle, BookPilotAudit, BookPrintProfile, BookPrintText, CheckedChapterRevision,
     CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit,
     DecisionAction, EditorChapterSnapshot, HistoryEvent, LiteraryReviewArtifactView,
     LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
@@ -167,11 +167,20 @@ pub enum LocalPreviewParagraphStyle {
     FirstLine,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalPreviewPrintText {
+    #[default]
+    ProfileDefault,
+    Larger,
+}
+
 fn local_book_preview_options(
     profile: LocalPreviewProfile,
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
     paragraph_style: Option<LocalPreviewParagraphStyle>,
+    print_text: Option<LocalPreviewPrintText>,
 ) -> Result<BookHtmlOptions, ApplicationError> {
     let print_profile = match profile {
         LocalPreviewProfile::BrowserDefault => None,
@@ -196,6 +205,15 @@ fn local_book_preview_options(
             "Choose A5 or ISO B5 before using first-line indents.".into(),
         ));
     }
+    let print_text = match print_text.unwrap_or_default() {
+        LocalPreviewPrintText::ProfileDefault => BookPrintText::ProfileDefault,
+        LocalPreviewPrintText::Larger => BookPrintText::Larger,
+    };
+    if print_text != BookPrintText::ProfileDefault && print_profile.is_none() {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose A5 or ISO B5 before using larger print text.".into(),
+        ));
+    }
     let font_profile = match font.unwrap_or_default() {
         LocalPreviewFont::System => BookFontProfile::System,
         LocalPreviewFont::Vazirmatn => BookFontProfile::Vazirmatn,
@@ -205,6 +223,7 @@ fn local_book_preview_options(
         font_profile,
         chapter_layout,
         paragraph_style,
+        print_text,
     })
 }
 
@@ -216,9 +235,11 @@ pub async fn save_local_book_preview(
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
     paragraph_style: Option<LocalPreviewParagraphStyle>,
+    print_text: Option<LocalPreviewPrintText>,
 ) -> CommandResult<bool> {
-    let options = local_book_preview_options(profile, font, chapter_layout, paragraph_style)
-        .map_err(payload)?;
+    let options =
+        local_book_preview_options(profile, font, chapter_layout, paragraph_style, print_text)
+            .map_err(payload)?;
     let html = blocking(move || {
         let project = load_project(project_root)?;
         ApplicationService.render_book_preview_html_with_options(&project, options)
@@ -844,7 +865,7 @@ mod tests {
     #[test]
     fn desktop_typed_preview_options_preserve_default_and_require_paper_for_books() {
         assert_eq!(
-            local_book_preview_options(LocalPreviewProfile::BrowserDefault, None, None, None)
+            local_book_preview_options(LocalPreviewProfile::BrowserDefault, None, None, None, None)
                 .unwrap(),
             BookHtmlOptions::default(),
         );
@@ -853,16 +874,19 @@ mod tests {
             Some(LocalPreviewFont::Vazirmatn),
             Some(LocalPreviewChapterLayout::PrintBook),
             Some(LocalPreviewParagraphStyle::FirstLine),
+            Some(LocalPreviewPrintText::Larger),
         )
         .unwrap();
         assert_eq!(options.print_profile, Some(BookPrintProfile::LargeReading));
         assert_eq!(options.font_profile, BookFontProfile::Vazirmatn);
         assert_eq!(options.chapter_layout, BookChapterLayout::PrintBook);
         assert_eq!(options.paragraph_style, BookParagraphStyle::FirstLine);
+        assert_eq!(options.print_text, BookPrintText::Larger);
         assert!(local_book_preview_options(
             LocalPreviewProfile::BrowserDefault,
             None,
             Some(LocalPreviewChapterLayout::PrintBook),
+            None,
             None,
         )
         .is_err());
@@ -871,6 +895,15 @@ mod tests {
             None,
             None,
             Some(LocalPreviewParagraphStyle::FirstLine),
+            None,
+        )
+        .is_err());
+        assert!(local_book_preview_options(
+            LocalPreviewProfile::BrowserDefault,
+            None,
+            None,
+            None,
+            Some(LocalPreviewPrintText::Larger),
         )
         .is_err());
     }

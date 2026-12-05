@@ -179,9 +179,12 @@ function updateBookPreviewControls(enabled) {
   flow.disabled = disabled || !hasPaper;
   const paragraphs = $("preview-paragraph-style");
   paragraphs.disabled = disabled || !hasPaper;
+  const printText = $("preview-print-text");
+  printText.disabled = disabled || !hasPaper;
   if (!hasPaper) {
     flow.value = "continuous";
     paragraphs.value = "spaced";
+    printText.value = "profile-default";
   }
 }
 
@@ -1433,6 +1436,9 @@ $("save-book-preview").addEventListener("click", async () => {
   const args = { projectRoot: selection.projectRoot, profile, font, chapterLayout };
   if (previewHasPaper(profile) && $("preview-paragraph-style").value === "first-line") {
     args.paragraphStyle = "first-line";
+  }
+  if (previewHasPaper(profile) && $("preview-print-text").value === "larger") {
+    args.printText = "larger";
   }
   state.previewSaving = true;
   updateBookPreviewControls(true);
