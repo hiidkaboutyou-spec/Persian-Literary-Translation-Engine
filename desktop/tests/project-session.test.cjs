@@ -264,3 +264,24 @@ test("failed replacement retains the previous export label; successful replaceme
   assert.equal(h.element("current-project").textContent, "New edition");
   assert.equal(h.element("export-result").textContent, "");
 });
+
+test("an edit marks the Word and EPUB copies old and refreshing one format does not hide the other", async () => {
+  const word = { format: "docx", relative_path: "manuscript.docx", stale: false, exists: true };
+  const epub = { format: "epub", relative_path: "manuscript.epub", stale: false, exists: true };
+  const h = setup((command) => {
+    if (command === "export_project") return word;
+    if (command === "open_project") {
+      return { ...snapshot("Book"), status: "exported", export: word, exports: [word, { ...epub, stale: true }] };
+    }
+    throw new Error(command);
+  });
+  const item = { ...snapshot("Book"), status: "exported", export: epub, exports: [epub, word] };
+  h.select("/book", item);
+  vm.runInContext('markPublicationOlder("/book")', h.ctx);
+  assert.equal(vm.runInContext('state.snapshot.exports.filter(entry => entry.stale).length', h.ctx), 2);
+  h.element("export-format").value = "docx";
+  await h.click("export-project");
+  assert.equal(vm.runInContext('state.snapshot.exports[0].stale', h.ctx), false);
+  assert.equal(vm.runInContext('state.snapshot.exports[1].stale', h.ctx), true);
+  assert.match(vm.runInContext('publicationSnapshotValue(state.snapshot.exports[1])', h.ctx), /epub.*Previous copy/);
+});

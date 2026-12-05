@@ -205,13 +205,18 @@ function publicationSnapshotValue(record) {
   return record.stale ? label + " · Previous copy; regenerate to include saved edits" : label;
 }
 
+function publicationRecords(snapshot) {
+  return snapshot?.exports?.length ? snapshot.exports : (snapshot?.export ? [snapshot.export] : []);
+}
+
 function markPublicationOlder(projectRoot, publicationMetadata = null) {
   if (state.projectRoot !== projectRoot) return;
   state.snapshotRequestEpoch++;
   $("export-result").textContent = "";
   const snapshot = state.snapshot;
   const previous = snapshot?.export;
-  if (!snapshot || ((!previous || previous.stale) && !publicationMetadata)) return;
+  const records = publicationRecords(snapshot);
+  if (!snapshot || (!records.some((record) => !record.stale) && !publicationMetadata)) return;
   const needsExport = previous && snapshot.status === "exported";
   renderSnapshot({
     ...snapshot,
@@ -219,6 +224,7 @@ function markPublicationOlder(projectRoot, publicationMetadata = null) {
     next_action: needsExport ? "export" : snapshot.next_action,
     publication_metadata: publicationMetadata ?? snapshot.publication_metadata,
     export: previous ? { ...previous, stale: true } : null,
+    exports: records.map((record) => ({ ...record, stale: true })),
   });
 }
 
@@ -253,8 +259,12 @@ function renderSnapshot(snapshot) {
         ? snapshot.translation.completed_chapters + "/" + snapshot.translation.total_chapters + " chapters"
         : "Not started"
     ),
-    snapshotItem("Export", publicationSnapshotValue(snapshot.export)),
   );
+  const publications = publicationRecords(snapshot);
+  if (!publications.length) grid.append(snapshotItem("Export", publicationSnapshotValue(null)));
+  publications.forEach((record, index) => {
+    grid.append(snapshotItem(index === 0 ? "Latest export" : "Other export", publicationSnapshotValue(record)));
+  });
 
   const warnings = $("warnings");
   warnings.replaceChildren();

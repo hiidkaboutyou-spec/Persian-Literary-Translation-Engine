@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
 
@@ -31,8 +31,47 @@ pub struct ProjectFile {
     pub canon_fingerprint: String,
     pub translation: Option<TranslationRecord>,
     pub export: Option<ExportRecord>,
+    /// Previously written variants, identified by path so contents-enabled
+    /// DOCX and embedded-font EPUB remain separate editions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub other_exports: BTreeMap<String, ExportRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication_metadata: Option<super::publication_metadata::PublicationMetadata>,
+}
+
+impl ProjectFile {
+    pub(super) fn set_publication(&mut self, record: ExportRecord) {
+        let path = record.relative_path.clone();
+        if let Some(previous) = self.export.replace(record) {
+            if previous.relative_path != path {
+                self.other_exports
+                    .insert(previous.relative_path.clone(), previous);
+            }
+        }
+        self.other_exports.remove(&path);
+    }
+
+    pub(super) fn has_current_publication(&self) -> bool {
+        self.export
+            .iter()
+            .chain(self.other_exports.values())
+            .any(|export| !export.stale)
+    }
+
+    pub(super) fn mark_publications_stale(&mut self) {
+        for export in self
+            .export
+            .iter_mut()
+            .chain(self.other_exports.values_mut())
+        {
+            export.stale = true;
+        }
+    }
+
+    pub(super) fn clear_publications(&mut self) {
+        self.export = None;
+        self.other_exports.clear();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,6 +239,9 @@ pub struct ProjectSnapshot {
     pub canon: CanonSummary,
     pub translation: Option<TranslationSummary>,
     pub export: Option<ExportSummary>,
+    /// Most recently exported variant first, then other known paths.
+    #[serde(default)]
+    pub exports: Vec<ExportSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication_metadata: Option<super::publication_metadata::PublicationMetadataView>,
     pub status: ProjectStatus,

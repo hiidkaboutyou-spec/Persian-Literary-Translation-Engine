@@ -312,11 +312,11 @@ impl ApplicationService {
             // Previous files and run checkpoints stay on disk. They no longer
             // describe the newly imported source in the active workbench.
             manifest.translation = None;
-            manifest.export = None;
+            manifest.clear_publications();
         }
         manifest.source = Some(record.clone());
         if manifest.publication_metadata.take().is_some() {
-            manifest.export = None;
+            manifest.clear_publications();
         }
         manifest.updated_at = Utc::now();
         save_manifest(&project.layout, &manifest)?;

@@ -113,3 +113,119 @@ fn previous_word_output_survives_saved_prose_and_title_changes_but_is_not_curren
     assert!(service.snapshot(&project).unwrap().export.unwrap().stale);
     assert_eq!(fs::read(path).unwrap(), second);
 }
+
+#[test]
+fn regenerating_one_format_keeps_older_other_exports_visible_and_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("fixture.txt");
+    fs::write(&source, "Chapter 1\n\nThe wind came down the ravine.\n").unwrap();
+    let root = dir.path().join("book");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Fixture", Some(&source), &mut sink).unwrap();
+    service.analyze_book(&project, &mut sink).unwrap();
+    service
+        .start_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+    let mut initial = Vec::new();
+    for format in ["docx", "epub", "epub-vazirmatn"] {
+        let written = service
+            .export_project_as(&project, format, &mut sink)
+            .unwrap();
+        let data = fs::read(project.layout.export_dir.join(&written.relative_path)).unwrap();
+        initial.push((written.relative_path, data));
+    }
+    let contents = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    initial.push((
+        contents.relative_path.clone(),
+        fs::read(project.layout.export_dir.join(&contents.relative_path)).unwrap(),
+    ));
+    let reopen = || ApplicationService::open_project(&root).unwrap();
+    let before = service.snapshot(&reopen()).unwrap();
+    let rows = |snap: &project_engine::application::ProjectSnapshot| {
+        serde_json::to_value(snap).unwrap()["exports"]
+            .as_array()
+            .cloned()
+            .expect("snapshot retains current and previous format records")
+    };
+    let before_rows = rows(&before);
+    assert_eq!(before_rows.len(), 4);
+    assert_eq!(before_rows[0]["relative_path"], contents.relative_path);
+    assert!(before_rows
+        .iter()
+        .all(|row| row["exists"] == true && row["stale"] == false));
+
+    let old = before.publication_metadata.unwrap();
+    service
+        .save_publication_metadata(
+            &project,
+            project_engine::application::CheckedPublicationMetadata {
+                basis: old.basis,
+                title: Some("عنوان تازه".into()),
+                author: None,
+            },
+        )
+        .unwrap();
+    assert!(rows(&service.snapshot(&reopen()).unwrap())
+        .iter()
+        .all(|row| row["stale"] == true));
+    let latest = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let after = service.snapshot(&reopen()).unwrap();
+    assert_eq!(after.status, ProjectStatus::Exported);
+    assert_eq!(
+        after.export.as_ref().unwrap().relative_path,
+        latest.relative_path
+    );
+    let after_rows = rows(&after);
+    assert_eq!(after_rows.len(), 4);
+    assert_eq!(after_rows[0]["relative_path"], latest.relative_path);
+    assert_eq!(after_rows[0]["stale"], false);
+    for (path, old_bytes) in &initial {
+        let state = after_rows
+            .iter()
+            .find(|row| row["relative_path"] == *path)
+            .unwrap();
+        let new_bytes = fs::read(project.layout.export_dir.join(path)).unwrap();
+        if path == &latest.relative_path {
+            assert_ne!(new_bytes, *old_bytes);
+        } else {
+            assert_eq!(state["stale"], true);
+            assert_eq!(new_bytes, *old_bytes);
+        }
+    }
+    fs::remove_file(project.layout.export_dir.join(&contents.relative_path)).unwrap();
+    let rows_after_missing = rows(&service.snapshot(&reopen()).unwrap());
+    assert_eq!(
+        rows_after_missing
+            .iter()
+            .find(|row| row["relative_path"] == contents.relative_path)
+            .unwrap()["exists"],
+        false
+    );
+
+    let replacement = dir.path().join("replacement.txt");
+    fs::write(&replacement, "Chapter 1\n\nThen the lantern went dark.\n").unwrap();
+    service
+        .import_book(&project, &replacement, &mut sink)
+        .unwrap();
+    let new_source = service.snapshot(&reopen()).unwrap();
+    assert!(new_source.export.is_none());
+    assert!(rows(&new_source).is_empty());
+    assert!(project
+        .layout
+        .export_dir
+        .join(&latest.relative_path)
+        .is_file());
+}
