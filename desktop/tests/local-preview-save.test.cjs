@@ -164,3 +164,18 @@ test("a completed transfer for a previously selected project does not change the
   await pending;
   assert.equal(element("notice").textContent, "");
 });
+
+test("an old preview cannot overwrite the notice after a source change in the same folder", async () => {
+  for (const fail of [false, true]) {
+    let finish, reject;
+    const { ctx, element } = harness(() => new Promise((ok, no) => { finish = ok; reject = no; }));
+    const button = element("save-book-preview");
+    const pending = button.events.click();
+    vm.runInContext('state.projectSelectionEpoch++; showNotice("Source imported.");', ctx);
+    if (fail) reject(new Error("Earlier preview failed."));
+    else finish(true);
+    await pending;
+    assert.equal(element("notice").textContent, "Source imported.");
+    assert.equal(button.disabled, false);
+  }
+});
