@@ -153,6 +153,10 @@ For a uniquely paired, explicitly typed EPUB reference and note in the same
 chapter file, checked prose edits may move the reference with the Persian
 sentence but cannot change its source-owned label. The note body remains
 editable. Ambiguous or unsupported link structures gain no inferred note role.
+The local reading preview links verified references to their saved translated
+notes and provides a return link, without copying external URLs or source IDs
+into the clickable links. Print proofs retain their previous layout.
+
 
 
 To include a navigable contents page in the editable Word file, use

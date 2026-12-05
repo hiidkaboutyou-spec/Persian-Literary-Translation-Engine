@@ -34,8 +34,8 @@ pub use book_html::{
     BookPrintMargins, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
 };
 pub use book_ir::{
-    BookBlock, BookIr, BookIrError, HeadingBlock, InlineRun, InlineSpan, ParagraphBlock,
-    ProtectedKind, RunProtection, SceneBreakBlock, StrongSpan, TextDirection,
+    BookBlock, BookIr, BookIrError, BookNoteReference, HeadingBlock, InlineRun, InlineSpan,
+    ParagraphBlock, ProtectedKind, RunProtection, SceneBreakBlock, StrongSpan, TextDirection,
     BOOK_IR_SCHEMA_VERSION,
 };
 pub use book_ir_adapter::{
@@ -53,7 +53,7 @@ pub use epub_export::{
 #[cfg(feature = "bookforge-epub")]
 pub use epub_markers::{
     preserves_epub_note_reference_labels, preserves_epub_paragraph_markers,
-    visible_epub_publication_text, visible_epub_publication_with_emphasis,
+    visible_epub_note_spans, visible_epub_publication_text, visible_epub_publication_with_emphasis,
     visible_epub_publication_with_roles, visible_epub_publication_with_scripts,
     visible_epub_publication_with_strong, EpubEmphasisRanges,
 };

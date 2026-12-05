@@ -17,6 +17,8 @@ pub struct BookIr {
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
     pub blocks: Vec<BookBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_references: Vec<BookNoteReference>,
 }
 
 impl BookIr {
@@ -28,7 +30,84 @@ impl BookIr {
             author: None,
             metadata: BTreeMap::new(),
             blocks: Vec::new(),
+            note_references: Vec::new(),
         }
+    }
+
+    pub fn set_verified_note_references(
+        &mut self,
+        references: Vec<BookNoteReference>,
+    ) -> Result<(), BookIrError> {
+        if references.is_empty() {
+            return Ok(());
+        }
+        self.validate()?;
+        self.note_references = self
+            .valid_note_references(references.iter())
+            .into_iter()
+            .cloned()
+            .collect();
+        Ok(())
+    }
+
+    fn valid_note_references<'a>(
+        &self,
+        references: impl Iterator<Item = &'a BookNoteReference>,
+    ) -> Vec<&'a BookNoteReference> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let paragraphs = self
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                BookBlock::Paragraph(p) => Some((p.id.as_str(), p)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut references = references.collect::<Vec<_>>();
+        let mut occurrences = BTreeMap::new();
+        let mut sources = BTreeSet::new();
+        for r in &references {
+            *occurrences
+                .entry(r.target_block_id.as_str())
+                .or_insert(0_u32) += 1;
+            sources.insert(r.source_block_id.as_str());
+        }
+        references.sort_by_key(|r| (r.source_block_id.as_str(), r.span.start, r.span.end));
+        let mut styled_by_source = BTreeMap::new();
+        let mut accepted: Vec<&BookNoteReference> = Vec::new();
+        for r in references {
+            let Some(source) = paragraphs.get(r.source_block_id.as_str()) else {
+                continue;
+            };
+            let Some(target) = paragraphs.get(r.target_block_id.as_str()) else {
+                continue;
+            };
+            if occurrences.get(r.target_block_id.as_str()) != Some(&1)
+                || sources.contains(r.target_block_id.as_str())
+                || target.quote
+                || target.runs.iter().all(|run| run.text.trim().is_empty())
+                || r.span.start >= r.span.end
+                || r.label.is_empty()
+                || accepted.last().is_some_and(|prior| {
+                    prior.source_block_id == r.source_block_id && prior.span.end > r.span.start
+                })
+            {
+                continue;
+            }
+            let styled = styled_by_source
+                .entry(r.source_block_id.as_str())
+                .or_insert_with(|| styled_segments(&source.runs));
+            let matched = styled
+                .partition_point(|(off, _)| *off <= r.span.start)
+                .checked_sub(1)
+                .and_then(|i| styled.get(i))
+                .and_then(|(off, text)| text.get(r.span.start - off..r.span.end - off))
+                == Some(r.label.as_str());
+            if matched {
+                accepted.push(r);
+            }
+        }
+        accepted
     }
 
     pub(crate) fn has_quotes(&self) -> bool {
@@ -77,8 +156,33 @@ impl BookIr {
                 }
             }
         }
+        if !self.note_references.is_empty() {
+            let found = self.valid_note_references(self.note_references.iter());
+            if found.len() != self.note_references.len()
+                || !found.into_iter().eq(&self.note_references)
+            {
+                return Err(BookIrError::InvalidNoteReferences);
+            }
+        }
         Ok(())
     }
+}
+
+fn styled_segments(runs: &[InlineRun]) -> Vec<(usize, &str)> {
+    let mut segments = Vec::new();
+    let mut offset = 0;
+    for run in runs {
+        let mut local = 0;
+        run.for_styled_text(|text, _, _, _| {
+            if !text.is_empty() {
+                let end = local + text.len();
+                segments.push((offset + local, &run.text[local..end]));
+                local = end;
+            }
+        });
+        offset += run.text.len();
+    }
+    segments
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +318,15 @@ impl InlineRun {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookNoteReference {
+    pub source_block_id: String,
+    pub target_block_id: String,
+    /// Byte range of the exact label in the concatenated visible source runs.
+    pub span: InlineSpan,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineSpan {
     pub start: usize,
@@ -301,6 +414,7 @@ pub enum BookIrError {
     InvalidStrongSpan(String),
     InvalidEmSpan(String),
     InvalidScriptSpan(String),
+    InvalidNoteReferences,
     PrintBookRequiresPaper,
     ParagraphStyleRequiresPaper,
     PrintTextRequiresPaper,

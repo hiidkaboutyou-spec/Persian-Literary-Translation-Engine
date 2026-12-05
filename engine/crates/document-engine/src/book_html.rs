@@ -8,7 +8,9 @@ use crate::{
     TextDirection,
 };
 
+use crate::BookNoteReference;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::BTreeMap;
 
 pub(crate) const VAZIRMATN_REGULAR: &[u8] =
     include_bytes!("../assets/vazirmatn-nl/Vazirmatn-NL-Regular.woff2");
@@ -335,6 +337,18 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         .take(2)
         .count()
         == 2;
+    let mut citations = BTreeMap::<&str, Vec<&BookNoteReference>>::new();
+    let mut note_bodies = BTreeMap::<&str, &BookNoteReference>::new();
+    // Print proofs keep their existing byte/layout contract.
+    if profile.is_none() {
+        for note in &book.note_references {
+            citations
+                .entry(&note.source_block_id)
+                .or_default()
+                .push(note);
+            note_bodies.insert(&note.target_block_id, note);
+        }
+    }
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
@@ -353,6 +367,14 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             "blockquote[data-block-id] { margin-block: 0.9em; margin-inline: 1.1em; ",
             "padding-inline-start: .65em; border-inline-start: 1px solid currentColor; }\n",
             "blockquote[data-block-id] > p { margin: 0; text-indent: 0; widows: 3; orphans: 3; }\n",
+        ));
+    }
+    if !note_bodies.is_empty() {
+        html.push_str(concat!(
+            ".book-footnote { margin-block: .8em; padding-inline-start: .65em; border-inline-start: 1px solid currentColor; }\n",
+            ".book-footnote p { margin: 0; text-indent: 0; }\n",
+            ".book-footnote:target, .book-noteref:target { outline: 2px solid currentColor; outline-offset: 3px; }\n",
+            ".book-note-return { margin-inline-start: .5em; }\n",
         ));
     }
     if chapter_navigation {
@@ -400,6 +422,7 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
 
     let mut scene_pair_open = false;
     for (index, block) in book.blocks.iter().enumerate() {
+        let note = note_bodies.get(block.id()).copied();
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
@@ -412,7 +435,13 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
                 (tag, heading.runs.as_slice())
             }
             BookBlock::Paragraph(paragraph) => (
-                if paragraph.quote { "blockquote" } else { "p" },
+                if note.is_some() {
+                    "aside"
+                } else if paragraph.quote {
+                    "blockquote"
+                } else {
+                    "p"
+                },
                 paragraph.runs.as_slice(),
             ),
             BookBlock::SceneBreak(scene) => {
@@ -439,6 +468,12 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         html.push('<');
         html.push_str(tag);
         attribute(&mut html, "data-block-id", block.id());
+        if let Some(note) = note {
+            attribute(&mut html, "id", &note_anchor("body", &note.target_block_id));
+            attribute(&mut html, "class", "book-footnote");
+            attribute(&mut html, "role", "doc-footnote");
+            attribute(&mut html, "tabindex", "-1");
+        }
         if top_level_heading(block).is_some() {
             if chapter_navigation {
                 attribute(&mut html, "id", &chapter_anchor(block.id()));
@@ -449,13 +484,30 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             }
         }
         html.push('>');
-        if tag == "blockquote" {
+        if matches!(tag, "blockquote" | "aside") {
             html.push_str("<p>");
         }
+        let citations = citations
+            .get(block.id())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut offset = 0;
         for run in runs {
-            append_run(&mut html, run);
+            append_run_with_notes(&mut html, run, citations, offset);
+            offset += run.text.len();
         }
-        if tag == "blockquote" {
+        if let Some(note) = note {
+            html.push_str(
+                "<a class=\"book-note-return\" role=\"doc-backlink\" aria-label=\"بازگشت به متن\"",
+            );
+            attribute(
+                &mut html,
+                "href",
+                &format!("#{}", note_anchor("ref", &note.target_block_id)),
+            );
+            html.push_str(">↩</a>");
+        }
+        if matches!(tag, "blockquote" | "aside") {
             html.push_str("</p>");
         }
         html.push_str("</");
@@ -513,6 +565,10 @@ fn chapter_anchor(id: &str) -> String {
     anchor
 }
 
+fn note_anchor(part: &str, id: &str) -> String {
+    format!("book-note-{part}-{}", chapter_anchor(id))
+}
+
 fn append_chapter_navigation(html: &mut String, book: &BookIr) {
     html.push_str("<nav class=\"book-chapters\" aria-label=\"فهرست فصل‌ها\">\n<details><summary>فهرست فصل‌ها</summary>\n<ol>\n");
     for (index, heading) in book.blocks.iter().filter_map(top_level_heading).enumerate() {
@@ -553,6 +609,15 @@ fn append_vazirmatn_css(html: &mut String) {
 }
 
 fn append_run(html: &mut String, run: &InlineRun) {
+    append_run_with_notes(html, run, &[], 0);
+}
+
+fn append_run_with_notes(
+    html: &mut String,
+    run: &InlineRun,
+    notes: &[&BookNoteReference],
+    offset: usize,
+) {
     html.push_str("<bdi");
     attribute(
         html,
@@ -583,6 +648,7 @@ fn append_run(html: &mut String, run: &InlineRun) {
         );
     }
     html.push('>');
+    let mut segment_start = offset;
     run.for_styled_text(|text, strong, em, script| {
         if strong {
             html.push_str("<strong>");
@@ -595,7 +661,29 @@ fn append_run(html: &mut String, run: &InlineRun) {
             html.push_str(script.tag());
             html.push('>');
         }
-        escape(html, text);
+        let segment_end = segment_start + text.len();
+        let mut last = 0;
+        for note in notes[notes.partition_point(|r| r.span.start < segment_start)..]
+            .iter()
+            .take_while(|r| r.span.start < segment_end)
+        {
+            let from = note.span.start - segment_start;
+            let to = note.span.end - segment_start;
+            escape(html, &text[last..from]);
+            html.push_str("<a class=\"book-noteref\" role=\"doc-noteref\"");
+            attribute(html, "id", &note_anchor("ref", &note.target_block_id));
+            attribute(
+                html,
+                "href",
+                &format!("#{}", note_anchor("body", &note.target_block_id)),
+            );
+            html.push('>');
+            escape(html, &text[from..to]);
+            html.push_str("</a>");
+            last = to;
+        }
+        escape(html, &text[last..]);
+        segment_start = segment_end;
         if let Some(script) = script {
             html.push_str("</");
             html.push_str(script.tag());
@@ -639,6 +727,71 @@ mod tests {
     use crate::{
         BookBlock, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
     };
+
+    #[test]
+    fn book_note_links_use_safe_local_ids_and_leave_paper_profiles_byte_identical() {
+        let mut book = BookIr::new("safe-book", "کتاب");
+        let text = "یک1 بند";
+        let target = "note onclick=\"bad\"#outside";
+        book.blocks.extend([
+            BookBlock::Paragraph(crate::ParagraphBlock {
+                id: "body".into(),
+                quote: false,
+                runs: vec![InlineRun::persian(text)],
+            }),
+            BookBlock::Paragraph(crate::ParagraphBlock {
+                id: target.into(),
+                quote: false,
+                runs: vec![InlineRun::persian("یادداشت")],
+            }),
+        ]);
+        let original = book.clone();
+        let start = text.find('1').unwrap();
+        let reference = BookNoteReference {
+            source_block_id: "body".into(),
+            target_block_id: target.into(),
+            span: crate::InlineSpan {
+                start,
+                end: start + 1,
+            },
+            label: "1".into(),
+        };
+        book.set_verified_note_references(vec![reference.clone()])
+            .unwrap();
+        let preview =
+            render_persian_book_html_with_options(&book, BookHtmlOptions::default()).unwrap();
+        assert_eq!(preview.matches("role=\"doc-noteref\"").count(), 1);
+        assert!(preview.contains(&format!("href=\"#{}\"", note_anchor("body", target))));
+        assert!(preview.contains(&format!("href=\"#{}\"", note_anchor("ref", target))));
+        assert!(!preview.contains("href=\"#outside") && !preview.contains(" onclick=\"bad"));
+        for profile in [
+            BookPrintProfile::CompactPaperback,
+            BookPrintProfile::LargeReading,
+        ] {
+            let options = BookHtmlOptions {
+                print_profile: Some(profile),
+                ..Default::default()
+            };
+            assert_eq!(
+                render_persian_book_html_with_options(&original, options).unwrap(),
+                render_persian_book_html_with_options(&book, options).unwrap()
+            );
+        }
+        let mut malformed = original.clone();
+        malformed.note_references = vec![BookNoteReference {
+            span: crate::InlineSpan { start: 1, end: 2 },
+            ..reference.clone()
+        }];
+        assert_eq!(
+            malformed.validate(),
+            Err(BookIrError::InvalidNoteReferences)
+        );
+        let mut duplicated = original.clone();
+        duplicated
+            .set_verified_note_references(vec![reference.clone(), reference])
+            .unwrap();
+        assert!(duplicated.note_references.is_empty());
+    }
 
     #[test]
     fn print_keeps_protected_isbn_together_with_a_width_limit() {

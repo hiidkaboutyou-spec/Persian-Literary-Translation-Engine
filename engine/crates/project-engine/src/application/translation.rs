@@ -551,6 +551,7 @@ struct TranslatedPublication {
     em_spans: BTreeMap<String, Vec<InlineSpan>>,
     sup_spans: BTreeMap<String, Vec<InlineSpan>>,
     sub_spans: BTreeMap<String, Vec<InlineSpan>>,
+    note_references: Vec<document_engine::BookNoteReference>,
 }
 
 /// Rebuild the imported manuscript with the persisted translated text while
@@ -579,6 +580,20 @@ fn translated_manuscript_for_book_ir(
     let mut em_spans = BTreeMap::new();
     let mut sup_spans = BTreeMap::new();
     let mut sub_spans = BTreeMap::new();
+    let mut note_references = Vec::new();
+    let mut note_targets = BTreeMap::new();
+    let mut duplicate_notes = BTreeSet::new();
+    for unit in manuscript
+        .translation_units()
+        .filter(|p| p.source.epub_footnote)
+    {
+        if let Some(id) = unit.source.block_id.as_deref() {
+            let key = (unit.source.resource.as_deref(), id);
+            if note_targets.insert(key, unit.id.as_str()).is_some() {
+                duplicate_notes.insert(key);
+            }
+        }
+    }
     translated.book.title = title.to_string();
     translated.book.language = Some("fa-IR".to_string());
 
@@ -677,6 +692,27 @@ fn translated_manuscript_for_book_ir(
                         saved,
                         chapter.index,
                     )?;
+                    for (reference, span) in
+                        document_engine::visible_epub_note_spans(saved, &paragraph.source)
+                    {
+                        let key = (
+                            paragraph.source.resource.as_deref(),
+                            reference.target_block_id.as_str(),
+                        );
+                        if let Some(target) = note_targets
+                            .get(&key)
+                            .filter(|_| !duplicate_notes.contains(&key))
+                        {
+                            if text.get(span.start..span.end) == Some(reference.label.as_str()) {
+                                note_references.push(document_engine::BookNoteReference {
+                                    source_block_id: paragraph.id.clone(),
+                                    target_block_id: (*target).to_owned(),
+                                    span,
+                                    label: reference.label.clone(),
+                                });
+                            }
+                        }
+                    }
                     record_publication_roles(
                         &paragraph.id,
                         roles,
@@ -747,6 +783,7 @@ fn translated_manuscript_for_book_ir(
         em_spans,
         sup_spans,
         sub_spans,
+        note_references,
     })
 }
 
@@ -2137,7 +2174,13 @@ fn load_translated_book_ir_for_publication(
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
     })
-    .map(|book| (book, latest_revision))
+    .and_then(|mut book| {
+        book.set_verified_note_references(translated.note_references)
+            .map_err(|error| {
+                ApplicationError::ExportUnavailable(format!("could not bind book notes: {error:?}"))
+            })?;
+        Ok((book, latest_revision))
+    })
 }
 
 fn export_docx(
