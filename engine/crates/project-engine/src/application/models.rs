@@ -31,8 +31,7 @@ pub struct ProjectFile {
     pub canon_fingerprint: String,
     pub translation: Option<TranslationRecord>,
     pub export: Option<ExportRecord>,
-    /// Previously written variants, identified by path so contents-enabled
-    /// DOCX and embedded-font EPUB remain separate editions.
+    /// Most recent records for the other variants, keyed by their default name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub other_exports: BTreeMap<String, ExportRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,14 +40,14 @@ pub struct ProjectFile {
 
 impl ProjectFile {
     pub(super) fn set_publication(&mut self, record: ExportRecord) {
-        let path = record.relative_path.clone();
+        let key = record.publication_key().to_owned();
         if let Some(previous) = self.export.replace(record) {
-            if previous.relative_path != path {
+            if previous.publication_key() != key {
                 self.other_exports
-                    .insert(previous.relative_path.clone(), previous);
+                    .insert(previous.publication_key().to_owned(), previous);
             }
         }
-        self.other_exports.remove(&path);
+        self.other_exports.remove(&key);
     }
 
     pub(super) fn has_current_publication(&self) -> bool {
@@ -153,11 +152,20 @@ pub struct ExportRecord {
     pub format: String,
     /// Relative path under the project root.
     pub relative_path: String,
+    /// Stable variant name when an older file occupies the default filename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_path: Option<String>,
     pub chapters: usize,
     pub created_at: DateTime<Utc>,
     /// The file is the last export but no longer represents every saved edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+}
+
+impl ExportRecord {
+    fn publication_key(&self) -> &str {
+        self.default_path.as_deref().unwrap_or(&self.relative_path)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

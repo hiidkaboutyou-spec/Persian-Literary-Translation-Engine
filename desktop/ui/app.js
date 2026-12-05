@@ -183,11 +183,14 @@ function updateBookPreviewControls(enabled) {
   printText.disabled = disabled || !hasPaper;
   const sceneBreak = $("preview-scene-break");
   sceneBreak.disabled = disabled || !hasPaper;
+  const margins = $("preview-print-margins");
+  margins.disabled = disabled || !hasPaper;
   if (!hasPaper) {
     flow.value = "continuous";
     paragraphs.value = "spaced";
     printText.value = "profile-default";
     sceneBreak.value = "as-authored";
+    margins.value = "balanced";
   }
 }
 
@@ -1444,6 +1447,7 @@ $("save-book-preview").addEventListener("click", async () => {
     const appearance = {};
     if ($("preview-print-text").value === "larger") appearance.textSize = "larger";
     if ($("preview-scene-break").value === "short-rule") appearance.sceneBreak = "short-rule";
+    if ($("preview-print-margins").value === "binding") appearance.margins = "binding";
     if (Object.keys(appearance).length) args.printAppearance = appearance;
   }
   state.previewSaving = true;
@@ -1541,7 +1545,8 @@ $("export-project").addEventListener("click", async () => {
       "word-contents": "DOCX with contents exported.",
       "epub-vazirmatn": "EPUB with Vazirmatn font exported.",
     };
-    showNotice(editionNotice[format] ?? record.format.toUpperCase() + " export completed.");
+    const complete = editionNotice[format] ?? record.format.toUpperCase() + " export completed.";
+    showNotice(record.default_path ? complete + " Earlier files were kept." : complete);
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {

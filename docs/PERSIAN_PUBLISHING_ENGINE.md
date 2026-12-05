@@ -113,6 +113,10 @@ split command, EPUB layout support for new breaks, or native Word approval.
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates
 `exports/manuscript-with-contents.docx` without replacing the plain DOCX.
+Repeating a project export never overwrites an existing file: an occupied
+name receives a fresh sibling edition, and status follows only the latest
+file for each variant. Previously exported copies are not re-imported or
+changed. The CLI prints the actual new path.
 The entries link to real chapter and section headings on open. The cached
 contents deliberately do not guess page numbers. In Word, choose
 [Update entire table](https://support.microsoft.com/en-us/word/update-a-table-of-contents)
@@ -339,7 +343,10 @@ Each profile is a tokenized publication theme, not a separate exporter.
 
 ### User-adjustable settings
 
-- book/trim size and margins;
+- book/trim size and margins. In local A5/B5 print previews **Extra space
+  at the spine** (CLI `--print-margins binding`) mirrors the margins for
+  facing pages. It shifts 3 mm from the outer to the inner margin without
+  narrowing the text area or changing the screen or archive exports;
 - body font and heading font from approved bundled families;
 - body size, leading, paragraph indent/spacing. In local HTML print
   previews choose **Larger text and more line space** (CLI
