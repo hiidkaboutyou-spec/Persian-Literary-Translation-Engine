@@ -154,16 +154,19 @@ Word output. Ordinary unmarked Word images, links to external images, and
 arbitrary floating or cropped drawings are outside this profile.
 
 For EPUB-origin books, when every typed footnote has one source-verified
-reference, a single numeric label, and a republishable note body, both Word
-variants emit editable
-OOXML footnotes with the exact source numbers instead of duplicate body text.
-Re-importing these generated packages restores the note text after its
-reference paragraph. Ordinary or ambiguous links do not acquire a note role.
-Multi-character marks can appear twice when another office editor re-saves
-them and are intentionally excluded from native output. If any note is
-unresolved or outside this bounded profile, the entire Word
-copy keeps its note text in the manuscript and reports that fallback. Use
-source-aware EPUB to retain the original package and its note links.
+reference and a republishable body, both Word variants can emit editable
+OOXML footnotes with the exact source label instead of duplicate body text.
+Single Arabic-Indic, Persian or ASCII digits remain custom labels. A whole
+book with consecutive, unpadded ASCII decimal labels uses native automatic
+numbering when the sequence contains a multi-digit label (for example
+98, 99, 100). Other multi-character labels stay in text, because another
+office editor can duplicate them when re-saving a custom mark.
+Re-importing the bounded generated package restores the reference number in
+the prose and the exact note text after its reference paragraph. Ordinary or
+ambiguous links do not acquire a note role. If any note is unresolved or
+outside this profile, the entire Word copy keeps its note text in the
+manuscript and reports that fallback. Use source-aware EPUB to retain the
+original package and its note links.
 Re-import has been exercised after a LibreOffice save; neither this nor the
 OOXML structural tests substitute for native Microsoft Word verification.
 This does not add general Word footnote import, endnotes, or native

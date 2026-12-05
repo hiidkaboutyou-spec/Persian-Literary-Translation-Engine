@@ -143,8 +143,29 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     let mut blocks = Vec::new();
     let mut duplicate_cover = false;
     for (index, paragraph_xml) in collect_elements(&xml, "w:p").into_iter().enumerate() {
-        let text = extract_docx_text_with_profile(paragraph_xml, preserve_docx_soft_breaks);
+        let offset = paragraph_xml.as_ptr() as usize - xml.as_ptr() as usize;
+        let notes = native_notes.remove(&offset);
+        // Insert verified, canonical ASCII labels only into the ingestion
+        // text view. The DOCX stays editable and has no duplicate text labels.
+        let augmented = notes
+            .as_deref()
+            .and_then(|notes| restore_automatic_labels(paragraph_xml, offset, notes));
+        if augmented.is_none()
+            && notes
+                .iter()
+                .flatten()
+                .any(|note| note.automatic_label.is_some())
+        {
+            return Err(unsupported_native_notes());
+        }
+        let text = extract_docx_text_with_profile(
+            augmented.as_deref().unwrap_or(paragraph_xml),
+            preserve_docx_soft_breaks,
+        );
         if text.trim().is_empty() {
+            if notes.is_some() {
+                return Err(unsupported_native_notes());
+            }
             continue;
         }
         let style = find_attribute_value(paragraph_xml, "w:pStyle", "w:val")
@@ -181,8 +202,7 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         blocks.push(ParsedBlock { kind, text, source });
         // The checked XML reader records exact byte offsets; the historical
         // main-story slices must match them, not just nearby paragraph text.
-        let offset = paragraph_xml.as_ptr() as usize - xml.as_ptr() as usize;
-        if let Some(notes) = native_notes.remove(&offset) {
+        if let Some(notes) = notes {
             if kind == BlockKind::SceneBreak || (verify_generated_cover && index < 2) {
                 return Err(unsupported_native_notes());
             }
@@ -245,6 +265,36 @@ fn is_native_note_profile(profile: Option<&str>) -> bool {
         profile,
         Some(GENERATED_NATIVE_NOTES_PROFILE | GENERATED_CREDIT_AND_NATIVE_NOTES_PROFILE)
     )
+}
+
+fn restore_automatic_labels(
+    paragraph: &str,
+    offset: usize,
+    notes: &[native_notes::Note],
+) -> Option<String> {
+    let mut output = None::<String>;
+    let mut last = 0;
+    for (end, label) in notes
+        .iter()
+        .filter_map(|note| note.automatic_label.as_ref())
+    {
+        let local = end.checked_sub(offset)?;
+        let prefix = paragraph.get(last..local)?;
+        // A logical note number cannot change protected manuscript text or XML
+        // outside the already checked marker's owning paragraph.
+        if !prefix.ends_with("/>") {
+            return None;
+        }
+        let view = output.get_or_insert_with(|| String::with_capacity(paragraph.len() + 40));
+        view.push_str(prefix);
+        view.push_str("<w:t>");
+        view.push_str(label);
+        view.push_str("</w:t>");
+        last = local;
+    }
+    let mut view = output?;
+    view.push_str(paragraph.get(last..)?);
+    Some(view)
 }
 
 fn unsupported_native_notes() -> DocumentError {

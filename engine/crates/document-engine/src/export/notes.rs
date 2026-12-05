@@ -9,16 +9,34 @@ pub(super) struct Mark<'a> {
     pub start: usize,
     pub end: usize,
     pub label: &'a str,
+    pub automatic: bool,
 }
 
 pub(super) struct Notes<'a> {
     pub marks: BTreeMap<&'a str, Vec<Mark<'a>>>,
     pub bodies: BTreeSet<&'a str>,
     pub xml: String,
+    pub automatic_start: Option<u32>,
 }
 
 pub(super) const PART_TYPE: &str = r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#;
 pub(super) const PART_REL: &str = r#"<Relationship Id="rIdBookFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#;
+
+pub(super) const SETTINGS_TYPE: &str = r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>"#;
+pub(super) const SETTINGS_REL: &str = r#"<Relationship Id="rIdBookSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#;
+
+pub(super) fn automatic_properties(start: u32) -> String {
+    format!(
+        r#"<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:footnotePr>"#
+    )
+}
+
+pub(super) fn automatic_settings(start: u32) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}</w:settings>"#,
+        automatic_properties(start)
+    )
+}
 
 impl<'a> Notes<'a> {
     pub fn from_book(book: &'a BookIr, nav: &DocxNavigation<'_>, expected: usize) -> Option<Self> {
@@ -36,15 +54,18 @@ impl<'a> Notes<'a> {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
+        let automatic = book
+            .note_references
+            .iter()
+            .any(|reference| reference.label.chars().count() > 1);
         let mut refs = BTreeMap::<&str, Vec<_>>::new();
         for r in &book.note_references {
-            // In an independent office round-trip a multi-character custom
-            // mark can also appear as ordinary body text. Single numeric
-            // characters are verified; preserve all notes in flow otherwise.
-            let mut label = r.label.chars();
-            if !matches!(label.next(), Some('0'..='9' | '۰'..='۹' | '٠'..='٩'))
-                || label.next().is_some()
-            {
+            if automatic {
+                crate::docx::native_notes::automatic_label(&r.label)?;
+            } else if !matches!(
+                r.label.chars().next(),
+                Some('0'..='9' | '۰'..='۹' | '٠'..='٩')
+            ) {
                 return None;
             }
             refs.entry(&r.source_block_id).or_default().push(r);
@@ -52,6 +73,7 @@ impl<'a> Notes<'a> {
         let mut notes = Self {
             marks: BTreeMap::new(),
             bodies: BTreeSet::new(),
+            automatic_start: None,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
@@ -65,6 +87,15 @@ impl<'a> Notes<'a> {
             let source = paragraphs.get(block.id())?;
             let mut marks = Vec::new();
             for r in references {
+                if automatic {
+                    // Evaluate numbering in the same document order the writer
+                    // uses for the actual references, not source-assigned ids.
+                    let label = crate::docx::native_notes::automatic_label(&r.label)?;
+                    let start = *notes.automatic_start.get_or_insert(label);
+                    if start.checked_add(u32::try_from(next - 1).ok()?)? != label {
+                        return None;
+                    }
+                }
                 let body = paragraphs.get(r.target_block_id.as_str())?;
                 // This profile does not move additional external links into a
                 // different story with its own relationship scope.
@@ -94,6 +125,7 @@ impl<'a> Notes<'a> {
                     start: r.span.start,
                     end: r.span.end,
                     label: &r.label,
+                    automatic,
                 });
                 let _ = write!(
                     notes.xml,
@@ -221,5 +253,63 @@ mod tests {
         );
         let plain = crate::load_docx_file(&file).unwrap();
         assert!(plain.text.contains("[7]") && plain.text.contains(a) && plain.text.contains(b));
+    }
+    #[test]
+    fn only_a_complete_unpadded_decimal_sequence_gets_automatic_numbering() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("notes.docx");
+        for (pair, automatic) in [
+            (["9", "10"], true),
+            (["98", "100"], false),
+            (["98", "۹۹"], false),
+            (["100", "99"], false),
+            (["098", "099"], false),
+            (["1", "98"], false),
+        ] {
+            let text = format!("سر {} میان {} آخر", pair[0], pair[1]);
+            let mut book = BookIr::new("notes", "کتاب");
+            for (id, value) in [("body", &text[..]), ("a", "پاورقی یک"), ("b", "پاورقی دو")]
+            {
+                book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                    id: id.into(),
+                    runs: vec![InlineRun::persian(value)],
+                    quote: false,
+                }));
+            }
+            let mut from = 0;
+            let refs = pair
+                .into_iter()
+                .zip(["a", "b"])
+                .map(|(label, target)| {
+                    let start = from + text[from..].find(label).unwrap();
+                    from = start + label.len();
+                    BookNoteReference {
+                        source_block_id: "body".into(),
+                        target_block_id: target.into(),
+                        label: label.into(),
+                        span: InlineSpan { start, end: from },
+                    }
+                })
+                .collect();
+            book.set_verified_note_references(refs).unwrap();
+            assert_eq!(
+                super::super::export_book_ir_persian_docx_with_verified_notes(
+                    &path, &book, false, 2
+                )
+                .unwrap(),
+                automatic,
+                "{pair:?}"
+            );
+            let ingested = crate::ingest_file(&path).unwrap();
+            let text_units = ingested.translation_units().collect::<Vec<_>>();
+            assert_eq!(text_units[0].original_text, text, "{pair:?}");
+            assert_eq!(
+                text_units.iter().filter(|u| u.source.docx_footnote).count(),
+                if automatic { 2 } else { 0 },
+                "{pair:?}"
+            );
+            assert!(text_units.iter().any(|u| u.original_text == "پاورقی یک"));
+            assert!(text_units.iter().any(|u| u.original_text == "پاورقی دو"));
+        }
     }
 }
