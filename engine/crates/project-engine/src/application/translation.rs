@@ -583,13 +583,28 @@ fn translated_manuscript_for_book_ir(
     let mut note_references = Vec::new();
     let mut note_targets = BTreeMap::new();
     let mut duplicate_notes = BTreeSet::new();
+    let endnote_targets = manuscript
+        .translation_units()
+        .flat_map(|u| &u.source.epub_note_references)
+        .filter(|r| r.endnote)
+        .filter_map(|r| {
+            Some((
+                Some(r.target_resource.as_deref()?),
+                r.target_block_id.as_str(),
+            ))
+        })
+        .collect::<BTreeSet<_>>();
     for unit in manuscript
         .translation_units()
-        .filter(|p| p.source.epub_footnote)
+        .filter(|u| u.source.format == DocumentFormat::Epub)
     {
         if let Some(id) = unit.source.block_id.as_deref() {
             let key = (unit.source.resource.as_deref(), id);
-            if note_targets.insert(key, unit.id.as_str()).is_some() {
+            if (unit.source.epub_footnote || endnote_targets.contains(&key))
+                && note_targets
+                    .insert(key, (unit.id.as_str(), unit.source.epub_footnote))
+                    .is_some()
+            {
                 duplicate_notes.insert(key);
             }
         }
@@ -695,11 +710,6 @@ fn translated_manuscript_for_book_ir(
                     for (reference, span) in
                         document_engine::visible_epub_note_spans(saved, &paragraph.source)
                     {
-                        if reference.endnote {
-                            // It has a protected label, but no footnote role
-                            // and must stay in the original notes chapter.
-                            continue;
-                        }
                         let key = (
                             reference
                                 .target_resource
@@ -707,9 +717,10 @@ fn translated_manuscript_for_book_ir(
                                 .or(paragraph.source.resource.as_deref()),
                             reference.target_block_id.as_str(),
                         );
-                        if let Some(target) = note_targets
-                            .get(&key)
-                            .filter(|_| !duplicate_notes.contains(&key))
+                        if let Some((target, _)) =
+                            note_targets.get(&key).filter(|(_, is_footnote)| {
+                                *is_footnote != reference.endnote && !duplicate_notes.contains(&key)
+                            })
                         {
                             if text.get(span.start..span.end) == Some(reference.label.as_str()) {
                                 note_references.push(document_engine::BookNoteReference {
@@ -717,6 +728,7 @@ fn translated_manuscript_for_book_ir(
                                     target_block_id: (*target).to_owned(),
                                     span,
                                     label: reference.label.clone(),
+                                    endnote: reference.endnote,
                                 });
                             }
                         }
@@ -2296,7 +2308,7 @@ fn export_docx(
             })
         });
         if has_cross_document_note {
-            book.note_references.clear();
+            book.note_references.retain(|pair| pair.endnote);
         }
     }
     let expected = manuscript

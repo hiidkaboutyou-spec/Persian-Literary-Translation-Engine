@@ -175,9 +175,12 @@ This does not add general Word footnote import, native endnotes, or native
 republication of notes in an arbitrary Word source. For a separate, explicitly
 typed EPUB endnotes section containing a simple ordered list, a verified
 numeric citation and return link protect the original reference number from
-accidental edits. The existing EPUB links and list survive regeneration; Word
-and local preview leave the endnotes in the source chapter as body content.
-Ambiguous numbering or structure does not acquire a verified role.
+accidental edits. The offline reading preview can move from that verified
+citation to the endnote in its original chapter and back to the same citation.
+It identifies the note as an endnote, never as a footnote. Word and paper
+proofs keep the original body content in place without adding native endnotes
+or preview navigation. EPUB keeps the source links, numbering and list.
+Ambiguous numbering or structure does not receive preview links.
 
 For a uniquely paired, explicitly typed EPUB reference and footnote, checked
 prose edits may move the reference with the Persian sentence but cannot
@@ -185,8 +188,8 @@ change its source-owned label. The note body remains editable. In a bounded
 EPUB scan of at most 64 spine documents and 8 MiB of chapter markup, a
 footnote in a separate spine file
 also qualifies when the unique typed links go to the note and back to the
-exact original reference. Ambiguous links, non-spine targets and endnotes
-gain no inferred role. The local reading preview uses local links to the
+exact original reference. Ambiguous links and non-spine targets gain no
+inferred footnote role. The local reading preview uses local links to the
 saved translated footnote and back, never external URLs or source IDs.
 A separate note chapter stays in place in Word and uses the existing
 plain-text note warning rather than moving its bodies into another chapter.
