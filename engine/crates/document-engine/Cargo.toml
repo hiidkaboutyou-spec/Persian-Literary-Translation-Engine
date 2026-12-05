@@ -8,7 +8,7 @@ path = "src/lib.rs"
 
 [features]
 default = ["bookforge-epub"]
-bookforge-epub = ["dep:bookforge-core", "dep:bookforge-epub", "dep:png"]
+bookforge-epub = ["dep:bookforge-core", "dep:bookforge-epub", "dep:png", "dep:jpeg-decoder"]
 
 [dependencies]
 base64 = "=0.22.1"
@@ -19,6 +19,7 @@ serde_json = "1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 quick-xml = "0.41"
 png = { version = "=0.18.1", optional = true }
+jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 bookforge-core = { git = "https://github.com/JunjoSick/bookforge", rev = "16c424b24ef218449c7df6b58744dcfe2dcbe59b", package = "bookforge-core", optional = true }
 bookforge-epub = { git = "https://github.com/JunjoSick/bookforge", rev = "16c424b24ef218449c7df6b58744dcfe2dcbe59b", package = "bookforge-epub", optional = true }
 

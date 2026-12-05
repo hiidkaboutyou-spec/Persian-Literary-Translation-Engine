@@ -1,9 +1,32 @@
 //! Optional file-local figures, separate from both translation and saved Book IR.
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FigureFormat {
+    Png,
+    Jpeg,
+}
+
+impl FigureFormat {
+    pub(crate) fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
 pub struct PublicationFigure {
     alt: String,
-    png: Vec<u8>,
+    bytes: Vec<u8>,
+    format: FigureFormat,
     width: u32,
     height: u32,
 }
@@ -12,8 +35,12 @@ impl PublicationFigure {
     pub fn alt(&self) -> &str {
         &self.alt
     }
-    pub fn png(&self) -> &[u8] {
-        &self.png
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) fn format(&self) -> FigureFormat {
+        self.format
     }
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
@@ -51,11 +78,19 @@ pub fn read_preview_figures(
 }
 
 #[cfg(feature = "bookforge-epub")]
-pub(crate) fn validated_publication_png(png: Vec<u8>, alt: String) -> Option<PublicationFigure> {
-    let (width, height) = verified::verified_png(&png)?;
+pub(crate) fn validated_publication_image(
+    bytes: Vec<u8>,
+    alt: String,
+    format: FigureFormat,
+) -> Option<PublicationFigure> {
+    let (width, height) = match format {
+        FigureFormat::Png => verified::verified_png(&bytes)?,
+        FigureFormat::Jpeg => verified::verified_jpeg(&bytes)?,
+    };
     Some(PublicationFigure {
         alt,
-        png,
+        bytes,
+        format,
         width,
         height,
     })
@@ -287,7 +322,7 @@ mod verified {
         literal_path(&path).then_some(path)
     }
 
-    fn asset_manifest(archive: &mut Archive<'_>) -> Option<BTreeSet<String>> {
+    fn asset_manifest(archive: &mut Archive<'_>) -> Option<BTreeMap<String, FigureFormat>> {
         let toc = xml_part(archive, "META-INF/container.xml", OCF)?;
         let container = toc.get(1)?;
         if container.name != "container" {
@@ -330,7 +365,7 @@ mod verified {
         };
         let mut seen = BTreeSet::new();
         let mut ids = BTreeSet::new();
-        let mut pngs = BTreeSet::new();
+        let mut rasters = BTreeMap::new();
         for n in manifest.children.iter().map(|&i| &doc[i]) {
             if n.name != "item" || !ids.insert(n.values.get("id").filter(|s| !s.is_empty())?) {
                 return None;
@@ -341,11 +376,16 @@ mod verified {
             if !seen.insert(path.to_ascii_lowercase()) {
                 return None;
             }
-            if n.values.get("media-type").is_some_and(|s| s == "image/png") {
-                pngs.insert(path);
+            let media = n.values.get("media-type").map(String::as_str);
+            if let Some(format) = match media {
+                Some("image/png") => Some(FigureFormat::Png),
+                Some("image/jpeg") => Some(FigureFormat::Jpeg),
+                _ => None,
+            } {
+                rasters.insert(path, format);
             }
         }
-        Some(pngs)
+        Some(rasters)
     }
 
     fn pair(nodes: &[Node], caption: &FigureCaption<'_>) -> Option<(String, String)> {
@@ -424,6 +464,119 @@ mod verified {
         Some((width, height))
     }
 
+    // Keep a small interoperable subset: a single 8-bit baseline frame and
+    // scan, gray or three-channel, without EXIF/ICC/Adobe transforms.
+    // These can make the same bytes display differently in readers and Word.
+    fn baseline_jpeg(data: &[u8]) -> Option<(u32, u32, usize)> {
+        if data.len() > IMAGE_MAX || !data.starts_with(&[0xff, 0xd8]) {
+            return None;
+        }
+        let mut at = 2;
+        let mut dimensions = None;
+        let mut jfif = false;
+        let mut restart_interval = false;
+        loop {
+            if *data.get(at)? != 0xff {
+                return None;
+            }
+            at += 1;
+            while *data.get(at)? == 0xff {
+                at += 1;
+            }
+            let marker = *data.get(at)?;
+            at += 1;
+            let length = usize::from(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?));
+            if length < 2 {
+                return None;
+            }
+            let segment = data.get(at + 2..at + length)?;
+            at += length;
+            match marker {
+                0xe0 if !jfif
+                    && segment.len() == 14
+                    && segment.starts_with(b"JFIF\0")
+                    && segment.ends_with(&[0, 0]) =>
+                {
+                    jfif = true;
+                }
+                0xc0 if dimensions.is_none() && segment.first() == Some(&8) => {
+                    let height = u32::from(u16::from_be_bytes(segment.get(1..3)?.try_into().ok()?));
+                    let width = u32::from(u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?));
+                    let channels = usize::from(*segment.get(5)?);
+                    if !matches!(channels, 1 | 3)
+                        || segment.len() != 6 + channels * 3
+                        || width == 0
+                        || height == 0
+                        || width > 4096
+                        || height > 4096
+                        || width.checked_mul(height)? > PIXELS_MAX
+                    {
+                        return None;
+                    }
+                    dimensions = Some((width, height, channels));
+                }
+                0xc4 | 0xdb => {}
+                0xdd if !restart_interval && segment.len() == 2 && segment != [0, 0] => {
+                    restart_interval = true;
+                }
+                0xda => {
+                    let dimensions = dimensions?;
+                    if usize::from(*segment.first()?) != dimensions.2
+                        || segment.len() != 4 + 2 * dimensions.2
+                        || !segment.ends_with(&[0, 63, 0])
+                    {
+                        return None;
+                    }
+                    let mut data_octet = false;
+                    while let Some(&next) = data.get(at) {
+                        at += 1;
+                        if next != 0xff {
+                            data_octet = true;
+                            continue;
+                        }
+                        while *data.get(at)? == 0xff {
+                            at += 1;
+                        }
+                        let end = *data.get(at)?;
+                        at += 1;
+                        match end {
+                            0 => data_octet = true,
+                            0xd0..=0xd7 if restart_interval => {}
+                            0xd9 if at == data.len() && data_octet => return Some(dimensions),
+                            _ => return None,
+                        }
+                    }
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    pub(super) fn verified_jpeg(data: &[u8]) -> Option<(u32, u32)> {
+        use jpeg_decoder::{Decoder, PixelFormat};
+
+        let (width, height, channels) = baseline_jpeg(data)?;
+        let mut decoder = Decoder::new(Cursor::new(data));
+        let maximum = (PIXELS_MAX as usize).checked_mul(3)?;
+        decoder.set_max_decoding_buffer_size(maximum);
+        decoder.read_info().ok()?;
+        let info = decoder.info()?;
+        let expected_format = if channels == 1 {
+            PixelFormat::L8
+        } else {
+            PixelFormat::RGB24
+        };
+        if (u32::from(info.width), u32::from(info.height)) != (width, height)
+            || info.pixel_format != expected_format
+        {
+            return None;
+        }
+        let expected = (width.checked_mul(height)? as usize).checked_mul(channels)?;
+        let pixels = decoder.decode().ok()?;
+        (pixels.len() == expected).then_some((width, height))
+    }
+
     pub(super) fn read(
         bytes: &[u8],
         captions: &[FigureCaption<'_>],
@@ -463,10 +616,10 @@ mod verified {
             else {
                 continue;
             };
-            if !manifest.contains(&member) {
+            let Some(&format) = manifest.get(&member) else {
                 continue;
-            }
-            let Some(png) = part(
+            };
+            let Some(bytes) = part(
                 &mut archive,
                 &member,
                 IMAGE_MAX.min(ALL_IMAGES_MAX - image_bytes),
@@ -474,19 +627,11 @@ mod verified {
                 continue;
             };
             // Count bytes even if a candidate fails decoding.
-            image_bytes += png.len();
-            let Some((width, height)) = verified_png(&png) else {
+            image_bytes += bytes.len();
+            let Some(figure) = validated_publication_image(bytes, alt, format) else {
                 continue;
             };
-            out.insert(
-                caption.id.to_owned(),
-                PublicationFigure {
-                    alt,
-                    png,
-                    width,
-                    height,
-                },
-            );
+            out.insert(caption.id.to_owned(), figure);
         }
         Some(out)
     }
@@ -544,7 +689,7 @@ mod tests {
         let bytes = package(&body, OPF, &png);
         let figures = read_preview_figures(&bytes, std::slice::from_ref(&address));
         assert_eq!(figures.len(), 1);
-        assert_eq!(figures["p1"].png(), png);
+        assert_eq!(figures["p1"].bytes(), png);
         assert_eq!(figures["p1"].dimensions(), (2, 1));
         assert_eq!(figures["p1"].alt(), "نقشه & نام");
         for (body, opf, raster) in [
@@ -655,5 +800,51 @@ mod tests {
         }
         address.marked_source = "<m1>زیرنویس دیگری</m1>";
         assert!(read_preview_figures(&bytes, std::slice::from_ref(&address)).is_empty());
+    }
+    #[test]
+    fn supported_jpeg_is_bounded_decoded_and_must_match_declared_mime() {
+        let baseline = include_bytes!("../tests/fixtures/cycle14-baseline.jpg");
+        let gray = include_bytes!("../tests/fixtures/cycle14-grayscale.jpg");
+        assert_eq!(verified::verified_jpeg(baseline), Some((320, 180)));
+        assert_eq!(verified::verified_jpeg(gray), Some((320, 180)));
+        let mut tail = baseline.to_vec();
+        tail.push(0);
+        let mut metadata = baseline.to_vec();
+        metadata.splice(2..2, [0xff, 0xe1, 0, 8, b'E', b'x', b'i', b'f', 0, 0]);
+        let frame = baseline
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .unwrap();
+        let mut nonbaseline = baseline.to_vec();
+        nonbaseline[frame + 1] = 0xc2;
+        let mut oversized = baseline.to_vec();
+        oversized[frame + 7..frame + 9].copy_from_slice(&4097_u16.to_be_bytes());
+        for omitted in [
+            &baseline[..baseline.len() - 3],
+            tail.as_slice(),
+            metadata.as_slice(),
+            nonbaseline.as_slice(),
+            oversized.as_slice(),
+        ] {
+            assert!(verified::verified_jpeg(omitted).is_none());
+        }
+        let address = FigureCaption {
+            id: "p1",
+            resource: "Book/text/chapter.xhtml",
+            dom_path: &[0, 0, 0, 1],
+            marked_source: "<m1>نقشه & مسیر</m1>",
+        };
+        let body = format!("{IMG}{LABEL}");
+        let wrong = package(&body, OPF, baseline);
+        assert!(read_preview_figures(&wrong, std::slice::from_ref(&address)).is_empty());
+        let opf = OPF.replace("image/png", "image/jpeg");
+        assert!(read_preview_figures(
+            &package(&body, &opf, &raster()),
+            std::slice::from_ref(&address)
+        )
+        .is_empty());
+        let ok = read_preview_figures(&package(&body, &opf, baseline), &[address]);
+        assert_eq!(ok["p1"].bytes(), baseline);
+        assert_eq!(ok["p1"].format().mime(), "image/jpeg");
     }
 }

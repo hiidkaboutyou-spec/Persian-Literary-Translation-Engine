@@ -100,7 +100,10 @@ mod verified {
 
     fn part_name(value: &str) -> Option<String> {
         let name = value.strip_prefix("media/")?;
-        let n = name.strip_suffix(".png")?;
+        let (n, extension) = name.rsplit_once('.')?;
+        if !matches!(extension, "png" | "jpg" | "jpeg") {
+            return None;
+        }
         if n.len() > 64
             || n.is_empty()
             || !n
@@ -157,6 +160,70 @@ mod verified {
                         if let Some(p) = v.get("Target").and_then(|s| part_name(s)) {
                             images.insert(id.clone(), p);
                         }
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn declares_jpeg(xml: &str, member: &str) -> Option<()> {
+        const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-types";
+        let expected_name = format!("/{member}");
+        let ext = member.rsplit_once('.')?.1;
+        let mut r = NsReader::from_str(xml);
+        let mut found = false;
+        let mut depth = 0;
+        let mut default = None;
+        let mut exact = None;
+        loop {
+            let (tag, start) = match r.read_event().ok()? {
+                Event::Start(s) => (s, true),
+                Event::Empty(s) => (s, false),
+                Event::End(_) => {
+                    if depth == 0 {
+                        return None;
+                    }
+                    depth -= 1;
+                    continue;
+                }
+                Event::Eof => {
+                    return (found && depth == 0 && exact.or(default) == Some(true)).then_some(());
+                }
+                Event::DocType(_) | Event::CData(_) | Event::PI(_) => return None,
+                _ => continue,
+            };
+            let (ns, name) = r.resolver().resolve_element(tag.name());
+            if !matches!(ns, ResolveResult::Bound(n) if n.as_ref() == TYPES) {
+                return None;
+            }
+            match (depth, name.as_ref()) {
+                (0, b"Types") if !found && start => {
+                    found = true;
+                    depth = 1;
+                }
+                (1, b"Default") if !start => {
+                    let v = attrs(&r, &tag, None)?;
+                    if v.get("Extension")?.eq_ignore_ascii_case(ext)
+                        && default
+                            .replace(v.get("ContentType")?.as_str() == "image/jpeg")
+                            .is_some()
+                    {
+                        return None;
+                    }
+                }
+                (1, b"Override") if !start => {
+                    let v = attrs(&r, &tag, None)?;
+                    let name = v.get("PartName")?;
+                    if name.eq_ignore_ascii_case(&expected_name)
+                        && exact
+                            .replace(
+                                name == &expected_name
+                                    && v.get("ContentType")?.as_str() == "image/jpeg",
+                            )
+                            .is_some()
+                    {
+                        return None;
                     }
                 }
                 _ => return None,
@@ -329,6 +396,7 @@ mod verified {
         let refs = relationships(std::str::from_utf8(&rel).ok()?)?;
         let mut result = BTreeMap::new();
         let mut bytes_used = 0usize;
+        let mut content_types = None;
         for &(index, id) in captions.iter().take(24) {
             let Some(cap) = index.checked_sub(1).and_then(|i| pars.get(i)) else {
                 continue;
@@ -369,11 +437,30 @@ mod verified {
             let Some(name) = refs.get(as_ref) else {
                 continue;
             };
-            let Some(png) = part(&mut z, name, IMAGE_MAX.min(TOTAL_IMAGE_MAX - bytes_used)) else {
+            let jpeg = name.ends_with(".jpg") || name.ends_with(".jpeg");
+            let format = if jpeg {
+                let types = content_types.get_or_insert_with(|| {
+                    part(&mut z, "[Content_Types].xml", 512 * 1024)
+                        .and_then(|b| String::from_utf8(b).ok())
+                });
+                if types
+                    .as_deref()
+                    .and_then(|xml| declares_jpeg(xml, name))
+                    .is_none()
+                {
+                    continue;
+                }
+                crate::epub_figures::FigureFormat::Jpeg
+            } else {
+                crate::epub_figures::FigureFormat::Png
+            };
+            let Some(bytes) = part(&mut z, name, IMAGE_MAX.min(TOTAL_IMAGE_MAX - bytes_used))
+            else {
                 continue;
             };
-            bytes_used += png.len();
-            let Some(figure) = crate::epub_figures::validated_publication_png(png, alt.clone())
+            bytes_used += bytes.len();
+            let Some(figure) =
+                crate::epub_figures::validated_publication_image(bytes, alt.clone(), format)
             else {
                 continue;
             };
@@ -423,6 +510,47 @@ mod verified {
                 assert!(relationships(&story(&bad)).unwrap().is_empty());
             }
             assert!(relationships(&story(&format!("{ok}{ok}"))).is_none());
+        }
+        #[test]
+        fn jpeg_registration_is_explicit_unambiguous_and_does_not_follow_external_parts() {
+            let member = "word/media/image1.jpg";
+            let root = |xml: &str| {
+                format!(
+                    r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{xml}</Types>"#
+                )
+            };
+            let default = r#"<Default Extension="jpg" ContentType="image/jpeg"/>"#;
+            let good_override =
+                r#"<Override PartName="/word/media/image1.jpg" ContentType="image/jpeg"/>"#;
+            assert!(declares_jpeg(&root(default), member).is_some());
+            assert!(declares_jpeg(&root(good_override), member).is_some());
+            assert!(declares_jpeg(
+                &root(r#"<Default Extension="jpeg" ContentType="image/jpeg"/>"#),
+                "word/media/image1.jpeg"
+            )
+            .is_some());
+            for wrong in [
+                root(""),
+                root(&default.replace("image/jpeg", "image/png")),
+                root(&format!("{default}{default}")),
+                root(&format!(
+                    "{default}{}",
+                    good_override.replace("image/jpeg", "image/png")
+                )),
+                root(&format!("{good_override}{good_override}")),
+                root(&good_override.replace("image1.jpg", "IMAGE1.jpg")),
+            ] {
+                assert!(declares_jpeg(&wrong, member).is_none());
+            }
+            assert!(part_name("media/image1.jpg").is_some());
+            assert!(part_name("media/image1.jpeg").is_some());
+            for unsafe_name in [
+                "../media/image1.jpg",
+                "media/image1.jpg?x",
+                "media/nested/file.jpeg",
+            ] {
+                assert!(part_name(unsafe_name).is_none());
+            }
         }
     }
 }

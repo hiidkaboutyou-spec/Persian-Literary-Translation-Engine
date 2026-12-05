@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::{epub_figures::PublicationFigure, BookBlock, BookIr};
+use crate::{
+    epub_figures::{FigureFormat, PublicationFigure},
+    BookBlock, BookIr,
+};
 
 use super::escape_xml;
 
@@ -9,7 +12,8 @@ const WML: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessi
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 
-pub(super) const EXTENSION: &str = r#"<Default Extension="png" ContentType="image/png"/>"#;
+const PNG_EXTENSION: &str = r#"<Default Extension="png" ContentType="image/png"/>"#;
+const JPEG_EXTENSION: &str = r#"<Default Extension="jpg" ContentType="image/jpeg"/>"#;
 pub(super) const STYLES: &str = r#"<w:style w:type="paragraph" w:styleId="PLTEBookFigureImageV1"><w:name w:val="PLTE Book Figure Image"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:spacing w:before="120" w:after="60"/><w:ind w:firstLine="0"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="PLTEBookFigureCaptionV1"><w:name w:val="PLTE Book Figure Caption"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:jc w:val="center"/><w:spacing w:after="140"/><w:ind w:firstLine="0"/></w:pPr></w:style>"#;
 
@@ -46,18 +50,34 @@ impl<'a> WordFigures<'a> {
         self.figures.is_empty()
     }
 
+    pub fn extensions(&self) -> String {
+        [
+            (FigureFormat::Png, PNG_EXTENSION),
+            (FigureFormat::Jpeg, JPEG_EXTENSION),
+        ]
+        .iter()
+        .filter(|(format, _)| self.figures.values().any(|(_, im)| im.format() == *format))
+        .map(|(_, extension)| *extension)
+        .collect::<Vec<_>>()
+        .join("\n  ")
+    }
+
     pub fn parts(&self) -> impl Iterator<Item = (String, &[u8])> + '_ {
-        self.figures
-            .values()
-            .map(|(id, im)| (format!("word/media/book-figure-{id}.png"), im.png()))
+        self.figures.values().map(|(id, im)| {
+            (
+                format!("word/media/book-figure-{id}.{}", im.format().extension()),
+                im.bytes(),
+            )
+        })
     }
 
     pub fn relationships(&self) -> String {
         let mut xml = String::new();
-        for (i, _) in self.figures.values() {
+        for (i, image) in self.figures.values() {
+            let extension = image.format().extension();
             let _ = write!(
                 xml,
-                r#"<Relationship Id="rIdBookFigure{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/book-figure-{i}.png"/>"#
+                r#"<Relationship Id="rIdBookFigure{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/book-figure-{i}.{extension}"/>"#
             );
         }
         xml
