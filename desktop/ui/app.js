@@ -29,6 +29,7 @@ const state = {
   snapshotRequestEpoch: 0,
   editorTransferBusy: false,
   chapterEditor: null,
+  chapterDraftReview: null,
   chapterWritePending: false,
   chapterNavigationPending: false,
 };
@@ -781,14 +782,17 @@ function refreshChapterDraftControl() {
 }
 
 function clearChapterDraftDialog() {
+  state.chapterDraftReview = null;
   const dialog = $("chapter-drafts");
   if (dialog.open) dialog.close();
   $("chapter-draft-items").replaceChildren();
+  $("chapter-drafts-refresh-status").textContent = "";
+  $("refresh-keep-chapter-drafts").disabled = true;
 }
 
 $("editor-chapter-title").addEventListener("input", refreshChapterDraftControl);
 $("chapter-drafts").addEventListener("close", () => {
-  if (!$("chapter-drafts").open) $("chapter-draft-items").replaceChildren();
+  if (!$("chapter-drafts").open) clearChapterDraftDialog();
 });
 
 $("view-chapter-drafts").addEventListener("click", () => {
@@ -833,9 +837,101 @@ $("view-chapter-drafts").addEventListener("click", () => {
   $("chapter-drafts-title").textContent = `Unsaved edits in Chapter ${editor.chapter.chapter_index + 1}`;
   try {
     dialog.showModal();
+    state.chapterDraftReview = {editor, selection: captureProjectSelection()};
+    $("refresh-keep-chapter-drafts").disabled = !editor.chapter.generation || !editor.projectId;
   } catch {
-    items.replaceChildren();
+    clearChapterDraftDialog();
     showNotice("Draft review could not open. Copy your edits directly from the chapter.", "warning");
+  }
+});
+
+function sameChapterDraftBasis(old, latest) {
+  const keys = ["generation", "chapter_id", "source_fingerprint", "context_fingerprint",
+    "translation_plan_fingerprint"];
+  return latest?.chapter_index === old.chapter_index && keys.every(
+    key => typeof old[key] === "string" && old[key].length > 0 && latest[key] === old[key]);
+}
+
+function sameDraftParagraphBaseline(row, paragraph) {
+  return row.paragraph.translated === paragraph.translated
+    && Boolean(row.paragraph.publication_split) === Boolean(paragraph.publication_split)
+    && row.revisionCount === paragraph.revisions.length;
+}
+
+$("refresh-keep-chapter-drafts").addEventListener("click", async () => {
+  const review = state.chapterDraftReview;
+  const button = $("refresh-keep-chapter-drafts");
+  const status = $("chapter-drafts-refresh-status");
+  const current = () => state.chapterDraftReview === review && $("chapter-drafts").open
+    && review?.selection?.current() && currentChapterEditor(review.editor)
+    && state.snapshot?.project_id === review.editor.projectId;
+  if (button.disabled || !current() || state.chapterWritePending || state.chapterNavigationPending
+      || state.editorTransferBusy) return;
+  const editor = review.editor;
+  button.disabled = true;
+  status.textContent = "Reading the saved local chapter…";
+  try {
+    const latest = await invoke("get_translated_chapter", {
+      projectRoot: editor.projectRoot, chapterIndex: editor.chapter.chapter_index,
+    });
+    if (!current()) return;
+    if (state.chapterWritePending || state.chapterNavigationPending || state.editorTransferBusy) {
+      status.textContent = "Another chapter operation is in progress. Your drafts are still here.";
+      return;
+    }
+    if (!sameChapterDraftBasis(editor.chapter, latest)
+        || !Array.isArray(latest.paragraphs) || latest.paragraphs.length !== editor.rows.length
+        || latest.paragraphs.some((p, index) => !p?.paragraph_id
+          || p.paragraph_id !== editor.rows[index].paragraph.paragraph_id
+          || typeof p.translated !== "string" || !Array.isArray(p.revisions))
+        || new Set(latest.paragraphs.map(p => p.paragraph_id)).size !== editor.rows.length) {
+      status.textContent = "The source, translation run, or paragraph identities changed. Drafts were not moved. Copy what you need before reloading.";
+      return;
+    }
+    const savedTitle = latest.translated_title ?? latest.title;
+    const savedTitleCount = latest.title_revisions?.length || 0;
+    const title = $("editor-chapter-title").value;
+    const titleDirty = title !== editor.savedTitle;
+    const titleChanged = savedTitle !== editor.savedTitle || savedTitleCount !== editor.titleRevisionCount;
+    const drafts = [];
+    const overlaps = [];
+    if (titleDirty && titleChanged) overlaps.push("chapter title");
+    let anySavedChange = titleChanged;
+    editor.rows.forEach((row, index) => {
+      const changed = !sameDraftParagraphBaseline(row, latest.paragraphs[index]);
+      anySavedChange ||= changed;
+      if (!isChapterRowDirty(row)) return;
+      if (changed) overlaps.push(`paragraph ${index + 1}`);
+      drafts.push({index, text: row.textarea.value, split: pendingPublicationSplit(row)});
+    });
+    if (overlaps.length) {
+      const first = overlaps.slice(0, 5).join(", ");
+      const more = overlaps.length > 5 ? ` and ${overlaps.length - 5} more` : "";
+      status.textContent = `The saved version also changed: ${first}${more}. Nothing was reloaded or saved. Copy your drafts before reloading.`;
+      return;
+    }
+    if (!titleDirty && !drafts.length) return;
+    // The verified snapshot is new, but the carried fields have the same optimistic basis.
+    // A later concurrent write is still rejected by the normal Rust save command.
+    renderChapter(latest, null, editor.projectRoot);
+    const refreshed = state.chapterEditor;
+    if (titleDirty) $("editor-chapter-title").value = title;
+    for (const draft of drafts) {
+      const row = refreshed.rows[draft.index];
+      row.textarea.value = draft.text;
+      if (draft.split !== undefined) row.layoutCheckbox.checked = draft.split;
+    }
+    refreshChapterSaveControls();
+    if (anySavedChange) {
+      markPublicationOlder(editor.projectRoot);
+      invalidatePilotUi("The saved chapter changed. Refresh pilot review before inspecting it again.");
+    }
+    $("editor-chapter-title").focus();
+    showNotice("Saved chapter refreshed. Your non-overlapping edits are still drafts; nothing was saved.", "info");
+  } catch (error) {
+    if (current()) status.textContent = "The saved chapter could not be refreshed. Your drafts are still here. " + errorMessage(error);
+  } finally {
+    if (current()) button.disabled = false;
   }
 });
 
