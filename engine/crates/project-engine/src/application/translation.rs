@@ -2014,6 +2014,10 @@ fn export_publication(
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
         stale: false,
+        epub_footnotes_as_text: normalized == "docx"
+            && manuscript
+                .translation_units()
+                .any(|unit| unit.source.epub_footnote),
     };
 
     let mut manifest = super::project::load_manifest(layout)?;

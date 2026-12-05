@@ -292,6 +292,9 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
                         (_, false) => "generated from current saved text; bytes not checked",
                     }
                 );
+                if export.epub_footnotes_as_text {
+                    println!("  warning: EPUB footnotes are plain text in this Word copy");
+                }
             }
             if snapshot.exports.is_empty() {
                 println!("Export:  not created");
@@ -978,6 +981,9 @@ fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
             .join(&record.relative_path)
             .display()
     );
+    if record.epub_footnotes_as_text {
+        eprintln!("warning: footnotes are plain text in this Word copy; export EPUB to keep notes and their links");
+    }
     Ok(())
 }
 

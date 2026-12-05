@@ -177,6 +177,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
                 ids("sub"),
                 break_ids,
                 block.kind == BookForgeBlockKind::Quote,
+                block.kind == BookForgeBlockKind::Footnote,
             ));
         }
 
@@ -187,7 +188,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         let mut paragraph_index = 0usize;
         let has_explicit_heading = section_blocks
             .first()
-            .is_some_and(|(kind, _, _, _, _, _, _, _, _)| matches!(kind, BlockKind::Heading(_)));
+            .is_some_and(|(kind, _, _, _, _, _, _, _, _, _)| matches!(kind, BlockKind::Heading(_)));
         if !has_explicit_heading {
             let section_title = section
                 .title
@@ -211,8 +212,18 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             });
         }
 
-        for (kind, text, block_id, strong_ids, em_ids, sup_ids, sub_ids, break_ids, quote) in
-            section_blocks
+        for (
+            kind,
+            text,
+            block_id,
+            strong_ids,
+            em_ids,
+            sup_ids,
+            sub_ids,
+            break_ids,
+            quote,
+            footnote,
+        ) in section_blocks
         {
             paragraph_index += 1;
             let mut source = root.clone();
@@ -225,6 +236,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source.epub_sub_marker_ids = sub_ids;
             source.epub_break_marker_ids = break_ids;
             source.publication_quote = quote && kind == BlockKind::Paragraph;
+            source.epub_footnote = footnote;
             parsed_blocks.push(ParsedBlock { kind, text, source });
         }
     }

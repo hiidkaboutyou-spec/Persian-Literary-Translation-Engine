@@ -145,6 +145,11 @@ source-aware EPUB keeps its original heading and anchor. The saved title's
 identity and marker tree do not change; an edit that drops or invents a marker
 is rejected instead of flattening the heading.
 
+For known EPUB footnotes, the Word export currently keeps the note text but
+does not create native Word footnotes. The project and CLI identify affected
+Word copies; use the source-aware EPUB export to retain the note links and
+destinations. Ordinary superscript text is not treated as a note.
+
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates
 `exports/manuscript-with-contents.docx` without replacing the plain DOCX.
