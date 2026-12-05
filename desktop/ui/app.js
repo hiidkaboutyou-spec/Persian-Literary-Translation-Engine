@@ -1545,7 +1545,8 @@ $("export-project").addEventListener("click", async () => {
       "word-contents": "DOCX with contents exported.",
       "epub-vazirmatn": "EPUB with Vazirmatn font exported.",
     };
-    showNotice(editionNotice[format] ?? record.format.toUpperCase() + " export completed.");
+    const complete = editionNotice[format] ?? record.format.toUpperCase() + " export completed.";
+    showNotice(record.default_path ? complete + " Earlier files were kept." : complete);
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {

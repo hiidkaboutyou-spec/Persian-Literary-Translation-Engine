@@ -14,6 +14,7 @@ mod offline_editor_html;
 pub mod pilot_audit;
 pub mod pilot_review;
 pub mod project;
+mod publication_file;
 pub mod publication_metadata;
 pub mod review;
 pub mod service;

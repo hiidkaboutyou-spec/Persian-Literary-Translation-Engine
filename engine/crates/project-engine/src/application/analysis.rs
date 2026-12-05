@@ -11,7 +11,10 @@ use super::models::{
     content_fingerprint, AdvancedRecord, AnalysisRecord, ProjectEvent, ProjectEventSink,
 };
 use super::project::{atomic_write_bytes, emit_and_history, ProjectLayout};
-use super::review::{load_canon, load_ledger, new_ledger, save_ledger};
+use super::review::{
+    archive_ledger, load_canon, load_ledger, load_saved_ledger, new_ledger,
+    review_basis_is_current, save_ledger,
+};
 use advanced_literary_analysis::{
     AdvancedAnalysisConfig, AdvancedAnalysisResult, CanonContext, MockAnalysisProvider,
     OpenAIAnalysisProvider, ADVANCED_ANALYSIS_SCHEMA_VERSION,
@@ -136,7 +139,11 @@ pub fn analyze_book(
         )
         .map_err(|error| ApplicationError::AnalysisFailed(error.to_string()))?;
 
-    // Persist the deterministic artifact.
+    let mut ledger = review_ledger_for_analysis(layout, &manifest, &intelligence)?;
+    let reconciliation = ledger
+        .reconcile(&intelligence, Utc::now())
+        .map_err(|error| ApplicationError::AnalysisFailed(error.to_string()))?;
+    // Check/reconcile the active or archived basis before replacing artifacts.
     let bytes = serde_json::to_vec_pretty(&intelligence).map_err(|error| {
         ApplicationError::PersistenceFailure(format!(
             "failed to serialize deterministic analysis: {error}"
@@ -146,16 +153,6 @@ pub fn analyze_book(
         &layout.intelligence_dir.join(DETERMINISTIC_ARTIFACT),
         &bytes,
     )?;
-
-    // Reconcile into the review ledger (create on first run).
-    let mut ledger = if layout.review_file.exists() {
-        load_ledger(layout)?
-    } else {
-        new_ledger(&intelligence)
-    };
-    let reconciliation = ledger
-        .reconcile(&intelligence, Utc::now())
-        .map_err(|error| ApplicationError::AnalysisFailed(error.to_string()))?;
     save_ledger(layout, &ledger)?;
 
     let record = AnalysisRecord {
@@ -187,6 +184,58 @@ pub fn analyze_book(
         },
     );
     Ok((intelligence, record))
+}
+
+/// Reconcile the same manuscript as before. A verified source generation with
+/// a different identity needs independent review, not transferred approval.
+fn review_ledger_for_analysis(
+    layout: &ProjectLayout,
+    manifest: &super::models::ProjectFile,
+    current: &ManuscriptIntelligence,
+) -> Result<human_review_workflow::ReviewLedger, ApplicationError> {
+    if !layout.review_file.exists() {
+        return Ok(new_ledger(current));
+    }
+    let saved = load_saved_ledger(layout)?;
+    if saved.manuscript_id == current.manuscript_id {
+        return Ok(saved);
+    }
+    let Some(prior) = manifest
+        .analysis
+        .as_ref()
+        .filter(|_| !review_basis_is_current(manifest))
+    else {
+        return Err(ApplicationError::AnalysisFailed(
+            "The review ledger is tied to a different manuscript, without a recorded source change.".into(),
+        ));
+    };
+    let prior_path = layout.intelligence_dir.join(DETERMINISTIC_ARTIFACT);
+    let prior_bytes = match std::fs::read(&prior_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let matching_analysis = prior_bytes.as_deref().and_then(|bytes| {
+        let artifact: ManuscriptIntelligence = serde_json::from_slice(bytes).ok()?;
+        (artifact.manuscript_id == saved.manuscript_id
+            && artifact.schema_version == prior.schema_version
+            && artifact.manuscript_title == saved.manuscript_title)
+            .then_some((bytes, artifact))
+    });
+    let verified = match &prior.manuscript_id {
+        Some(id) => *id == saved.manuscript_id,
+        None => matching_analysis.as_ref().is_some_and(|(_, artifact)| {
+            artifact.manuscript_id
+                == legacy_document_identity(&artifact.source.path, &artifact.manuscript_title)
+        }),
+    };
+    if !verified {
+        return Err(ApplicationError::AnalysisFailed(
+            "The stored earlier review could not be tied to the previous analyzed manuscript. Existing decisions were left untouched.".into(),
+        ));
+    }
+    archive_ledger(layout, &saved, matching_analysis.map(|(bytes, _)| bytes))?;
+    Ok(new_ledger(current))
 }
 
 /// Load the persisted deterministic artifact (used to skip re-analysis during
