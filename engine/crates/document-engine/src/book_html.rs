@@ -348,6 +348,13 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     escape(&mut html, &book.title);
     html.push_str("</title>\n<style>");
     html.push_str(STYLE);
+    if book.has_quotes() {
+        html.push_str(concat!(
+            "blockquote[data-block-id] { margin-block: 0.9em; margin-inline: 1.1em; ",
+            "padding-inline-start: .65em; border-inline-start: 1px solid currentColor; }\n",
+            "blockquote[data-block-id] > p { margin: 0; text-indent: 0; widows: 3; orphans: 3; }\n",
+        ));
+    }
     if chapter_navigation {
         html.push_str(CHAPTERS_STYLE);
     }
@@ -404,7 +411,10 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
                 };
                 (tag, heading.runs.as_slice())
             }
-            BookBlock::Paragraph(paragraph) => ("p", paragraph.runs.as_slice()),
+            BookBlock::Paragraph(paragraph) => (
+                if paragraph.quote { "blockquote" } else { "p" },
+                paragraph.runs.as_slice(),
+            ),
             BookBlock::SceneBreak(scene) => {
                 scene_pair_open = print_book
                     && scene.marker.as_deref().is_none_or(short_scene_marker)
@@ -439,8 +449,14 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             }
         }
         html.push('>');
+        if tag == "blockquote" {
+            html.push_str("<p>");
+        }
         for run in runs {
             append_run(&mut html, run);
+        }
+        if tag == "blockquote" {
+            html.push_str("</p>");
         }
         html.push_str("</");
         html.push_str(tag);
@@ -628,6 +644,7 @@ mod tests {
     fn print_keeps_protected_isbn_together_with_a_width_limit() {
         let mut book = BookIr::new("novel", "شهر و باغ");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![
                 InlineRun::persian("شناسهٔ کتاب "),
@@ -647,6 +664,7 @@ mod tests {
     fn print_profiles_change_only_styles_and_keep_content_offline() {
         let mut book = BookIr::new("novel", "باغ روشن");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![
                 InlineRun::persian("او می‌رود به "),
@@ -682,6 +700,7 @@ mod tests {
 
         let mut book = BookIr::new("novel", "شهر و باغ");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![
                 InlineRun::persian("می‌رود به "),
@@ -850,6 +869,7 @@ mod tests {
     fn larger_print_text_changes_only_the_prose_for_each_existing_trim() {
         let mut book = BookIr::new("novel", "شهر و باغ");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![InlineRun::persian("می‌رود.")],
         }));
@@ -888,6 +908,7 @@ mod tests {
     fn first_line_indent_is_opt_in_print_only_and_requires_paper() {
         let mut book = BookIr::new("novel", "شهر و باغ");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![InlineRun::persian("می‌رود.")],
         }));
@@ -941,6 +962,7 @@ mod tests {
         };
         let para = |id: &str, lines: &[&str]| {
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: id.into(),
                 runs: lines.iter().map(|line| InlineRun::persian(*line)).collect(),
             })
@@ -1015,6 +1037,7 @@ mod tests {
                 runs: vec![InlineRun::persian("فصل اول")],
             }),
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "paragraph-a".into(),
                 runs: vec![
                     InlineRun::persian("او به "),
@@ -1087,6 +1110,7 @@ mod tests {
         let mut run = InlineRun::persian("«نشان» <tag> & 'متن'");
         run.lang = Some("fa\" & demo".into());
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p\"<>".into(),
             runs: vec![run],
         }));

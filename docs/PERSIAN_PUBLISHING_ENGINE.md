@@ -224,6 +224,13 @@ quality pass. Marker or
 provenance conflicts still block export instead of showing an
 apparently successful result.
 
+Verified EPUB block quotations and known Word Quote, Intense Quote, and
+Book Quotation paragraph styles keep their quotation role when rendered
+from the saved text. Local preview and authored Book IR EPUB use semantic
+blockquote markup; Word uses a native, editable RTL quotation style with
+side indents. Re-importing Word keeps that role. Ordinary dialogue or quote
+punctuation is not promoted, and source EPUB keeps its original structure.
+
 ### PDF
 
 PDF is a publication/final-render format, not a reliable rich-editing source format. The product must therefore make PDF **regenerable from the editable web project**, with immediate preview after edits. We should not misrepresent arbitrary PDF reverse-editing as lossless.

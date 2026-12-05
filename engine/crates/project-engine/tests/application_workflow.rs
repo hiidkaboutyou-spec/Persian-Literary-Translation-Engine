@@ -383,6 +383,7 @@ fn application_word_subheading_edit_keeps_structure_in_preview_and_reimport() {
             runs: vec![InlineRun::persian("The First Chapter")],
         }),
         BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p1".into(),
             runs: vec![InlineRun::persian("Mina walked through the garden.")],
         }),
@@ -396,6 +397,7 @@ fn application_word_subheading_edit_keeps_structure_in_preview_and_reimport() {
             runs: vec![InlineRun::persian("The Second Scene")],
         }),
         BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p2".into(),
             runs: vec![InlineRun::persian("Mina wrote to editor@example.org.")],
         }),
@@ -3314,5 +3316,81 @@ fn epub_source_scripts_follow_edited_prose_in_word_and_html_without_changing_pro
     let saved = service.get_translated_chapter(&reopened, 0).unwrap();
     assert_eq!(saved.paragraphs[0].paragraph_id, id);
     assert_eq!(saved.paragraphs[0].translated, EDITED);
+    assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
+}
+
+#[test]
+fn epub_explicit_quote_survives_saved_persian_prose_in_preview_and_word() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-quote-edit.epub");
+    const EDITED: &str = "<m1><m2>باغِ پناه‌گرفته</m2> به یاد می‌آورد.</m1>";
+    const VISIBLE: &str = "باغِ پناه‌گرفته به یاد می‌آورد.";
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("quote.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&epub, SOURCE).unwrap();
+    let imported = document_engine::ingest_file(&epub).unwrap();
+    let quote = imported
+        .translation_units()
+        .find(|p| p.original_text.contains("sheltered"))
+        .unwrap();
+    assert!(quote.source.publication_quote, "{quote:?}");
+    assert!(
+        !imported
+            .translation_units()
+            .next()
+            .unwrap()
+            .source
+            .publication_quote
+    );
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Quote", None, &mut sink).unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let id = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("sheltered"))
+        .unwrap()
+        .paragraph_id
+        .clone();
+    service
+        .apply_manual_translation_edit(&project, 0, &id, EDITED, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(preview.matches("<blockquote ").count(), 1);
+    assert!(preview.contains(&format!("<blockquote data-block-id=\"{id}\"><p>")));
+    assert!(preview.contains("<em>باغِ پناه‌گرفته</em>"));
+    let word = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let word_path = reopened.layout.export_dir.join(word.relative_path);
+    let reopened_word = document_engine::ingest_file(word_path).unwrap();
+    let recovered = reopened_word
+        .translation_units()
+        .find(|p| p.original_text == VISIBLE)
+        .unwrap();
+    assert!(recovered.source.publication_quote);
+    assert_eq!(
+        reopened_word
+            .translation_units()
+            .filter(|p| p.source.publication_quote)
+            .count(),
+        1
+    );
+    let edition = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let rebuilt =
+        document_engine::ingest_file(reopened.layout.export_dir.join(edition.relative_path))
+            .unwrap();
+    let recovered = rebuilt
+        .translation_units()
+        .find(|p| p.original_text.contains("پناه‌گرفته"))
+        .unwrap();
+    assert!(recovered.source.publication_quote);
     assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
 }

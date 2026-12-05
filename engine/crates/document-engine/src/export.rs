@@ -22,6 +22,7 @@ enum WordLayout<'a> {
         navigation: &'a DocxNavigation<'a>,
         with_contents: bool,
         with_cover_credit: bool,
+        has_quotes: bool,
     },
 }
 
@@ -102,6 +103,7 @@ fn export_canonical_book(
             navigation: &navigation,
             with_contents,
             with_cover_credit: cover_credit.is_some(),
+            has_quotes: book.has_quotes(),
         },
     )
 }
@@ -128,12 +130,13 @@ fn write_docx_package(
             navigation,
             with_contents,
             with_cover_credit,
+            has_quotes,
         } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents, with_cover_credit)),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents, with_cover_credit, has_quotes)),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
                 &format!(
@@ -280,7 +283,12 @@ fn styles_xml() -> &'static str {
 </w:styles>"#
 }
 
-fn book_styles_xml(has_links: bool, with_contents: bool, with_cover_credit: bool) -> String {
+fn book_styles_xml(
+    has_links: bool,
+    with_contents: bool,
+    with_cover_credit: bool,
+    has_quotes: bool,
+) -> String {
     // Word's heading levels are one-based; OOXML outline levels are zero-based.
     // Only top-level chapters have a page break. Nested headings stay in flow.
     let mut additional = String::new();
@@ -315,6 +323,15 @@ fn book_styles_xml(has_links: bool, with_contents: bool, with_cover_credit: bool
   </w:style>
 </w:styles>"#,
     );
+    if has_quotes {
+        additional = additional.replace(
+            "</w:styles>",
+            r#"<w:style w:type="paragraph" w:styleId="BookQuote">
+  <w:name w:val="Book Quotation"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>
+  <w:pPr><w:widowControl/><w:bidi/><w:spacing w:before="144" w:after="144"/><w:ind w:left="500" w:right="500" w:firstLine="0"/></w:pPr>
+</w:style></w:styles>"#,
+        );
+    }
     if has_links {
         additional = additional.replace(
             "</w:styles>",
@@ -417,7 +434,11 @@ fn book_ir_document_xml(
             BookBlock::Paragraph(paragraph) => {
                 body.push_str(&navigation_paragraph_xml(
                     &paragraph.runs,
-                    "Normal",
+                    if paragraph.quote {
+                        "BookQuote"
+                    } else {
+                        "Normal"
+                    },
                     None,
                     Some(navigation),
                 ));
@@ -751,6 +772,7 @@ mod tests {
             runs: vec![InlineRun::persian("فصل یک")],
         }));
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "paragraph-1".to_string(),
             runs: vec![
                 InlineRun::persian("می\u{200c}روم به "),
@@ -805,6 +827,7 @@ mod tests {
             end: rest.text.len() - 1,
         });
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p".into(),
             runs: vec![
                 line1,
@@ -814,6 +837,7 @@ mod tests {
             ],
         }));
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p2".into(),
             runs: vec![InlineRun::persian("بندِ مستقل.")],
         }));
@@ -864,10 +888,12 @@ mod tests {
                 runs: vec![InlineRun::persian("فصل یک")],
             }),
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "p".into(),
                 runs: vec![InlineRun::persian("اول.\nدوم.")],
             }),
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "real-credit-like-prose".into(),
                 runs: vec![InlineRun::persian(author)],
             }),
@@ -924,6 +950,7 @@ mod tests {
                     navigation: &navigation,
                     with_contents: false,
                     with_cover_credit: verified_profile,
+                    has_quotes: false,
                 },
             )
             .unwrap();
@@ -967,6 +994,7 @@ mod tests {
         let output = temp_docx();
         let mut book = BookIr::new("book", "نمونه");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p".into(),
             runs: vec![persian, InlineRun::persian(" "), url],
         }));
@@ -1019,6 +1047,7 @@ mod tests {
             runs: vec![InlineRun::persian("فصل")],
         }));
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p".into(),
             runs: vec![persian, url, InlineRun::persian(" می‌رود.")],
         }));
@@ -1063,6 +1092,7 @@ mod tests {
                 runs: vec![InlineRun::persian(title)],
             }));
             book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: format!("{id}-p"),
                 runs: vec![InlineRun::persian("این متن می‌رود.")],
             }));
@@ -1160,6 +1190,7 @@ mod tests {
         let mut book = BookIr::new("book-1", "نمونه");
         for _ in 0..2 {
             book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "duplicate".to_string(),
                 runs: vec![InlineRun::persian("متن")],
             }));

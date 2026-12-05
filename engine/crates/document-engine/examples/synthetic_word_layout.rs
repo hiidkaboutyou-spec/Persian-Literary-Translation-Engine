@@ -29,6 +29,7 @@ fn main() -> Result<(), String> {
             }));
         }
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: format!("{id}-text"),
             runs: vec![
                 InlineRun::persian("مینا به باغ می‌رود. نشانی "),

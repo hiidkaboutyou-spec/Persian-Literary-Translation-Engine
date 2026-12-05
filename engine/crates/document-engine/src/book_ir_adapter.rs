@@ -152,6 +152,7 @@ fn push_structured_scenes(
                     runs,
                 }),
                 _ => BookBlock::Paragraph(ParagraphBlock {
+                    quote: paragraph.source.publication_quote,
                     id: paragraph.id.clone(),
                     runs,
                 }),
@@ -207,6 +208,7 @@ fn push_legacy_content(book: &mut BookIr, chapter: &Chapter, language: Option<&s
         for text in paragraphs {
             paragraph_ordinal += 1;
             book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: format!("{}:paragraph:{}", chapter.id, paragraph_ordinal),
                 runs: protected_runs(&text, language),
             }));

@@ -33,6 +33,7 @@ fn canonical_word_links_and_bookmarks_are_bounded_stable_and_round_trip_as_text(
             runs: vec![InlineRun::persian("زیربخش")],
         }),
         BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p-1".into(),
             runs: vec![
                 InlineRun::persian("نشانی "),
@@ -133,6 +134,7 @@ fn optional_word_contents_has_live_field_internal_anchors_and_no_round_trip_poll
             runs: vec![InlineRun::persian(title)],
         }));
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: format!("{id}-p"),
             runs: vec![InlineRun::persian(format!("متن {title} ادامه می‌یابد."))],
         }));

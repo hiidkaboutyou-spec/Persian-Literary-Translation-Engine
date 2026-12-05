@@ -120,11 +120,14 @@ pub fn render_persian_book_epub_with_font(
         ),
         CompressionMethod::Deflated,
     )?;
-    let css = if embed_font {
+    let mut css = if embed_font {
         format!("{CSS}{EMBEDDED_CSS}")
     } else {
         CSS.into()
     };
+    if book.has_quotes() {
+        css.push_str("\nblockquote { margin-block: 1em; margin-inline: 1em; }\nblockquote > p { margin: 0; text-indent: 0; }\n");
+    }
     entry(&mut zip, "EPUB/book.css", &css, CompressionMethod::Deflated)?;
     if embed_font {
         entry(
@@ -204,7 +207,7 @@ pub fn render_persian_book_epub_with_font(
                     ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(h.level - 1)],
                     &h.runs,
                 ),
-                BookBlock::Paragraph(p) => ("p", &p.runs),
+                BookBlock::Paragraph(p) => (if p.quote { "blockquote" } else { "p" }, &p.runs),
                 BookBlock::SceneBreak(scene) => {
                     write!(
                         html,
@@ -218,9 +221,15 @@ pub fn render_persian_book_epub_with_font(
                 }
             };
             write!(html, r#"<{tag} id="{}">"#, anchor(block.id())).unwrap();
+            if tag == "blockquote" {
+                html.push_str("<p>");
+            }
             let mut previous_cr = false;
             for run in runs {
                 append_run(&mut html, run, &mut previous_cr);
+            }
+            if tag == "blockquote" {
+                html.push_str("</p>");
             }
             writeln!(html, "</{tag}>").unwrap();
         }
@@ -414,6 +423,7 @@ mod tests {
                 runs: vec![InlineRun::persian("فصل <یک>")],
             }),
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "original:publication-part-2".into(),
                 runs: vec![
                     InlineRun::persian("می‌رود.\nنشانی "),
@@ -481,6 +491,7 @@ mod tests {
                 runs: vec![InlineRun::persian("فصل")],
             }),
             BookBlock::Paragraph(ParagraphBlock {
+                quote: false,
                 id: "p".into(),
                 runs: vec![
                     InlineRun::persian("بند\r"),
@@ -522,6 +533,7 @@ mod tests {
     fn refuses_undefined_structure_instead_of_emitting_invalid_xml() {
         let mut book = BookIr::new("safe", "کتاب");
         book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
             id: "p".into(),
             runs: vec![InlineRun::persian("متن")],
         }));
@@ -541,5 +553,42 @@ mod tests {
         };
         heading.runs[0] = InlineRun::persian("فصل");
         assert!(render_persian_book_epub(&book, "<meta/>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+    use crate::{HeadingBlock, ParagraphBlock};
+    use std::io::Read;
+    use zip::ZipArchive;
+
+    #[test]
+    fn exact_quote_uses_a_semantic_wrapper_and_keeps_its_paragraph_anchor() {
+        let quote: ParagraphBlock = serde_json::from_str(r#"{"id":"q1","runs":[]}"#).unwrap();
+        assert!(!quote.quote);
+        let mut book = BookIr::new("safe", "نمونه");
+        book.blocks = vec![
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: "h1".into(),
+                level: 1,
+                runs: vec![InlineRun::persian("فصل")],
+            }),
+            BookBlock::Paragraph(ParagraphBlock {
+                id: quote.id,
+                runs: vec![InlineRun::persian("«نقلِ قول» و <متن>")],
+                quote: true,
+            }),
+        ];
+        let bytes = render_persian_book_epub(&book, "2026-12-05T00:00:00Z").unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut xhtml = String::new();
+        zip.by_name("EPUB/chapter-1.xhtml")
+            .unwrap()
+            .read_to_string(&mut xhtml)
+            .unwrap();
+        assert!(
+            xhtml.contains("<blockquote id=\"b-7131\"><p>«نقلِ قول» و &lt;متن&gt;</p></blockquote>")
+        );
     }
 }

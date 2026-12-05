@@ -126,6 +126,8 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         let mut source = base.clone();
         source.resource = Some("word/document.xml".into());
         source.paragraph = Some(index + 1);
+        source.publication_quote = kind == BlockKind::Paragraph
+            && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
         blocks.push(ParsedBlock { kind, text, source });
     }
     // A standard cover that repeats core metadata is not an extra chapter.
