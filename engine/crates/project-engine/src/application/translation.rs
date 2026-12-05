@@ -1976,9 +1976,68 @@ pub(super) fn render_book_preview_html_with_options(
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
-    document_engine::render_persian_book_html_with_options(&book, options).map_err(|error| {
-        ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
-    })
+    let figures = if options.print_profile.is_none() {
+        read_local_preview_figures(&manuscript, &manifest)?
+    } else {
+        Default::default()
+    };
+    document_engine::book_html::render_persian_book_html_with_figures(&book, options, &figures)
+        .map_err(|error| {
+            ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
+        })
+}
+
+fn read_local_preview_figures(
+    manuscript: &document_engine::Manuscript,
+    manifest: &super::models::ProjectFile,
+) -> Result<BTreeMap<String, document_engine::epub_figures::PublicationFigure>, ApplicationError> {
+    use document_engine::epub_figures::{
+        read_preview_figures, FigureCaption, MAX_PREVIEW_EPUB_BYTES,
+    };
+    use std::io::Read as _;
+    const MAX_SOURCE: u64 = MAX_PREVIEW_EPUB_BYTES as u64;
+    if manuscript.source.format != DocumentFormat::Epub {
+        return Ok(BTreeMap::new());
+    }
+    let captions = manuscript
+        .translation_units()
+        .filter_map(|unit| {
+            if unit.source.epub_caption_dom_path.is_empty() {
+                return None;
+            }
+            Some(FigureCaption {
+                id: &unit.id,
+                resource: unit.source.resource.as_deref()?,
+                dom_path: &unit.source.epub_caption_dom_path,
+                marked_source: &unit.original_text,
+            })
+        })
+        .take(256)
+        .collect::<Vec<_>>();
+    if captions.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let file = fs::File::open(&manuscript.source.path)?;
+    if file.metadata()?.len() > MAX_SOURCE {
+        return Ok(BTreeMap::new());
+    }
+    let mut snapshot = Vec::new();
+    file.take(MAX_SOURCE + 1).read_to_end(&mut snapshot)?;
+    if snapshot.len() as u64 > MAX_SOURCE {
+        return Ok(BTreeMap::new());
+    }
+    // Parse the same bytes whose fingerprint was verified, not a second
+    // path lookup. Companion assets are never loaded outside this EPUB.
+    let expected = manifest
+        .source
+        .as_ref()
+        .map(|record| record.fingerprint.as_str());
+    if expected != Some(content_fingerprint(&snapshot).as_str()) {
+        return Err(ApplicationError::ExportUnavailable(
+            "the stored EPUB no longer matches the imported copy; restore its original copy or reimport before publishing".into(),
+        ));
+    }
+    Ok(read_preview_figures(&snapshot, &captions))
 }
 
 pub fn export_translation_as(

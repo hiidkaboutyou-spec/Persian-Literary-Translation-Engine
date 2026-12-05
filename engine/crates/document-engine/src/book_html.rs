@@ -297,7 +297,24 @@ pub fn render_persian_book_html_with_chapter_layout(
     )
 }
 
+/// Render optional source-verified local PNG figures in reading previews.
+pub fn render_persian_book_html_with_figures(
+    book: &BookIr,
+    options: BookHtmlOptions,
+    figures: &BTreeMap<String, crate::epub_figures::PublicationFigure>,
+) -> Result<String, BookIrError> {
+    render_html_with_figures(book, options, figures)
+}
+
 fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIrError> {
+    render_html_with_figures(book, options, &BTreeMap::new())
+}
+
+fn render_html_with_figures(
+    book: &BookIr,
+    options: BookHtmlOptions,
+    figures: &BTreeMap<String, crate::epub_figures::PublicationFigure>,
+) -> Result<String, BookIrError> {
     book.validate()?;
     let profile = options.print_profile;
     let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
@@ -349,6 +366,12 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             note_bodies.insert(&note.target_block_id, note);
         }
     }
+    let has_figures = profile.is_none()
+        && book.blocks.iter().any(|block| {
+            matches!(block, BookBlock::Paragraph(p) if !p.quote)
+                && !note_bodies.contains_key(block.id())
+                && figures.contains_key(block.id())
+        });
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
@@ -356,6 +379,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     html.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';");
     if options.font_profile == BookFontProfile::Vazirmatn {
         html.push_str(" font-src data:;");
+    }
+    if has_figures {
+        html.push_str(" img-src data:;");
     }
     html.push_str(" base-uri 'none'; form-action 'none'\">\n");
     html.push_str("<title>");
@@ -375,6 +401,13 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             ".book-footnote p { margin: 0; text-indent: 0; }\n",
             ".book-footnote:target, .book-noteref:target { outline: 2px solid currentColor; outline-offset: 3px; }\n",
             ".book-note-return { margin-inline-start: .5em; }\n",
+        ));
+    }
+    if has_figures {
+        html.push_str(concat!(
+            ".book-figure { margin: 1.4em auto; text-align: center; }\n",
+            ".book-figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }\n",
+            ".book-figure figcaption { margin-top: .5em; overflow-wrap: anywhere; }\n",
         ));
     }
     if chapter_navigation {
@@ -423,6 +456,14 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     let mut scene_pair_open = false;
     for (index, block) in book.blocks.iter().enumerate() {
         let note = note_bodies.get(block.id()).copied();
+        let figure = if has_figures
+            && note.is_none()
+            && matches!(block, BookBlock::Paragraph(p) if !p.quote)
+        {
+            figures.get(block.id())
+        } else {
+            None
+        };
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
@@ -439,6 +480,8 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
                     "aside"
                 } else if paragraph.quote {
                     "blockquote"
+                } else if figure.is_some() {
+                    "figcaption"
                 } else {
                     "p"
                 },
@@ -465,6 +508,16 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
                 continue;
             }
         };
+        if let Some(figure) = figure {
+            let (width, height) = figure.dimensions();
+            html.push_str("<figure class=\"book-figure\"><img");
+            attribute(&mut html, "alt", figure.alt());
+            attribute(&mut html, "width", &width.to_string());
+            attribute(&mut html, "height", &height.to_string());
+            html.push_str(" src=\"data:image/png;base64,");
+            STANDARD.encode_string(figure.png(), &mut html);
+            html.push_str("\">");
+        }
         html.push('<');
         html.push_str(tag);
         attribute(&mut html, "data-block-id", block.id());
@@ -512,7 +565,11 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         }
         html.push_str("</");
         html.push_str(tag);
-        html.push_str(">\n");
+        html.push('>');
+        if figure.is_some() {
+            html.push_str("</figure>");
+        }
+        html.push('\n');
         if scene_pair_open {
             html.push_str("</div>\n");
             scene_pair_open = false;

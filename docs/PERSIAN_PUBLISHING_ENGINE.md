@@ -225,6 +225,13 @@ preview and DOCX: a blank line does not create an extra source paragraph.
 Image and other empty anchor markers do not become line breaks. Existing
 projects read these roles from the original EPUB at publication without
 rewriting saved edits, identity, or the source package.
+The local reading preview shows a source-verified figure when an EPUB contains
+one supported local PNG followed by its typed caption. The original image,
+dimensions and alternate text travel inside the saved local HTML, and the
+caption uses the saved translation and formatting at the same paragraph.
+The file does not request external images. Unverified figures keep their text
+caption without guessing an asset. This reading feature does not change A5/B5
+print proofs, Word output, or source-aware EPUB export.
 Move an independent marker pair with its words when Persian syntax requires
 it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or
