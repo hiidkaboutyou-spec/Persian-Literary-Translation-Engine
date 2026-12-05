@@ -61,8 +61,11 @@ and CLI status show the most recent export first, and label each earlier
 Word or EPUB variant as current, previous, or missing. A project created by
 an older version starts with its single known export record; existing but
 untracked files are not treated as current.
-Re-importing a source resets the optional overrides; imported EPUB packages
-keep their source metadata. The CLI equivalent is `project
+Re-importing a source resets the optional overrides. For an imported EPUB,
+the preview and Word editions use the source package's complete title and
+first credited creator, including escaped characters, instead of the local
+workspace label. This does not rewrite package metadata or change the book's
+import identity or saved translation. The CLI equivalent is `project
 publication-metadata <dir> --title <text> --author <text>`.
 
 ### Target paragraph layout

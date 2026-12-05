@@ -2065,12 +2065,23 @@ fn load_translated_book_ir_for_publication(
         .publication_metadata
         .as_ref()
         .filter(|_| manuscript.source.format != DocumentFormat::Epub);
-    let title = metadata
-        .and_then(|m| m.title.as_deref())
-        .unwrap_or(&manifest.name);
+    let (source_title, source_author) = if manuscript.source.format == DocumentFormat::Epub {
+        document_engine::epub::publication_credit(Path::new(&manuscript.source.path))
+    } else {
+        (None, None)
+    };
+    let title = if manuscript.source.format == DocumentFormat::Epub {
+        // Presentation matches the complete original package credit without
+        // changing parser identity or moving existing translation checkpoints.
+        source_title.as_deref().unwrap_or(&manuscript.book.title)
+    } else {
+        metadata
+            .and_then(|m| m.title.as_deref())
+            .unwrap_or(&manifest.name)
+    };
     let mut translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
-    if let Some(author) = metadata.and_then(|m| m.author.as_ref()) {
-        translated.manuscript.book.author = Some(author.clone());
+    if let Some(author) = source_author.or_else(|| metadata.and_then(|m| m.author.clone())) {
+        translated.manuscript.book.author = Some(author);
     }
     latest_revision = latest_revision.max(metadata.map(|m| m.edited_at));
     document_engine::manuscript_to_book_ir_with_inline_spans(
