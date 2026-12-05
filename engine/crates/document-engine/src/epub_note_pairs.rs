@@ -1,4 +1,4 @@
-//! Cross-check candidate same-document note links against the pinned EPUB IR.
+//! Cross-check candidate EPUB note links against the pinned EPUB IR.
 //! Unsupported XHTML remains importable without acquiring inferred note roles.
 use bookforge_core::ir::{Block, BlockKind};
 use quick_xml::{events::Event, name::ResolveResult, NsReader};
@@ -12,6 +12,9 @@ struct Node {
     name: String,
     start: bool,
     note: bool,
+    endnotes_group: bool,
+    ordered_start: Option<u32>,
+    list_item_override: bool,
     noteref: bool,
     backlink: bool,
     hidden: bool,
@@ -125,6 +128,7 @@ pub(crate) fn find_pairs(xhtml: &str, member: &str, blocks: &[&Block]) -> Option
                         marker_id: marker.id.clone(),
                         target_block_id: target.to_string(),
                         target_resource: None,
+                        endnote: false,
                         label: label.to_owned(),
                     },
                 );
@@ -223,9 +227,44 @@ impl<'a> NoteIndex<'a> {
     }
 }
 
-/// Pair one explicit numeric noteref with one typed footnote in another
-/// document, only if a verified backlink returns to that exact source anchor.
-/// Same-document notes still use their original independently bounded path.
+/// Number only ordinary ordered-list items under dual-typed EPUB endnotes.
+fn ordered_endnote_labels(nodes: &[Node]) -> BTreeMap<usize, u32> {
+    let mut labels = BTreeMap::new();
+    for list in nodes {
+        let Some(start) = list.ordered_start else {
+            continue;
+        };
+        let group = &nodes[list.parent];
+        if !group.endnotes_group
+            || list.hidden
+            || list.children.len() > 512
+            || group
+                .children
+                .iter()
+                .filter(|&&ix| nodes[ix].name == "ol")
+                .take(2)
+                .count()
+                != 1
+            || list.children.iter().any(|&ix| {
+                let item = &nodes[ix];
+                item.name != "li" || item.hidden || !item.start || item.list_item_override
+            })
+        {
+            continue;
+        }
+        let count = u32::try_from(list.children.len()).unwrap_or_default();
+        if count == 0 || start + count - 1 > 9_999 {
+            continue;
+        }
+        labels.extend(list.children.iter().copied().zip(start..));
+    }
+    labels
+}
+
+/// Pair one explicit numeric noteref with a typed note in another document,
+/// only when a verified backlink returns to the exact source anchor. Endnotes
+/// in a conventional ordered list must also agree with their source ordinal.
+/// Same-document footnotes keep their independent bounded path.
 pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePairs> {
     if documents.len() < 2 || documents.len() > MAX_CROSS_NOTE_MEMBERS {
         return None;
@@ -262,26 +301,48 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
 
     let mut targets = BTreeMap::new();
     for doc in indexed.values() {
+        let endnote_labels = ordered_endnote_labels(&doc.nodes);
         for block in doc
             .document
             .blocks
             .iter()
-            .filter(|b| b.kind == BlockKind::Footnote)
+            .filter(|b| matches!(b.kind, BlockKind::Footnote | BlockKind::ListItem))
         {
             let Some(ix) = from_dom_path(&doc.nodes, &block.dom_path.0) else {
                 continue;
             };
             let node = &doc.nodes[ix];
-            let Some(id) = doc.unique_id(node, ix).filter(|_| node.note) else {
+            let endnote_label = match block.kind {
+                BlockKind::Footnote if node.note => None,
+                BlockKind::ListItem => {
+                    let Some(&label) = endnote_labels.get(&ix) else {
+                        continue;
+                    };
+                    Some(label.to_string())
+                }
+                _ => continue,
+            };
+            let Some(id) = doc.unique_id(node, ix).filter(|_| !node.hidden) else {
                 continue;
             };
             let Some(mark_nodes) = marks_match(&doc.nodes, ix, block) else {
                 continue;
             };
+            // Only a single flat text note is supported at this stage.
+            if endnote_label.is_some()
+                && mark_nodes.iter().any(|&j| {
+                    !matches!(
+                        doc.nodes[j].name.as_str(),
+                        "a" | "em" | "strong" | "i" | "b" | "sup" | "sub" | "span" | "br"
+                    )
+                })
+            {
+                continue;
+            }
             let mut backlinks = mark_nodes
                 .into_iter()
                 .map(|j| &doc.nodes[j])
-                .filter(|n| n.backlink && !n.noteref);
+                .filter(|n| n.backlink && !n.noteref && !n.hidden);
             let Some(back) = backlinks.next().and_then(|n| n.href.as_deref()) else {
                 continue;
             };
@@ -294,7 +355,7 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
             if targets
                 .insert(
                     (doc.document.member.to_owned(), id.to_owned()),
-                    (block.id.0.as_str(), destination),
+                    (block.id.0.as_str(), destination, endnote_label),
                 )
                 .is_some()
             {
@@ -347,7 +408,7 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                 else {
                     continue;
                 };
-                let Some(&(body, ref reciprocal)) = targets.get(&target) else {
+                let Some((body, reciprocal, endnote_label)) = targets.get(&target) else {
                     continue;
                 };
                 if incoming.get(&target) != Some(&1)
@@ -359,7 +420,11 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                 let Some(label) = node.label.as_deref().filter(|v| valid_label(v)) else {
                     continue;
                 };
-                if ir_marker_label(block, &marker.id).as_deref() != Some(label) {
+                if endnote_label
+                    .as_deref()
+                    .is_some_and(|number| number != label)
+                    || ir_marker_label(block, &marker.id).as_deref() != Some(label)
+                {
                     continue;
                 }
                 if !bound_nodes.insert((doc.document.member, j)) {
@@ -368,8 +433,9 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                 pairs.entry(block.id.0.clone()).or_default().push(
                     crate::models::EpubNoteReference {
                         marker_id: marker.id.clone(),
-                        target_block_id: body.to_owned(),
+                        target_block_id: (*body).to_owned(),
                         target_resource: Some(target.0),
+                        endnote: endnote_label.is_some(),
                         label: label.to_owned(),
                     },
                 );
@@ -465,6 +531,9 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         name: String::new(),
         start: true,
         note: false,
+        endnotes_group: false,
+        ordered_start: None,
+        list_item_override: false,
         noteref: false,
         backlink: false,
         hidden: false,
@@ -521,6 +590,10 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
             return None;
         }
         let mut roles = None;
+        let mut aria_endnotes = false;
+        let mut ordered_start = (name == "ol").then_some(1);
+        let mut list_unsupported = false;
+        let mut list_item_override = false;
         let mut id = None;
         let mut href = None;
         let mut hidden = nodes[parent].hidden;
@@ -550,6 +623,29 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
                         .ok()?
                         .eq_ignore_ascii_case("true");
                 }
+                (ResolveResult::Unbound, b"role") if name == "section" => {
+                    aria_endnotes = attr
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?
+                        .trim()
+                        == "doc-endnotes";
+                }
+                (ResolveResult::Unbound, b"start") if name == "ol" => {
+                    ordered_start = crate::docx::native_notes::automatic_label(
+                        &attr
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .ok()?,
+                    );
+                }
+                (ResolveResult::Unbound, b"reversed") if name == "ol" => list_unsupported = true,
+                (ResolveResult::Unbound, b"type") if name == "ol" => {
+                    list_unsupported |= attr
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?
+                        .as_ref()
+                        != "1";
+                }
+                (ResolveResult::Unbound, b"value") if name == "li" => list_item_override = true,
                 (ResolveResult::Unbound, b"href") if name == "a" => {
                     href = Some(
                         attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
@@ -584,6 +680,13 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         let is_ref = name == "a" && has_role("noteref");
         nodes.push(Node {
             note: name == "aside" && has_role("footnote"),
+            endnotes_group: aria_endnotes && has_role("endnotes") && !has_role("footnotes"),
+            ordered_start: if list_unsupported {
+                None
+            } else {
+                ordered_start
+            },
+            list_item_override,
             noteref: is_ref,
             backlink: name == "a" && has_role("backlink"),
             hidden,
@@ -806,5 +909,67 @@ mod tests {
         }
         assert_eq!(long.len(), 65);
         assert!(find_cross_pairs(&long).is_none());
+    }
+    #[test]
+    fn only_a_verified_ordered_endnote_protects_the_matching_ascii_label() {
+        let [main, mut target] = blocks();
+        target.kind = BlockKind::ListItem;
+        target.dom_path = DomPath(vec![0, 0, 0, 0, 0]);
+        target.inline_marks.push(InlineMark {
+            id: "m1".into(),
+            kind: "a".into(),
+        });
+        let start = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops"><body>"#;
+        let prose = format!(
+            r##"{start}<p>Opening<sup><a id="r" e:type="noteref" href="../Notes/notes.xhtml#n">1</a></sup></p></body></html>"##
+        );
+        let notes = format!(
+            r##"{start}<section e:type="endnotes" role="doc-endnotes"><ol><li id="n">Note. <a e:type="backlink" href="../Text/chapter.xhtml#r">Return</a></li></ol></section></body></html>"##
+        );
+        let result = |note: &str| {
+            find_cross_pairs(&[
+                NoteDocument {
+                    member: "OPS/Text/chapter.xhtml",
+                    xhtml: &prose,
+                    blocks: &[&main],
+                },
+                NoteDocument {
+                    member: "OPS/Notes/notes.xhtml",
+                    xhtml: note,
+                    blocks: &[&target],
+                },
+            ])
+            .unwrap_or_default()
+        };
+        let found = result(&notes);
+        assert!(found["prose"][0].endnote);
+        assert_eq!(found["prose"][0].label, "1");
+        assert_eq!(
+            found["prose"][0].target_resource.as_deref(),
+            Some("OPS/Notes/notes.xhtml")
+        );
+        assert!(result(&notes.replace("<ol>", "<ol start=\"1\" type=\"1\">"))["prose"][0].endnote);
+        for changed in [
+            notes.replace("<ol>", "<ol start=\"2\">"),
+            notes.replace("<ol>", "<ol start=\"01\">"),
+            notes.replace("<ol>", "<ol start=\"0\">"),
+            notes.replace("<ol>", "<ol reversed=\"reversed\">"),
+            notes.replace("<ol>", "<ol type=\"i\">"),
+            notes.replace("<li ", "<li value=\"1\" "),
+            notes.replace("<li ", "<li hidden=\"hidden\" "),
+            notes.replace(" e:type=\"endnotes\"", ""),
+            notes.replace(" role=\"doc-endnotes\"", ""),
+            notes.replace("e:type=\"endnotes\"", "e:type=\"endnotes footnotes\""),
+            notes.replace("</ol>", "</ol><ol><li>Mixed group</li></ol>"),
+            notes.replace("#r\"", "#unknown\""),
+            notes.replace("e:type=\"backlink\"", "e:type=\"link\""),
+            notes.replace(
+                "e:type=\"backlink\"",
+                "hidden=\"hidden\" e:type=\"backlink\"",
+            ),
+            notes.replace("Note. ", "<p>Different block structure</p>"),
+        ] {
+            assert!(result(&changed).is_empty(), "{changed}");
+        }
     }
 }

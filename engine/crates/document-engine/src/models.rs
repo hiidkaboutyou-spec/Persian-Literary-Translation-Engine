@@ -76,7 +76,7 @@ pub struct SourceLocation {
     /// Explicit, source-confirmed EPUB footnote body, not typography.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnote: bool,
-    /// Verified same-resource, uniquely bound note labels in this source block.
+    /// Verified, uniquely bound EPUB note labels in this source block.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub epub_note_references: Vec<EpubNoteReference>,
     /// Explicit DOCX scene ornament immediately preceding this scene.
@@ -91,6 +91,9 @@ pub struct EpubNoteReference {
     /// Absent for the original same-document publication profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_resource: Option<String>,
+    /// A protected endnote reference; the target stays in its own chapter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub endnote: bool,
     pub label: String,
 }
 
