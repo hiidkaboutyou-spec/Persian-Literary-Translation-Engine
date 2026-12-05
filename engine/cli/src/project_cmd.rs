@@ -295,6 +295,12 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
                 if export.epub_footnotes_as_text {
                     println!("  warning: EPUB footnotes are plain text in this Word copy");
                 }
+                if export.epub_figures_omitted > 0 {
+                    println!(
+                        "  warning: {} EPUB figure(s) omitted from this Word copy",
+                        export.epub_figures_omitted
+                    );
+                }
             }
             if snapshot.exports.is_empty() {
                 println!("Export:  not created");
@@ -983,6 +989,12 @@ fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
     );
     if record.epub_footnotes_as_text {
         eprintln!("warning: footnotes are plain text in this Word copy; export EPUB to keep notes and their links");
+    }
+    if record.epub_figures_omitted > 0 {
+        eprintln!(
+            "warning: {} EPUB figure(s) omitted from this Word copy; export EPUB to retain original artwork",
+            record.epub_figures_omitted
+        );
     }
     Ok(())
 }

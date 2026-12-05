@@ -131,6 +131,7 @@ fn export_summary(record: &ExportRecord, layout: &ProjectLayout) -> ExportSummar
         stale: record.stale,
         copy_state,
         epub_footnotes_as_text: record.epub_footnotes_as_text,
+        epub_figures_omitted: record.epub_figures_omitted,
     }
 }
 

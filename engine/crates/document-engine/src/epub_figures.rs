@@ -58,13 +58,30 @@ pub struct FigureCaption<'a> {
     pub marked_source: &'a str,
 }
 
+#[derive(Default)]
+pub struct FigureReadReport {
+    pub figures: BTreeMap<String, PublicationFigure>,
+    /// Only known typed figure/caption pairs with a declared local image,
+    /// not arbitrary access or a count of all source-document illustrations.
+    pub omitted_local_images: usize,
+}
+
 /// Examine only bounded EPUB members, from the exact already checked snapshot.
 pub fn read_preview_figures(
     bytes: &[u8],
     captions: &[FigureCaption<'_>],
 ) -> BTreeMap<String, PublicationFigure> {
+    read_preview_figure_report(bytes, captions).figures
+}
+
+/// Report when a specific declared local image with a verified caption was
+/// omitted, without loading remote content or guessing from ordinary text.
+pub fn read_preview_figure_report(
+    bytes: &[u8],
+    captions: &[FigureCaption<'_>],
+) -> FigureReadReport {
     if bytes.len() > MAX_PREVIEW_EPUB_BYTES {
-        return BTreeMap::new();
+        return FigureReadReport::default();
     }
     #[cfg(feature = "bookforge-epub")]
     {
@@ -73,7 +90,7 @@ pub fn read_preview_figures(
     #[cfg(not(feature = "bookforge-epub"))]
     {
         let _ = (bytes, captions);
-        BTreeMap::new()
+        FigureReadReport::default()
     }
 }
 
@@ -322,7 +339,7 @@ mod verified {
         literal_path(&path).then_some(path)
     }
 
-    fn asset_manifest(archive: &mut Archive<'_>) -> Option<BTreeMap<String, FigureFormat>> {
+    fn asset_manifest(archive: &mut Archive<'_>) -> Option<BTreeMap<String, Option<FigureFormat>>> {
         let toc = xml_part(archive, "META-INF/container.xml", OCF)?;
         let container = toc.get(1)?;
         if container.name != "container" {
@@ -377,11 +394,12 @@ mod verified {
                 return None;
             }
             let media = n.values.get("media-type").map(String::as_str);
-            if let Some(format) = match media {
-                Some("image/png") => Some(FigureFormat::Png),
-                Some("image/jpeg") => Some(FigureFormat::Jpeg),
-                _ => None,
-            } {
+            if media.is_some_and(|kind| kind.starts_with("image/")) {
+                let format = match media {
+                    Some("image/png") => Some(FigureFormat::Png),
+                    Some("image/jpeg") => Some(FigureFormat::Jpeg),
+                    _ => None,
+                };
                 rasters.insert(path, format);
             }
         }
@@ -577,12 +595,9 @@ mod verified {
         (pixels.len() == expected).then_some((width, height))
     }
 
-    pub(super) fn read(
-        bytes: &[u8],
-        captions: &[FigureCaption<'_>],
-    ) -> Option<BTreeMap<String, PublicationFigure>> {
+    pub(super) fn read(bytes: &[u8], captions: &[FigureCaption<'_>]) -> Option<FigureReadReport> {
         if captions.is_empty() {
-            return Some(BTreeMap::new());
+            return Some(FigureReadReport::default());
         }
         let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
         if archive.len() > 10_000 || archive.has_overlapping_entries().ok()? {
@@ -590,16 +605,13 @@ mod verified {
         }
         let manifest = asset_manifest(&mut archive)?;
         if manifest.is_empty() {
-            return Some(BTreeMap::new());
+            return Some(FigureReadReport::default());
         }
-        let mut out = BTreeMap::new();
+        let mut report = FigureReadReport::default();
         let mut used = BTreeSet::new();
         let mut sections = BTreeMap::new();
         let mut image_bytes = 0usize;
         for caption in captions.iter().take(256) {
-            if out.len() >= FIGURES_MAX {
-                break;
-            }
             if !used.insert(caption.id) {
                 return None;
             }
@@ -619,21 +631,26 @@ mod verified {
             let Some(&format) = manifest.get(&member) else {
                 continue;
             };
-            let Some(bytes) = part(
-                &mut archive,
-                &member,
-                IMAGE_MAX.min(ALL_IMAGES_MAX - image_bytes),
-            ) else {
-                continue;
-            };
-            // Count bytes even if a candidate fails decoding.
-            image_bytes += bytes.len();
-            let Some(figure) = validated_publication_image(bytes, alt, format) else {
-                continue;
-            };
-            out.insert(caption.id.to_owned(), figure);
+            let figure = (report.figures.len() < FIGURES_MAX)
+                .then_some(format)
+                .flatten()
+                .and_then(|format| {
+                    let bytes = part(
+                        &mut archive,
+                        &member,
+                        IMAGE_MAX.min(ALL_IMAGES_MAX - image_bytes),
+                    )?;
+                    // Count bytes even if a candidate fails decoding.
+                    image_bytes += bytes.len();
+                    validated_publication_image(bytes, alt, format)
+                });
+            if let Some(figure) = figure {
+                report.figures.insert(caption.id.to_owned(), figure);
+            } else {
+                report.omitted_local_images += 1;
+            }
         }
-        Some(out)
+        Some(report)
     }
 }
 
@@ -846,5 +863,38 @@ mod tests {
         let ok = read_preview_figures(&package(&body, &opf, baseline), &[address]);
         assert_eq!(ok["p1"].bytes(), baseline);
         assert_eq!(ok["p1"].format().mime(), "image/jpeg");
+    }
+    #[test]
+    fn only_a_declared_local_image_with_a_verified_caption_is_counted_as_omitted() {
+        let address = FigureCaption {
+            id: "p1",
+            resource: "Book/text/chapter.xhtml",
+            dom_path: &[0, 0, 0, 1],
+            marked_source: "<m1>نقشه & مسیر</m1>",
+        };
+        let report = |xhtml, opf: &str| {
+            read_preview_figure_report(
+                &package(xhtml, opf, &raster()),
+                std::slice::from_ref(&address),
+            )
+        };
+        let body = format!("{IMG}{LABEL}");
+        let supported = report(&body, OPF);
+        assert_eq!(supported.figures.len(), 1);
+        assert_eq!(supported.omitted_local_images, 0);
+        let refused = report(&body, &OPF.replace("image/png", "image/svg+xml"));
+        assert!(refused.figures.is_empty());
+        assert_eq!(refused.omitted_local_images, 1);
+        for unknown in [
+            report(LABEL, OPF),
+            report(&body, &OPF.replace("image/png", "text/plain")),
+            report(
+                &body.replace("../img/lake.png", "https://example.invalid/lake.png"),
+                OPF,
+            ),
+            report(&body.replace("نقشه", "ناهماهنگ"), OPF),
+        ] {
+            assert_eq!(unknown.omitted_local_images, 0);
+        }
     }
 }

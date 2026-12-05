@@ -203,3 +203,20 @@ test("Word reports flattened EPUB footnotes immediately and on reopened export s
   assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Footnotes are plain text/);
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx", relative_path:"old.docx"})', ctx), /footnotes/i);
 });
+
+test("Word reports confirmed missing images immediately and in its saved status", async () => {
+  const { ctx, element } = harness(async (command) => {
+    if (command === "open_project") return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
+    return { format: "docx", relative_path: "manuscript-with-contents.docx", epub_figures_omitted: 2, epub_footnotes_as_text: true };
+  });
+  element("export-format").value = "word-contents";
+  await element("export-project").events.click();
+  const notice = element("notice");
+  assert.match(notice.textContent, /Footnotes are plain text/);
+  assert.match(notice.textContent, /2 EPUB images were not included/);
+  assert.match(notice.textContent, /Export EPUB to retain the original artwork/);
+  assert.match(notice.className, /warning/);
+  assert.match(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"old.docx",epub_figures_omitted:1,stale:true})',ctx), /1 EPUB image omitted.*Previous copy/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",epub_figures_omitted:2})',ctx), /image omitted/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"legacy.docx"})',ctx), /image omitted/);
+});

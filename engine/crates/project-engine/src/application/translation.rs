@@ -1977,18 +1977,20 @@ pub(super) fn render_book_preview_html_with_options(
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
     let figures = read_verified_publication_figures(&manuscript, &manifest)?;
-    document_engine::book_html::render_persian_book_html_with_figures(&book, options, &figures)
-        .map_err(|error| {
-            ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))
-        })
+    document_engine::book_html::render_persian_book_html_with_figures(
+        &book,
+        options,
+        &figures.figures,
+    )
+    .map_err(|error| ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}")))
 }
 
 fn read_verified_publication_figures(
     manuscript: &document_engine::Manuscript,
     manifest: &super::models::ProjectFile,
-) -> Result<BTreeMap<String, document_engine::epub_figures::PublicationFigure>, ApplicationError> {
+) -> Result<document_engine::epub_figures::FigureReadReport, ApplicationError> {
     use document_engine::epub_figures::{
-        read_preview_figures, FigureCaption, MAX_PREVIEW_EPUB_BYTES,
+        read_preview_figure_report, FigureCaption, FigureReadReport, MAX_PREVIEW_EPUB_BYTES,
     };
     use std::io::Read as _;
     const MAX_SOURCE: u64 = MAX_PREVIEW_EPUB_BYTES as u64;
@@ -2020,19 +2022,19 @@ fn read_verified_publication_figures(
                 .take(24)
                 .collect();
         }
-        _ => return Ok(BTreeMap::new()),
+        _ => return Ok(FigureReadReport::default()),
     }
     if captions.is_empty() && word_captions.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(FigureReadReport::default());
     }
     let file = fs::File::open(&manuscript.source.path)?;
     if file.metadata()?.len() > MAX_SOURCE {
-        return Ok(BTreeMap::new());
+        return Ok(FigureReadReport::default());
     }
     let mut snapshot = Vec::new();
     file.take(MAX_SOURCE + 1).read_to_end(&mut snapshot)?;
     if snapshot.len() as u64 > MAX_SOURCE {
-        return Ok(BTreeMap::new());
+        return Ok(FigureReadReport::default());
     }
     // Parse the same bytes whose fingerprint was verified, not a second
     // path lookup. Companion assets are never loaded outside this EPUB.
@@ -2046,12 +2048,12 @@ fn read_verified_publication_figures(
         ));
     }
     if manuscript.source.format == DocumentFormat::Epub {
-        Ok(read_preview_figures(&snapshot, &captions))
+        Ok(read_preview_figure_report(&snapshot, &captions))
     } else {
-        Ok(document_engine::docx::read_preview_figures(
-            &snapshot,
-            &word_captions,
-        ))
+        Ok(FigureReadReport {
+            figures: document_engine::docx::read_preview_figures(&snapshot, &word_captions),
+            ..FigureReadReport::default()
+        })
     }
 }
 
@@ -2103,12 +2105,13 @@ fn export_publication(
         }
     };
     let mut native_word_notes = false;
+    let mut epub_figures_omitted = 0;
     let (relative_path, content) = super::publication_file::write_publication_file(
         &layout.export_dir,
         basename,
         |candidate| match normalized.as_str() {
             "docx" => {
-                native_word_notes = export_docx(
+                (native_word_notes, epub_figures_omitted) = export_docx(
                     layout,
                     &manifest,
                     &manuscript,
@@ -2138,6 +2141,7 @@ fn export_publication(
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),
         stale: false,
+        epub_figures_omitted,
         epub_footnotes_as_text: normalized == "docx"
             && !native_word_notes
             && manuscript
@@ -2268,7 +2272,7 @@ fn export_docx(
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
     output: &Path,
-) -> Result<bool, ApplicationError> {
+) -> Result<(bool, usize), ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, manifest)?;
     let expected = manuscript
         .translation_units()
@@ -2280,8 +2284,9 @@ fn export_docx(
         &book,
         with_contents,
         expected,
-        &images,
+        &images.figures,
     )
+    .map(|native| (native, images.omitted_local_images))
     .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))
 }
 

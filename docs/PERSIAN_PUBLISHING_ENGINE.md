@@ -237,14 +237,18 @@ Image and other empty anchor markers do not become line breaks. Existing
 projects read these roles from the original EPUB at publication without
 rewriting saved edits, identity, or the source package.
 The local reading preview shows a source-verified figure when an EPUB contains
-one supported local PNG or baseline JPEG followed by its typed caption. The original image,
-dimensions and alternate text travel inside the saved local HTML, and the
+one supported local PNG or baseline JPEG followed by its typed caption. The
+original image, dimensions and alternate text travel inside the saved local
+HTML, and the
 caption uses the saved translation and formatting at the same paragraph.
 The file does not request external images. Unverified figures keep their text
 caption without guessing an asset. JPEG acceptance is limited to complete
 8-bit single-scan grayscale or three-component baseline files without EXIF,
 ICC or other external-to-pixels transformations; progressive and nonstandard
-JPEGs stay in the original EPUB and are not imported as a new figure. A5/B5 paper previews also retain verified
+JPEGs stay in the original EPUB and are not imported as a new figure. Word
+edition status reports a confirmed local EPUB figure that could not be
+included, without assuming that every caption names an image. An EPUB export
+retains the source artwork. A5/B5 paper previews also retain verified
 figures and their captions in place. Tall images fit below half the printable
 height without cropping or stretching, and ordinary captions stay with the
 image where the pair fits on a page. An unusually long caption can continue
