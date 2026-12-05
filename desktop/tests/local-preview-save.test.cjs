@@ -197,11 +197,39 @@ test("larger print text is opt-in and resets when browser paper is selected", as
   assert.equal(type.disabled, false);
   type.value = "larger";
   await element("save-book-preview").events.click();
-  assert.equal(calls[0][1].printText, "larger");
+  assert.deepEqual(calls[0][1].printAppearance, { textSize: "larger" });
   paper.value = "browser-default";
   paper.events.change();
   assert.equal(type.disabled, true);
   assert.equal(type.value, "profile-default");
   await element("save-book-preview").events.click();
-  assert.equal(Object.hasOwn(calls[1][1], "printText"), false);
+  assert.equal(Object.hasOwn(calls[1][1], "printAppearance"), false);
+});
+
+test("print scene rule can be combined with larger text and resets outside A5/B5", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const rule = element("preview-scene-break");
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(rule.disabled, true);
+  assert.equal(rule.value, "as-authored");
+  paper.value = "large-reading";
+  paper.events.change();
+  assert.equal(rule.disabled, false);
+  rule.value = "short-rule";
+  element("preview-print-text").value = "larger";
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls[0][1].printAppearance, {
+    sceneBreak: "short-rule", textSize: "larger"
+  });
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(rule.value, "as-authored");
+  await element("save-book-preview").events.click();
+  assert.equal(Object.hasOwn(calls[1][1], "printAppearance"), false);
 });

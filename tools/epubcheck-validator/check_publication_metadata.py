@@ -42,6 +42,15 @@ def exercise(binary, tmp):
         return subprocess.run([str(binary), "project", *map(str, args)], check=True,
                               text=True, capture_output=True).stdout
 
+    def export(*args):
+        output = cli("export", project, *args).strip()
+        prefix, separator, reported_path = output.partition(" to ")
+        require(prefix.startswith("exported ") and separator, "CLI did not report the export path")
+        result = Path(reported_path)
+        require(result.parent == project / "exports" and result.is_file(),
+                "reported export path does not identify a project edition")
+        return result
+
     src = tmp / "source.txt"
     src.write_text(SOURCE, encoding="utf-8")
     project = tmp / "project"
@@ -60,8 +69,8 @@ def exercise(binary, tmp):
     parser.feed(preview.read_text(encoding="utf-8"))
     require(parser.values == {"title": TITLE, "author": AUTHOR}, "HTML credit did not match")
 
-    cli("export", project, "--word-contents")
-    word = project / "exports/manuscript-with-contents.docx"
+    word = export("--word-contents")
+    word_data = word.read_bytes()
     with ZipFile(word) as book:
         props = ET.fromstring(book.read("docProps/core.xml"))
         require((props.findtext(f"{DC}title"), props.findtext(f"{DC}creator")) == (TITLE, AUTHOR),
@@ -90,31 +99,38 @@ def exercise(binary, tmp):
                 require(entry is not None and entry.get(f"{W}val") == value,
                         f"Word cover has incorrect {prop}")
             require(style.find(f"{W}pPr/{W}bidi") is not None, "Word cover lost RTL")
-    cli("export", project, "--export-format", "epub")
-    epub = project / "exports/manuscript.epub"
+    epub = export("--export-format", "epub")
     data = epub.read_bytes()
     assert_valid(epub)
     with ZipFile(epub) as book:
         metadata = ET.fromstring(book.read("EPUB/package.opf")).find(f"{OPF}metadata")
         require((metadata.findtext(f"{DC}title"), metadata.findtext(f"{DC}creator")) == (TITLE, AUTHOR),
                 "EPUB title or creator did not match")
-    cli("export", project, "--export-format", "epub")
-    require(epub.read_bytes() == data, "repeat EPUB export did not preserve exact bytes")
+    repeated_epub = export("--export-format", "epub")
+    require(repeated_epub != epub and repeated_epub.read_bytes() == data
+            and epub.read_bytes() == data, "repeat EPUB export did not preserve both exact copies")
+    assert_valid(repeated_epub)
 
     cli("publication-metadata", project, "--title", "", "--author", "")
-    require(epub.read_bytes() == data, "metadata save prematurely overwrote the export")
+    require(epub.read_bytes() == repeated_epub.read_bytes() == data
+            and word.read_bytes() == word_data, "metadata save prematurely overwrote an export")
     status = cli("status", project)
-    require("manuscript.epub (previous copy; regenerate to include saved edits)" in status,
+    require(f"{repeated_epub.name} (previous copy; regenerate to include saved edits)" in status,
             "changed title/author did not keep the previous edition identifiable on reopen")
-    cli("export", project, "--word-contents")
-    with ZipFile(word) as book:
+    next_word = export("--word-contents")
+    require(next_word != word and word.read_bytes() == word_data,
+            "regenerating Word replaced the previous edition")
+    with ZipFile(next_word) as book:
         require(b"PLTECoverCredit" not in book.read("word/document.xml"),
                 "clearing an uncredited book left a spurious author byline")
-    cli("export", project, "--export-format", "epub")
-    assert_valid(epub)
-    require("manuscript.epub (ready)" in cli("status", project),
+    next_epub = export("--export-format", "epub")
+    require(next_epub not in (epub, repeated_epub)
+            and epub.read_bytes() == repeated_epub.read_bytes() == data,
+            "regenerating EPUB replaced a previous edition")
+    assert_valid(next_epub)
+    require(f"{next_epub.name} (ready)" in cli("status", project),
             "regenerating did not mark the new EPUB current")
-    with ZipFile(epub) as book:
+    with ZipFile(next_epub) as book:
         metadata = ET.fromstring(book.read("EPUB/package.opf")).find(f"{OPF}metadata")
         require(metadata.findtext(f"{DC}title") == "Workspace"
                 and metadata.findtext(f"{DC}creator") is None, "clearing overrides did not restore defaults")
