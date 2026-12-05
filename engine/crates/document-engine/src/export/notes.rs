@@ -40,8 +40,9 @@ pub(super) fn automatic_settings(start: u32) -> String {
 
 impl<'a> Notes<'a> {
     pub fn from_book(book: &'a BookIr, nav: &DocxNavigation<'_>, expected: usize) -> Option<Self> {
+        let footnotes = || book.note_references.iter().filter(|r| !r.endnote);
         if expected == 0
-            || expected != book.note_references.len()
+            || expected != footnotes().count()
             || expected > crate::docx::native_notes::MAX_NOTES
         {
             return None;
@@ -55,7 +56,7 @@ impl<'a> Notes<'a> {
             })
             .collect::<BTreeMap<_, _>>();
         let mut refs = BTreeMap::<&str, Vec<_>>::new();
-        for r in &book.note_references {
+        for r in footnotes() {
             refs.entry(&r.source_block_id).or_default().push(r);
         }
         // Match physical citation order, not source-assigned block IDs.
@@ -74,7 +75,7 @@ impl<'a> Notes<'a> {
         });
         let automatic = automatic_start.is_some();
         if !automatic
-            && book.note_references.iter().any(|r| {
+            && footnotes().any(|r| {
                 let mut chars = r.label.chars();
                 !matches!(chars.next(), Some('0'..='9' | '۰'..='۹' | '٠'..='٩'))
                     || chars.next().is_some()
@@ -185,6 +186,7 @@ mod tests {
                 source_block_id: "body".into(),
                 target_block_id: target.into(),
                 label: label.into(),
+                endnote: false,
                 span: InlineSpan {
                     start,
                     end: start + label.len(),
@@ -298,6 +300,7 @@ mod tests {
                         source_block_id: "body".into(),
                         target_block_id: target.into(),
                         label: label.into(),
+                        endnote: false,
                         span: InlineSpan { start, end: from },
                     }
                 })
@@ -347,7 +350,8 @@ mod tests {
         let mut book = BookIr::new("notes", "کتاب");
         for (id, value) in [
             ("z-first", "سر4"),
-            ("extra", "عبارت معمولی"),
+            ("extra", "عبارت معمولی8"),
+            ("endnotes", "یادداشتِ پایانی."),
             ("a-later", "عبارت5"),
             ("note-first", "یادداشتِ چهار"),
             ("note-later", "یادداشتِ پنج"),
@@ -364,13 +368,19 @@ mod tests {
                 source_block_id: source.into(),
                 target_block_id: notes.into(),
                 label: label.into(),
+                endnote: false,
                 span: InlineSpan {
                     start,
                     end: start + 1,
                 },
             }
         };
+        let endnote = BookNoteReference {
+            endnote: true,
+            ..reference("extra", "عبارت معمولی8", "endnotes", "8")
+        };
         book.set_verified_note_references(vec![
+            endnote,
             reference("a-later", "عبارت5", "note-later", "5"),
             reference("z-first", "سر4", "note-first", "4"),
         ])
@@ -388,7 +398,8 @@ mod tests {
             [
                 "سر4",
                 "یادداشتِ چهار",
-                "عبارت معمولی",
+                "عبارت معمولی8",
+                "یادداشتِ پایانی.",
                 "عبارت5",
                 "یادداشتِ پنج"
             ]
@@ -403,5 +414,7 @@ mod tests {
             .unwrap();
         assert!(document.contains(r#"<w:numStart w:val="4"/>"#));
         assert!(!document.contains("w:customMarkFollows"));
+        assert_eq!(document.matches("<w:footnoteReference").count(), 2);
+        assert!(package.by_name("word/endnotes.xml").is_err());
     }
 }

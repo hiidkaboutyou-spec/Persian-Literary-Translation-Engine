@@ -35,7 +35,7 @@ impl<'a> WordFigures<'a> {
                     || book
                         .note_references
                         .iter()
-                        .any(|r| r.target_block_id == p.id)
+                        .any(|r| !r.endnote && r.target_block_id == p.id)
                 {
                     return None;
                 }

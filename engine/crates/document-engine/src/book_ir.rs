@@ -325,6 +325,9 @@ pub struct BookNoteReference {
     /// Byte range of the exact label in the concatenated visible source runs.
     pub span: InlineSpan,
     pub label: String,
+    /// An endnote retains its position in the notes chapter; not a footnote.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub endnote: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

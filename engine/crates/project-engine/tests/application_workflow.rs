@@ -4258,8 +4258,39 @@ fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its
         .unwrap();
     let reopened = ApplicationService::open_project(&root).unwrap();
     let preview = service.render_book_preview_html(&reopened).unwrap();
-    assert!(!preview.contains("doc-noteref"));
-    assert!(preview.contains("این متن آزمایشیِ یادداشت پایان کتاب است."));
+    for (paper, html) in [
+        (false, preview),
+        (
+            true,
+            service
+                .render_book_preview_html_with_profile(
+                    &reopened,
+                    Some(document_engine::BookPrintProfile::CompactPaperback),
+                )
+                .unwrap(),
+        ),
+    ] {
+        assert!(!html.contains(r#"role="doc-footnote""#));
+        assert!(html.contains("این متن آزمایشیِ یادداشت پایان کتاب است."));
+        assert_eq!(
+            html.matches(r#"role="doc-noteref""#).count(),
+            usize::from(!paper)
+        );
+        assert_eq!(
+            html.matches(r#"role="doc-backlink""#).count(),
+            usize::from(!paper)
+        );
+        assert_eq!(
+            html.matches(r#"role="group" aria-label="یادداشت پایانی 1""#)
+                .count(),
+            usize::from(!paper)
+        );
+        if !paper {
+            assert!(html.contains(r#"class="book-endnote-ordinal" aria-hidden="true">1.</bdi>"#));
+            assert!(html.contains(r##"href="#book-note-body-"##));
+            assert!(html.contains(r##"href="#book-note-ref-"##));
+        }
+    }
     let epub = service
         .export_project_as(&reopened, "epub", &mut sink)
         .unwrap();

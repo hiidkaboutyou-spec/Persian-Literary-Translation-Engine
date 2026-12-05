@@ -386,10 +386,9 @@ fn render_html_with_figures(
     let figure_for = |block: &BookBlock| {
         let figure = figures.get(block.id())?;
         (matches!(block, BookBlock::Paragraph(p) if !p.quote)
-            && !book
-                .note_references
-                .iter()
-                .any(|note| note.target_block_id == block.id()))
+            && !book.note_references.iter().any(|note| {
+                note.target_block_id == block.id() && (!note.endnote || profile.is_none())
+            }))
         .then_some(figure)
     };
     let has_figures = book.blocks.iter().any(|block| figure_for(block).is_some());
@@ -422,6 +421,13 @@ fn render_html_with_figures(
             ".book-footnote p { margin: 0; text-indent: 0; }\n",
             ".book-footnote:target, .book-noteref:target { outline: 2px solid currentColor; outline-offset: 3px; }\n",
             ".book-note-return { margin-inline-start: .5em; }\n",
+        ));
+    }
+    if note_bodies.values().any(|note| note.endnote) {
+        html.push_str(concat!(
+            ".book-endnote { margin-block: .8em; padding-inline-start: .65em; border-inline-start: 1px solid currentColor; }\n",
+            ".book-endnote:target { outline: 2px solid currentColor; outline-offset: 3px; }\n",
+            ".book-endnote-ordinal { margin-inline-end: .5em; }\n",
         ));
     }
     if has_figures {
@@ -494,8 +500,12 @@ fn render_html_with_figures(
                 (tag, heading.runs.as_slice())
             }
             BookBlock::Paragraph(paragraph) => (
-                if note.is_some() {
-                    "aside"
+                if let Some(note) = note {
+                    if note.endnote {
+                        "div"
+                    } else {
+                        "aside"
+                    }
                 } else if paragraph.quote {
                     "blockquote"
                 } else if figure.is_some() {
@@ -545,8 +555,18 @@ fn render_html_with_figures(
         attribute(&mut html, "data-block-id", block.id());
         if let Some(note) = note {
             attribute(&mut html, "id", &note_anchor("body", &note.target_block_id));
-            attribute(&mut html, "class", "book-footnote");
-            attribute(&mut html, "role", "doc-footnote");
+            if note.endnote {
+                attribute(&mut html, "class", "book-endnote");
+                attribute(&mut html, "role", "group");
+                attribute(
+                    &mut html,
+                    "aria-label",
+                    &format!("یادداشت پایانی {}", note.label),
+                );
+            } else {
+                attribute(&mut html, "class", "book-footnote");
+                attribute(&mut html, "role", "doc-footnote");
+            }
             attribute(&mut html, "tabindex", "-1");
         }
         if top_level_heading(block).is_some() {
@@ -559,8 +579,14 @@ fn render_html_with_figures(
             }
         }
         html.push('>');
-        if matches!(tag, "blockquote" | "aside") {
+        let note_wrapper = matches!(tag, "blockquote" | "aside") || note.is_some();
+        if note_wrapper {
             html.push_str("<p>");
+        }
+        if let Some(note) = note.filter(|note| note.endnote) {
+            html.push_str(r#"<bdi dir="ltr" class="book-endnote-ordinal" aria-hidden="true">"#);
+            escape(&mut html, &note.label);
+            html.push_str(".</bdi>");
         }
         let citations = citations
             .get(block.id())
@@ -582,7 +608,7 @@ fn render_html_with_figures(
             );
             html.push_str(">↩</a>");
         }
-        if matches!(tag, "blockquote" | "aside") {
+        if note_wrapper {
             html.push_str("</p>");
         }
         html.push_str("</");
@@ -834,6 +860,7 @@ mod tests {
                 end: start + 1,
             },
             label: "1".into(),
+            endnote: false,
         };
         book.set_verified_note_references(vec![reference.clone()])
             .unwrap();
