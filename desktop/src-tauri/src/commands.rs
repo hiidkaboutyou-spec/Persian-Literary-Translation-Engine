@@ -3,12 +3,13 @@ use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
-    BookParagraphStyle, BookPilotAudit, BookPrintProfile, BookPrintText, CheckedChapterRevision,
-    CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit,
-    DecisionAction, EditorChapterSnapshot, HistoryEvent, LiteraryReviewArtifactView,
-    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
-    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
-    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
+    BookParagraphStyle, BookPilotAudit, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
+    CheckedChapterRevision, CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle,
+    CheckedManualEdit, DecisionAction, EditorChapterSnapshot, HistoryEvent,
+    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
+    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
+    ProjectSnapshot, ReviewItemSummary, TranslationConfig, TranslationProgress,
+    TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -175,12 +176,27 @@ pub enum LocalPreviewPrintText {
     Larger,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum LocalPreviewSceneBreak {
+    #[default]
+    AsAuthored,
+    ShortRule,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalPrintAppearance {
+    text_size: LocalPreviewPrintText,
+    scene_break: LocalPreviewSceneBreak,
+}
+
 fn local_book_preview_options(
     profile: LocalPreviewProfile,
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
     paragraph_style: Option<LocalPreviewParagraphStyle>,
-    print_text: Option<LocalPreviewPrintText>,
+    print_appearance: Option<LocalPrintAppearance>,
 ) -> Result<BookHtmlOptions, ApplicationError> {
     let print_profile = match profile {
         LocalPreviewProfile::BrowserDefault => None,
@@ -205,13 +221,23 @@ fn local_book_preview_options(
             "Choose A5 or ISO B5 before using first-line indents.".into(),
         ));
     }
-    let print_text = match print_text.unwrap_or_default() {
+    let appearance = print_appearance.unwrap_or_default();
+    let print_text = match appearance.text_size {
         LocalPreviewPrintText::ProfileDefault => BookPrintText::ProfileDefault,
         LocalPreviewPrintText::Larger => BookPrintText::Larger,
     };
     if print_text != BookPrintText::ProfileDefault && print_profile.is_none() {
         return Err(ApplicationError::ExportUnavailable(
             "Choose A5 or ISO B5 before using larger print text.".into(),
+        ));
+    }
+    let print_scene_break = match appearance.scene_break {
+        LocalPreviewSceneBreak::AsAuthored => BookPrintSceneBreak::AsAuthored,
+        LocalPreviewSceneBreak::ShortRule => BookPrintSceneBreak::ShortRule,
+    };
+    if print_scene_break != BookPrintSceneBreak::AsAuthored && print_profile.is_none() {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose A5 or ISO B5 before using a short print scene rule.".into(),
         ));
     }
     let font_profile = match font.unwrap_or_default() {
@@ -224,6 +250,7 @@ fn local_book_preview_options(
         chapter_layout,
         paragraph_style,
         print_text,
+        print_scene_break,
     })
 }
 
@@ -235,11 +262,16 @@ pub async fn save_local_book_preview(
     font: Option<LocalPreviewFont>,
     chapter_layout: Option<LocalPreviewChapterLayout>,
     paragraph_style: Option<LocalPreviewParagraphStyle>,
-    print_text: Option<LocalPreviewPrintText>,
+    print_appearance: Option<LocalPrintAppearance>,
 ) -> CommandResult<bool> {
-    let options =
-        local_book_preview_options(profile, font, chapter_layout, paragraph_style, print_text)
-            .map_err(payload)?;
+    let options = local_book_preview_options(
+        profile,
+        font,
+        chapter_layout,
+        paragraph_style,
+        print_appearance,
+    )
+    .map_err(payload)?;
     let html = blocking(move || {
         let project = load_project(project_root)?;
         ApplicationService.render_book_preview_html_with_options(&project, options)
@@ -874,7 +906,10 @@ mod tests {
             Some(LocalPreviewFont::Vazirmatn),
             Some(LocalPreviewChapterLayout::PrintBook),
             Some(LocalPreviewParagraphStyle::FirstLine),
-            Some(LocalPreviewPrintText::Larger),
+            Some(LocalPrintAppearance {
+                text_size: LocalPreviewPrintText::Larger,
+                ..LocalPrintAppearance::default()
+            }),
         )
         .unwrap();
         assert_eq!(options.print_profile, Some(BookPrintProfile::LargeReading));
@@ -903,9 +938,44 @@ mod tests {
             None,
             None,
             None,
-            Some(LocalPreviewPrintText::Larger),
+            Some(LocalPrintAppearance {
+                text_size: LocalPreviewPrintText::Larger,
+                ..LocalPrintAppearance::default()
+            }),
         )
         .is_err());
+    }
+
+    #[test]
+    fn desktop_print_appearance_is_typed_and_requires_paper() {
+        let appearance: LocalPrintAppearance =
+            serde_json::from_str(r#"{"sceneBreak":"short-rule","textSize":"larger"}"#).unwrap();
+        assert_eq!(
+            local_book_preview_options(
+                LocalPreviewProfile::CompactPaperback,
+                None,
+                None,
+                None,
+                Some(appearance)
+            )
+            .unwrap()
+            .print_scene_break,
+            BookPrintSceneBreak::ShortRule
+        );
+        let rule_only: LocalPrintAppearance =
+            serde_json::from_str(r#"{"sceneBreak":"short-rule"}"#).unwrap();
+        assert!(local_book_preview_options(
+            LocalPreviewProfile::BrowserDefault,
+            None,
+            None,
+            None,
+            Some(rule_only)
+        )
+        .is_err());
+        assert!(
+            serde_json::from_str::<LocalPrintAppearance>(r#"{"sceneBreak":"arbitrary"}"#).is_err()
+        );
+        assert!(serde_json::from_str::<LocalPrintAppearance>(r#"{"unexpected":true}"#).is_err());
     }
 
     #[test]
