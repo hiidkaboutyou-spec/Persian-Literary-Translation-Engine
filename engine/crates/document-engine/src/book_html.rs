@@ -56,6 +56,15 @@ const PRINT_BOOK_STYLE: &str = r#"
 }
 "#;
 
+// A boundary-only break hint can still strand a scene marker or split its
+// short opening paragraph. Keep the small pair unbroken only on paper.
+const SCENE_PRINT_PAIR_STYLE: &str = r#"
+.scene-print-pair { display: contents; }
+@media print {
+  .scene-print-pair { display: block; break-inside: avoid-page; }
+}
+"#;
+
 const OUTER_FOLIO_STYLE: &str = r#"
 @page { @bottom-center { content: none; } }
 @page :left {
@@ -73,6 +82,7 @@ const OUTER_FOLIO_STYLE: &str = r#"
 const FIRST_LINE_STYLE: &str = r#"
 @media print {
   main > p[data-block-id] { margin-block: 0; text-indent: 1.25em; }
+  .scene-print-pair > p[data-block-id] { margin-block: 0; text-indent: 0; }
   main > :is(header, nav.book-chapters, h2, h3, h4, h5, h6, .scene-break) + p[data-block-id] { text-indent: 0; }
 }
 "#;
@@ -153,10 +163,10 @@ impl BookPrintText {
         match (self, profile) {
             (Self::ProfileDefault, _) => "",
             (Self::Larger, BookPrintProfile::CompactPaperback) => {
-                "\n@media print { main > p[data-block-id] { font-size: 13pt; line-height: 1.85; } }\n"
+                "\n@media print { main > p[data-block-id], .scene-print-pair > p[data-block-id] { font-size: 13pt; line-height: 1.85; } }\n"
             }
             (Self::Larger, BookPrintProfile::LargeReading) => {
-                "\n@media print { main > p[data-block-id] { font-size: 16pt; line-height: 1.9; } }\n"
+                "\n@media print { main > p[data-block-id], .scene-print-pair > p[data-block-id] { font-size: 16pt; line-height: 1.9; } }\n"
             }
         }
     }
@@ -351,6 +361,7 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
+        html.push_str(SCENE_PRINT_PAIR_STYLE);
         if options.print_folios == BookPrintFolios::Outer {
             html.push_str(OUTER_FOLIO_STYLE);
         }
@@ -380,7 +391,8 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         append_chapter_navigation(&mut html, book);
     }
 
-    for block in &book.blocks {
+    let mut scene_pair_open = false;
+    for (index, block) in book.blocks.iter().enumerate() {
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
@@ -394,6 +406,12 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
             }
             BookBlock::Paragraph(paragraph) => ("p", paragraph.runs.as_slice()),
             BookBlock::SceneBreak(scene) => {
+                scene_pair_open = print_book
+                    && scene.marker.as_deref().is_none_or(short_scene_marker)
+                    && book.blocks.get(index + 1).is_some_and(short_scene_opening);
+                if scene_pair_open {
+                    html.push_str("<div class=\"scene-print-pair\">\n");
+                }
                 if let Some(marker) = &scene.marker {
                     html.push_str("<div class=\"scene-break\" role=\"separator\"");
                     attribute(&mut html, "data-block-id", &scene.id);
@@ -427,9 +445,37 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
         html.push_str("</");
         html.push_str(tag);
         html.push_str(">\n");
+        if scene_pair_open {
+            html.push_str("</div>\n");
+            scene_pair_open = false;
+        }
     }
     html.push_str("</main>\n</body>\n</html>\n");
     Ok(html)
+}
+
+fn short_scene_marker(marker: &str) -> bool {
+    marker.chars().take(33).count() <= 32 && !marker.contains(['\r', '\n', '\t'])
+}
+
+fn short_scene_opening(block: &BookBlock) -> bool {
+    let BookBlock::Paragraph(paragraph) = block else {
+        return false;
+    };
+    let mut breaks = 0;
+    let mut previous_cr = false;
+    let mut length = 0;
+    for ch in paragraph.runs.iter().flat_map(|run| run.text.chars()) {
+        length += 1;
+        if ch == '\r' || (ch == '\n' && !previous_cr) {
+            breaks += 1;
+        }
+        if length > 128 || breaks > 2 || ch == '\t' {
+            return false;
+        }
+        previous_cr = ch == '\r';
+    }
+    length > 0
 }
 
 fn top_level_heading(block: &BookBlock) -> Option<&HeadingBlock> {
@@ -865,6 +911,87 @@ mod tests {
                 .contains(".scene-break { break-before: avoid-page; break-after: avoid-page; }"),
             "the print profile should discourage a page break on either side of a scene marker"
         );
+    }
+
+    #[test]
+    fn print_book_keeps_only_small_scene_openings_without_touching_story_order() {
+        let mut book = BookIr::new("novel", "باغ روشن");
+        let chapter = |id: &str| {
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: id.into(),
+                level: 1,
+                runs: vec![InlineRun::persian("فصل")],
+            })
+        };
+        let scene = |id: &str, marker: Option<&str>| {
+            BookBlock::SceneBreak(SceneBreakBlock {
+                id: id.into(),
+                marker: marker.map(str::to_owned),
+            })
+        };
+        let para = |id: &str, lines: &[&str]| {
+            BookBlock::Paragraph(ParagraphBlock {
+                id: id.into(),
+                runs: lines.iter().map(|line| InlineRun::persian(*line)).collect(),
+            })
+        };
+        let long = "پارگراف بلند ".repeat(45);
+        book.blocks = vec![
+            chapter("first"),
+            scene("short", Some("⁂")),
+            para("short-text", &["یک\r", "\nدو\r\nسه"]),
+            scene("long", None),
+            para("long-text", &[&long]),
+            scene("many-lines", None),
+            para("many-text", &["۱\n۲\n۳\n۴"]),
+            scene("tab", Some("***")),
+            para("tab-text", &["راوی\tگفت"]),
+            scene("long-marker", Some("آ\nب")),
+            para("long-marker-text", &["متن کوتاه"]),
+            scene("plain", None),
+            para("plain-text", &["خط مستقل"]),
+            scene("before-heading", None),
+            chapter("next"),
+            scene("at-end", Some("*")),
+        ];
+        let before = book.clone();
+        let opts = BookHtmlOptions {
+            print_profile: Some(BookPrintProfile::CompactPaperback),
+            print_text: BookPrintText::Larger,
+            paragraph_style: BookParagraphStyle::FirstLine,
+            ..BookHtmlOptions::default()
+        };
+        let continuous = render_html(&book, opts).unwrap();
+        assert!(!continuous.contains(r#"class="scene-print-pair""#));
+        let html = render_html(
+            &book,
+            BookHtmlOptions {
+                chapter_layout: BookChapterLayout::PrintBook,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert_eq!(html.matches(r#"class="scene-print-pair""#).count(), 2);
+        for id in ["short", "plain"] {
+            let start = html.find(&format!(r#"data-block-id="{id}""#)).unwrap();
+            let prefix = &html[..start];
+            assert!(prefix
+                .lines()
+                .rev()
+                .take(2)
+                .any(|line| line == r#"<div class="scene-print-pair">"#));
+            let (body, _) = html[start..].split_once("</p>\n</div>").unwrap();
+            assert!(body.contains(&format!(r#"data-block-id="{id}-text""#)));
+        }
+        let rendered_ids = |source: &str| {
+            source
+                .split(r#"data-block-id=""#)
+                .skip(1)
+                .map(|part| part.split('"').next().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rendered_ids(&html), rendered_ids(&continuous));
+        assert_eq!(book, before);
     }
 
     #[test]
