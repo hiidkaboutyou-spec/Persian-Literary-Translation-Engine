@@ -88,6 +88,9 @@ pub struct SourceLocation {
 pub struct EpubNoteReference {
     pub marker_id: String,
     pub target_block_id: String,
+    /// Absent for the original same-document publication profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_resource: Option<String>,
     pub label: String,
 }
 

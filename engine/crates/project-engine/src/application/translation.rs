@@ -696,7 +696,10 @@ fn translated_manuscript_for_book_ir(
                         document_engine::visible_epub_note_spans(saved, &paragraph.source)
                     {
                         let key = (
-                            paragraph.source.resource.as_deref(),
+                            reference
+                                .target_resource
+                                .as_deref()
+                                .or(paragraph.source.resource.as_deref()),
                             reference.target_block_id.as_str(),
                         );
                         if let Some(target) = note_targets
@@ -2273,7 +2276,22 @@ fn export_docx(
     with_contents: bool,
     output: &Path,
 ) -> Result<(bool, usize), ApplicationError> {
-    let book = load_translated_book_ir(layout, manuscript, manifest)?;
+    let mut book = load_translated_book_ir(layout, manuscript, manifest)?;
+    if manuscript.source.format == DocumentFormat::Epub {
+        // A separate notes section is real book content. The local reading
+        // preview can navigate it, but a Word conversion must not move its
+        // bodies to another chapter and leave their chapter behind empty.
+        let has_cross_document_note = manuscript.translation_units().any(|u| {
+            u.source.epub_note_references.iter().any(|pair| {
+                pair.target_resource
+                    .as_deref()
+                    .is_some_and(|target| u.source.resource.as_deref() != Some(target))
+            })
+        });
+        if has_cross_document_note {
+            book.note_references.clear();
+        }
+    }
     let expected = manuscript
         .translation_units()
         .filter(|p| p.source.epub_footnote)
