@@ -88,9 +88,11 @@ pub fn render_persian_book_epub_with_font(
                 continue;
             }
         };
+        let prose = matches!(block, BookBlock::Paragraph(_));
         if !runs.iter().any(|run| !run.text.trim().is_empty())
             || runs.iter().any(|run| {
-                !valid_text(&run.text) || run.lang.as_deref().is_some_and(|lang| !valid_lang(lang))
+                !valid_xml_text(&run.text, prose)
+                    || run.lang.as_deref().is_some_and(|lang| !valid_lang(lang))
             })
         {
             return Err(invalid("empty EPUB block or unsupported XML text/language"));
@@ -216,8 +218,9 @@ pub fn render_persian_book_epub_with_font(
                 }
             };
             write!(html, r#"<{tag} id="{}">"#, anchor(block.id())).unwrap();
+            let mut previous_cr = false;
             for run in runs {
-                append_run(&mut html, run);
+                append_run(&mut html, run, &mut previous_cr);
             }
             writeln!(html, "</{tag}>").unwrap();
         }
@@ -254,7 +257,14 @@ fn invalid(message: impl Into<String>) -> DocumentError {
 }
 
 fn valid_text(value: &str) -> bool {
-    value.chars().all(|c| matches!(c, '\t' | '\n' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'))
+    valid_xml_text(value, false)
+}
+
+fn valid_xml_text(value: &str, allow_carriage_return: bool) -> bool {
+    value.chars().all(|c| {
+        (allow_carriage_return && c == '\r')
+            || matches!(c, '\t' | '\n' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+    })
 }
 
 fn valid_lang(value: &str) -> bool {
@@ -280,7 +290,7 @@ fn heading_label(output: &mut String, heading: &HeadingBlock) {
     }
 }
 
-fn append_run(output: &mut String, run: &InlineRun) {
+fn append_run(output: &mut String, run: &InlineRun, previous_cr: &mut bool) {
     let wrap = run.direction != TextDirection::Rtl
         || run
             .lang
@@ -306,12 +316,7 @@ fn append_run(output: &mut String, run: &InlineRun) {
         if em {
             output.push_str("<em>");
         }
-        for (index, line) in text.split('\n').enumerate() {
-            if index != 0 {
-                output.push_str("<br/>");
-            }
-            escape(output, line);
-        }
+        append_text_with_breaks(output, text, previous_cr);
         if em {
             output.push_str("</em>");
         }
@@ -321,6 +326,26 @@ fn append_run(output: &mut String, run: &InlineRun) {
     });
     if wrap {
         output.push_str("</bdi>");
+    }
+}
+
+// CRLF is one soft break even when an emphasis or direction boundary divides it.
+fn append_text_with_breaks(output: &mut String, text: &str, previous_cr: &mut bool) {
+    let mut start = 0;
+    for (offset, marker) in text.match_indices(['\r', '\n']) {
+        if offset > start {
+            escape(output, &text[start..offset]);
+            *previous_cr = false;
+        }
+        if marker == "\r" || !*previous_cr {
+            output.push_str("<br/>");
+        }
+        *previous_cr = marker == "\r";
+        start = offset + 1;
+    }
+    if start < text.len() {
+        escape(output, &text[start..]);
+        *previous_cr = false;
     }
 }
 
@@ -434,6 +459,53 @@ mod tests {
             .unwrap();
         assert!(changed_nav.contains(&format!("chapter-1.xhtml#{id}")));
         assert!(changed_nav.contains("عنوان ویرایش‌شده"));
+    }
+
+    #[test]
+    fn prose_line_endings_survive_as_soft_breaks_across_styled_runs() {
+        let mut book = BookIr::new("safe", "کتاب");
+        book.blocks = vec![
+            BookBlock::ChapterHeading(HeadingBlock {
+                id: "c".into(),
+                level: 1,
+                runs: vec![InlineRun::persian("فصل")],
+            }),
+            BookBlock::Paragraph(ParagraphBlock {
+                id: "p".into(),
+                runs: vec![
+                    InlineRun::persian("بند\r"),
+                    InlineRun::persian("\nسطر\rمیانی\n\nپایان"),
+                ],
+            }),
+        ];
+        let bytes = render_persian_book_epub(&book, "2026-12-04T12:53:00Z").unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut chapter = String::new();
+        zip.by_name("EPUB/chapter-1.xhtml")
+            .unwrap()
+            .read_to_string(&mut chapter)
+            .unwrap();
+        assert!(chapter.contains("بند<br/>سطر<br/>میانی<br/><br/>پایان"));
+        let BookBlock::Paragraph(ref mut paragraph) = book.blocks[1] else {
+            unreachable!()
+        };
+        paragraph.runs[0].strong_spans.push(crate::InlineSpan {
+            start: "بند".len(),
+            end: "بند\r".len(),
+        });
+        let bytes = render_persian_book_epub(&book, "2026-12-04T12:53:00Z").unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut chapter = String::new();
+        zip.by_name("EPUB/chapter-1.xhtml")
+            .unwrap()
+            .read_to_string(&mut chapter)
+            .unwrap();
+        assert!(chapter.contains("بند<strong><br/></strong>سطر<br/>میانی<br/><br/>پایان"));
+        let BookBlock::Paragraph(ref mut paragraph) = book.blocks[1] else {
+            unreachable!()
+        };
+        paragraph.runs[0].text = "بند\u{0001}".to_owned();
+        assert!(render_persian_book_epub(&book, "2026-12-04T12:53:00Z").is_err());
     }
 
     #[test]
