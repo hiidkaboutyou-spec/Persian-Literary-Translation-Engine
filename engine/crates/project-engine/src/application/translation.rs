@@ -1952,7 +1952,7 @@ fn export_publication(
             )))
         }
     };
-    let relative_path = super::publication_file::write_publication_file(
+    let (relative_path, content) = super::publication_file::write_publication_file(
         &layout.export_dir,
         basename,
         |candidate| match normalized.as_str() {
@@ -1979,6 +1979,7 @@ fn export_publication(
     let record = super::models::ExportRecord {
         format: if normalized == "docx" { "docx" } else { "epub" }.to_owned(),
         default_path: (relative_path != basename).then(|| basename.to_owned()),
+        content: Some(content),
         relative_path,
         chapters: manuscript.chapters.len(),
         created_at: Utc::now(),

@@ -2859,6 +2859,7 @@ dependencies = [
  "chrono",
  "document-engine",
  "human-review-workflow",
+ "libc",
  "literary-intelligence-engine",
  "literary-review-engine",
  "memory-engine",

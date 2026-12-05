@@ -12,9 +12,9 @@ use super::book_editor::{
 use super::error::{ApplicationError, ApplicationErrorPayload};
 use super::literary_review as literary_review_ops;
 use super::models::{
-    ApplicationCapabilities, ArtifactState, HistoryEvent, NextAction, ProjectEvent,
-    ProjectEventSink, ProjectSnapshot, ReviewItemSummary, TranslatedChapter, TranslationProgress,
-    TranslationRevision, VecEventSink,
+    ApplicationCapabilities, ArtifactState, ExportCopyCheck, HistoryEvent, NextAction,
+    ProjectEvent, ProjectEventSink, ProjectSnapshot, ReviewItemSummary, TranslatedChapter,
+    TranslationProgress, TranslationRevision, VecEventSink,
 };
 use super::pilot_audit as pilot_audit_ops;
 use super::pilot_review as pilot_review_ops;
@@ -332,6 +332,26 @@ impl ApplicationService {
     pub fn snapshot(&self, project: &Project) -> Result<ProjectSnapshot, ApplicationError> {
         let manifest = load_manifest(&project.layout)?;
         snapshot_ops::snapshot(&project.layout, &manifest.project_id)
+    }
+
+    /// Explicit local byte comparison of the last copy of each export variant.
+    /// This does not read the manuscript or mutate project/export state.
+    pub fn verify_export_copies(
+        &self,
+        project: &Project,
+    ) -> Result<Vec<ExportCopyCheck>, ApplicationError> {
+        let layout = &project.layout;
+        let manifest = load_manifest(layout)?;
+        Ok(manifest
+            .export
+            .iter()
+            .chain(manifest.other_exports.values())
+            .map(|record| ExportCopyCheck {
+                format: record.format.clone(),
+                relative_path: record.relative_path.clone(),
+                state: super::publication_file::inspect_copy(&layout.export_dir, record, true),
+            })
+            .collect())
     }
 
     /// Build a local, text-free whole-book pilot audit. The report contains

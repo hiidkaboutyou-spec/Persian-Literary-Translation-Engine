@@ -6,9 +6,9 @@
 
 use super::error::ApplicationError;
 use super::models::{
-    ArtifactState, ArtifactSummary, CanonSummary, ExportRecord, ExportSummary, NextAction,
-    ProjectFile, ProjectSnapshot, ProjectStatus, ReviewSummary, SourceSummary, TranslationState,
-    TranslationSummary,
+    ArtifactState, ArtifactSummary, CanonSummary, ExportCopyState, ExportRecord, ExportSummary,
+    NextAction, ProjectFile, ProjectSnapshot, ProjectStatus, ReviewSummary, SourceSummary,
+    TranslationState, TranslationSummary,
 };
 use super::project::{load_manifest, ProjectLayout};
 use std::fs;
@@ -118,13 +118,18 @@ fn translation_summary(manifest: &ProjectFile) -> Option<TranslationSummary> {
 }
 
 fn export_summary(record: &ExportRecord, layout: &ProjectLayout) -> ExportSummary {
+    let copy_state = super::publication_file::inspect_copy(&layout.export_dir, record, false);
     ExportSummary {
         format: record.format.clone(),
         relative_path: record.relative_path.clone(),
         chapters: record.chapters,
         created_at: record.created_at,
-        exists: layout.export_dir.join(&record.relative_path).is_file(),
+        exists: !matches!(
+            copy_state,
+            ExportCopyState::Missing | ExportCopyState::Unavailable
+        ),
         stale: record.stale,
+        copy_state,
     }
 }
 

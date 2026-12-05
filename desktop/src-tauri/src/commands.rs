@@ -5,8 +5,8 @@ use project_engine::application::{
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
     BookParagraphStyle, BookPilotAudit, BookPrintMargins, BookPrintProfile, BookPrintSceneBreak,
     BookPrintText, CheckedChapterRevision, CheckedChapterSave, CheckedChapterSaveCommit,
-    CheckedChapterTitle, CheckedManualEdit, DecisionAction, EditorChapterSnapshot, HistoryEvent,
-    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
+    CheckedChapterTitle, CheckedManualEdit, DecisionAction, EditorChapterSnapshot, ExportCopyCheck,
+    HistoryEvent, LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
     OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
     ProjectSnapshot, ReviewItemSummary, TranslationConfig, TranslationProgress,
     TranslationRevision, VecEventSink,
@@ -455,6 +455,11 @@ pub fn create_project(
 pub fn open_project(project_root: String) -> CommandResult<ProjectSnapshot> {
     let project = load_project(project_root).map_err(payload)?;
     ApplicationService.snapshot(&project).map_err(payload)
+}
+
+#[tauri::command]
+pub async fn verify_export_copies(project_root: String) -> CommandResult<Vec<ExportCopyCheck>> {
+    blocking(move || ApplicationService.verify_export_copies(&load_project(project_root)?)).await
 }
 
 #[tauri::command]
