@@ -39,6 +39,7 @@ pub use book_ir::{
 pub use book_ir_adapter::{
     manuscript_to_book_ir, manuscript_to_book_ir_with_inline_spans,
     manuscript_to_book_ir_with_script_spans, manuscript_to_book_ir_with_strong_spans,
+    primary_heading_block_id,
 };
 pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;

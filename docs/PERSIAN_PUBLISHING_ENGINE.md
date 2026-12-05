@@ -138,6 +138,13 @@ Existing unmarked Word source files retain their original import behavior.
 CRLF and CR use the same line-break semantics as LF. This is not a paragraph
 split command, EPUB layout support for new breaks, or native Word approval.
 
+For a source EPUB chapter heading, bold, emphasis, superscript and subscript
+follow their verified source markers when the checked Persian edit moves them.
+The regenerated Word heading and local preview use native formatting while the
+source-aware EPUB keeps its original heading and anchor. The saved title's
+identity and marker tree do not change; an edit that drops or invents a marker
+is rejected instead of flattening the heading.
+
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates
 `exports/manuscript-with-contents.docx` without replacing the plain DOCX.
