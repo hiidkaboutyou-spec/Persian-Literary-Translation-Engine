@@ -28,7 +28,7 @@ use quality_engine::{evaluate_translation, TerminologyRule};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use translation_core::{
     EchoProvider, OpenAIProvider, PipelineInput, TranslationPipeline, TranslationProvider,
@@ -1941,25 +1941,49 @@ fn export_publication(
     );
 
     let normalized = format.trim().to_ascii_lowercase();
-    let record = match normalized.as_str() {
-        "docx" => export_docx(layout, &manifest, &manuscript, with_word_contents)?,
-        "epub" => export_epub(
-            layout,
-            &manifest,
-            &manuscript,
-            document_engine::BookFontProfile::System,
-        )?,
-        "epub-vazirmatn" => export_epub(
-            layout,
-            &manifest,
-            &manuscript,
-            document_engine::BookFontProfile::Vazirmatn,
-        )?,
-        other => {
+    let basename = match (normalized.as_str(), with_word_contents) {
+        ("docx", false) => "manuscript.docx",
+        ("docx", true) => "manuscript-with-contents.docx",
+        ("epub", _) => "manuscript.epub",
+        ("epub-vazirmatn", _) => "manuscript-vazirmatn.epub",
+        (other, _) => {
             return Err(ApplicationError::ExportUnavailable(format!(
                 "unsupported export format '{other}'; expected docx, epub, or epub-vazirmatn"
             )))
         }
+    };
+    let (relative_path, content) = super::publication_file::write_publication_file(
+        &layout.export_dir,
+        basename,
+        |candidate| match normalized.as_str() {
+            "docx" => export_docx(
+                layout,
+                &manifest,
+                &manuscript,
+                with_word_contents,
+                candidate,
+            ),
+            _ => export_epub(
+                layout,
+                &manifest,
+                &manuscript,
+                if normalized == "epub-vazirmatn" {
+                    document_engine::BookFontProfile::Vazirmatn
+                } else {
+                    document_engine::BookFontProfile::System
+                },
+                candidate,
+            ),
+        },
+    )?;
+    let record = super::models::ExportRecord {
+        format: if normalized == "docx" { "docx" } else { "epub" }.to_owned(),
+        default_path: (relative_path != basename).then(|| basename.to_owned()),
+        content: Some(content),
+        relative_path,
+        chapters: manuscript.chapters.len(),
+        created_at: Utc::now(),
+        stale: false,
     };
 
     let mut manifest = super::project::load_manifest(layout)?;
@@ -2041,12 +2065,23 @@ fn load_translated_book_ir_for_publication(
         .publication_metadata
         .as_ref()
         .filter(|_| manuscript.source.format != DocumentFormat::Epub);
-    let title = metadata
-        .and_then(|m| m.title.as_deref())
-        .unwrap_or(&manifest.name);
+    let (source_title, source_author) = if manuscript.source.format == DocumentFormat::Epub {
+        document_engine::epub::publication_credit(Path::new(&manuscript.source.path))
+    } else {
+        (None, None)
+    };
+    let title = if manuscript.source.format == DocumentFormat::Epub {
+        // Presentation matches the complete original package credit without
+        // changing parser identity or moving existing translation checkpoints.
+        source_title.as_deref().unwrap_or(&manuscript.book.title)
+    } else {
+        metadata
+            .and_then(|m| m.title.as_deref())
+            .unwrap_or(&manifest.name)
+    };
     let mut translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
-    if let Some(author) = metadata.and_then(|m| m.author.as_ref()) {
-        translated.manuscript.book.author = Some(author.clone());
+    if let Some(author) = source_author.or_else(|| metadata.and_then(|m| m.author.clone())) {
+        translated.manuscript.book.author = Some(author);
     }
     latest_revision = latest_revision.max(metadata.map(|m| m.edited_at));
     document_engine::manuscript_to_book_ir_with_inline_spans(
@@ -2065,28 +2100,16 @@ fn export_docx(
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
-) -> Result<super::models::ExportRecord, ApplicationError> {
+    output: &Path,
+) -> Result<(), ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, manifest)?;
-    let relative_path = if with_contents {
-        "manuscript-with-contents.docx"
-    } else {
-        "manuscript.docx"
-    };
-    let path = layout.export_dir.join(relative_path);
     let result = if with_contents {
-        document_engine::export_book_ir_persian_docx_with_contents(&path, &book)
+        document_engine::export_book_ir_persian_docx_with_contents(output, &book)
     } else {
-        document_engine::export_book_ir_persian_docx(&path, &book)
+        document_engine::export_book_ir_persian_docx(output, &book)
     };
     result.map_err(|error| {
         ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
-    })?;
-    Ok(super::models::ExportRecord {
-        format: "docx".to_string(),
-        relative_path: relative_path.to_string(),
-        chapters: manuscript.chapters.len(),
-        created_at: Utc::now(),
-        stale: false,
     })
 }
 
@@ -2095,13 +2118,14 @@ fn export_epub(
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
     font_profile: document_engine::BookFontProfile,
-) -> Result<super::models::ExportRecord, ApplicationError> {
+    output: &Path,
+) -> Result<(), ApplicationError> {
     let source = manifest.source.as_ref().ok_or_else(|| {
         ApplicationError::ExportUnavailable("project has no imported source".to_string())
     })?;
     if source.format.eq_ignore_ascii_case("txt") && manuscript.source.format == DocumentFormat::Txt
     {
-        return export_authored_text_epub(layout, manifest, manuscript, font_profile);
+        return export_authored_text_epub(layout, manifest, manuscript, font_profile, output);
     }
     if font_profile != document_engine::BookFontProfile::System {
         return Err(ApplicationError::ExportUnavailable(
@@ -2188,10 +2212,9 @@ fn export_epub(
         })
         .collect::<Vec<_>>();
     let source_path = layout.root.join(&source.stored_relative_path);
-    let output = layout.export_dir.join("manuscript.epub");
     document_engine::export_translated_epub_with_chapter_labels(
         &source_path,
-        &output,
+        output,
         &manifest.target_language,
         &translations,
         &revised_headings,
@@ -2200,13 +2223,7 @@ fn export_epub(
         ApplicationError::ExportUnavailable(format!("EPUB round-trip export failed: {error}"))
     })?;
 
-    Ok(super::models::ExportRecord {
-        format: "epub".to_string(),
-        relative_path: "manuscript.epub".to_string(),
-        chapters: manuscript.chapters.len(),
-        created_at: Utc::now(),
-        stale: false,
-    })
+    Ok(())
 }
 
 /// Authored exports deliberately admit only plain TXT. Do not silently flatten
@@ -2216,7 +2233,8 @@ fn export_authored_text_epub(
     manifest: &super::models::ProjectFile,
     manuscript: &document_engine::Manuscript,
     font_profile: document_engine::BookFontProfile,
-) -> Result<super::models::ExportRecord, ApplicationError> {
+    output: &Path,
+) -> Result<(), ApplicationError> {
     let progress = load_progress(layout)?.ok_or_else(|| {
         ApplicationError::ExportUnavailable("authored EPUB needs complete saved translation".into())
     })?;
@@ -2241,18 +2259,7 @@ fn export_authored_text_epub(
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
     })?;
-    let relative_path = match font_profile {
-        document_engine::BookFontProfile::System => "manuscript.epub",
-        document_engine::BookFontProfile::Vazirmatn => "manuscript-vazirmatn.epub",
-    };
-    super::project::atomic_write_bytes(&layout.export_dir.join(relative_path), &bytes)?;
-    Ok(super::models::ExportRecord {
-        format: "epub".into(),
-        relative_path: relative_path.into(),
-        chapters: manuscript.chapters.len(),
-        created_at: Utc::now(),
-        stale: false,
-    })
+    Ok(fs::write(output, bytes)?)
 }
 
 // ---------------------------------------------------------------------------

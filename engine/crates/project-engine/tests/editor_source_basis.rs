@@ -248,3 +248,134 @@ fn explicit_new_run_for_reimported_source_keeps_previous_translation_and_export(
         .unwrap()
         .contains("B. Writer"));
 }
+
+#[test]
+fn renamed_source_starts_fresh_review_and_keeps_old_human_decisions() {
+    use project_engine::application::{ApplicationError, DecisionAction};
+    let temp = tempfile::tempdir().unwrap();
+    let first = temp.path().join("first.txt");
+    let revised = temp.path().join("revised.txt");
+    fs::write(
+        &first,
+        "Chapter 1\n\nFarhad waited there. Farhad remembered the garden.\n",
+    )
+    .unwrap();
+    fs::write(
+        &revised,
+        "Chapter 1\n\nNiloofar carried the lantern. Niloofar listened.\n",
+    )
+    .unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        temp.path().join("book"),
+        "Book",
+        Some(&first),
+        &mut sink,
+    )
+    .unwrap();
+    let original_analysis = service.analyze_book(&project, &mut sink).unwrap();
+    let old = service
+        .list_review_items(&project, None, None)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.subject.contains("Farhad"))
+        .expect("old character proposal");
+    service
+        .decide_review_item(
+            &project,
+            &old.id,
+            DecisionAction::Reject,
+            None,
+            "Reader",
+            "Reviewed older source",
+            &mut sink,
+        )
+        .unwrap();
+    let old_ledger = fs::read(&project.layout.review_file).unwrap();
+    let analytical = project.layout.intelligence_dir.join("deterministic.json");
+    let old_analysis = fs::read(&analytical).unwrap();
+    let archive_root = project.layout.root.join("review/archive");
+    service.import_book(&project, &revised, &mut sink).unwrap();
+
+    assert_eq!(service.snapshot(&project).unwrap().review.total, 0);
+    assert!(matches!(
+        service.get_review_item(&project, &old.id),
+        Err(ApplicationError::AnalysisFailed(_))
+    ));
+    assert!(matches!(
+        service.decide_review_item(
+            &project,
+            &old.id,
+            DecisionAction::Defer,
+            None,
+            "Reader",
+            "Old source",
+            &mut sink
+        ),
+        Err(ApplicationError::AnalysisFailed(_))
+    ));
+    assert_eq!(fs::read(&project.layout.review_file).unwrap(), old_ledger);
+
+    // A ledger that cannot be tied to the project's last analyzed source is
+    // neither silently attached nor used to generate replacement artifacts.
+    let mut unrelated: serde_json::Value = serde_json::from_slice(&old_ledger).unwrap();
+    unrelated["manuscript_id"] = serde_json::json!("unrelated-manuscript");
+    let unrelated = serde_json::to_vec(&unrelated).unwrap();
+    fs::write(&project.layout.review_file, &unrelated).unwrap();
+    assert!(service.analyze_book(&project, &mut sink).is_err());
+    assert_eq!(fs::read(&project.layout.review_file).unwrap(), unrelated);
+    assert_eq!(fs::read(&analytical).unwrap(), old_analysis);
+    assert!(!archive_root.exists());
+    fs::write(&project.layout.review_file, &old_ledger).unwrap();
+
+    fs::write(&archive_root, "reserved").unwrap();
+    assert!(service.analyze_book(&project, &mut sink).is_err());
+    assert_eq!(fs::read(&project.layout.review_file).unwrap(), old_ledger);
+    assert_eq!(fs::read(&analytical).unwrap(), old_analysis);
+    fs::remove_file(&archive_root).unwrap();
+
+    let new_analysis = service.analyze_book(&project, &mut sink).unwrap();
+    assert_ne!(original_analysis.manuscript_id, new_analysis.manuscript_id);
+    let list = service.list_review_items(&project, None, None).unwrap();
+    assert!(list.iter().any(|item| item.subject.contains("Niloofar")));
+    assert!(!list.iter().any(|item| item.id == old.id));
+    assert_eq!(service.snapshot(&project).unwrap().review.rejected, 0);
+    let stored = fs::read_dir(&archive_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(
+        fs::read(stored.join("review-ledger.json")).unwrap(),
+        old_ledger
+    );
+    let earlier = fs::read_dir(&stored)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("deterministic-")
+        })
+        .unwrap();
+    assert_eq!(fs::read(earlier).unwrap(), old_analysis);
+    service.analyze_book(&project, &mut sink).unwrap();
+    assert_eq!(fs::read_dir(&archive_root).unwrap().count(), 1);
+    service
+        .start_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+    assert!(service
+        .render_book_preview_html(&project)
+        .unwrap()
+        .contains("Niloofar"));
+}

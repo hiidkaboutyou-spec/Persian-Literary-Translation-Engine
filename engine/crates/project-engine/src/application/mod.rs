@@ -14,6 +14,7 @@ mod offline_editor_html;
 pub mod pilot_audit;
 pub mod pilot_review;
 pub mod project;
+mod publication_file;
 pub mod publication_metadata;
 pub mod review;
 pub mod service;
@@ -34,9 +35,9 @@ pub use literary_review::{
     LiteraryReviewRunSummary, LiteraryReviewSettings,
 };
 pub use models::{
-    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, HistoryEvent, NextAction,
-    ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary,
-    ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
+    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, ExportCopyCheck, ExportCopyState,
+    HistoryEvent, NextAction, ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus,
+    ReviewItemSummary, ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
     TranslationRevision, TranslationState, VecEventSink,
 };
 pub use offline_editor_html::OfflineEditorImport;
