@@ -3575,6 +3575,22 @@ fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
                 .first()
                 .is_some_and(|r| r.label == "1")));
     let reopened = ApplicationService::open_project(&root).unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(preview.matches("role=\"doc-noteref\"").count(), 1);
+    assert_eq!(preview.matches("role=\"doc-footnote\"").count(), 1);
+    assert_eq!(preview.matches("role=\"doc-backlink\"").count(), 1);
+    assert!(preview.contains("ساحلِ قدیمی، یک سطر معمولی<sup><a "));
+    assert!(preview.contains(">1</a></sup>."));
+    assert!(preview.contains("توضیحِ ثبت‌شده. بازگشت"));
+    assert!(!preview.contains("href=\"#note-one\""));
+    assert!(!preview.contains("href=\"#ref-one\""));
+    let print = service
+        .render_book_preview_html_with_profile(
+            &reopened,
+            Some(document_engine::BookPrintProfile::CompactPaperback),
+        )
+        .unwrap();
+    assert!(!print.contains("doc-noteref") && !print.contains("doc-backlink"));
     let snapshot = service.snapshot(&reopened).unwrap();
     assert_eq!(
         snapshot

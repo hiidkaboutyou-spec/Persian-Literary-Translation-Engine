@@ -55,6 +55,64 @@ pub fn preserves_epub_note_reference_labels(
     remaining.is_empty()
 }
 
+/// Locate verified source note labels in visible edited prose. A caller has
+/// already checked the complete source marker tree. Old altered labels are
+/// skipped rather than linked to an incorrect number.
+pub fn visible_epub_note_spans<'a>(
+    edited: &str,
+    location: &'a crate::models::SourceLocation,
+) -> Vec<(&'a crate::models::EpubNoteReference, crate::InlineSpan)> {
+    if location.epub_note_references.is_empty() {
+        return Vec::new();
+    }
+    let references = location
+        .epub_note_references
+        .iter()
+        .map(|r| (r.marker_id.as_str(), r))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let breaks = location
+        .epub_break_marker_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut visible = 0;
+    let mut scan = 0;
+    let mut result = Vec::new();
+    for piece in edited.split_inclusive('>') {
+        scan += piece.len();
+        let Some(start) = piece.rfind('<') else {
+            visible += piece.len();
+            continue;
+        };
+        let token = &piece[start..];
+        if let Some(open) = parse_paired_marker_open(token) {
+            visible += start;
+            if let Some(r) = references.get(open.id.as_str()) {
+                let tail = &edited[scan..];
+                if tail
+                    .strip_prefix(&r.label)
+                    .is_some_and(|s| s.starts_with(&format!("</{}>", r.marker_id)))
+                {
+                    result.push((
+                        *r,
+                        crate::InlineSpan {
+                            start: visible,
+                            end: visible + r.label.len(),
+                        },
+                    ));
+                }
+            }
+        } else if let Some(marker) = parse_empty_marker(token) {
+            visible += start + usize::from(breaks.contains(marker.id.as_str()));
+        } else if parse_marker_close(token).is_some() {
+            visible += start;
+        } else {
+            visible += piece.len();
+        }
+    }
+    result
+}
+
 /// Project a BookForge-marked block as visible prose for plain Book IR runs.
 /// This is not EPUB reconstruction: the original marked revisions remain
 /// authoritative there. A mismatched anchored tree must not leak markers or
