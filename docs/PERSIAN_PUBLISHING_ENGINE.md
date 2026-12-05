@@ -338,7 +338,10 @@ Each profile is a tokenized publication theme, not a separate exporter.
 
 ### User-adjustable settings
 
-- book/trim size and margins;
+- book/trim size and margins. In local A5/B5 print previews **Extra space
+  at the spine** (CLI `--print-margins binding`) mirrors the margins for
+  facing pages. It shifts 3 mm from the outer to the inner margin without
+  narrowing the text area or changing the screen or archive exports;
 - body font and heading font from approved bundled families;
 - body size, leading, paragraph indent/spacing. In local HTML print
   previews choose **Larger text and more line space** (CLI

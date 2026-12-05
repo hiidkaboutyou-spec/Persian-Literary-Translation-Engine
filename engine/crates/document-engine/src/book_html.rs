@@ -167,6 +167,36 @@ const PRINT_SCENE_RULE_STYLE: &str = r#"
 }
 "#;
 
+/// Adjust the physical inner and outer margins on facing print pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintMargins {
+    #[default]
+    Balanced,
+    Binding,
+}
+
+impl BookPrintMargins {
+    fn css(self, profile: BookPrintProfile) -> &'static str {
+        // Keep the text area width unchanged. On the physical left page the
+        // spine is on the right, and vice versa, including RTL books.
+        match (self, profile) {
+            (Self::Balanced, _) => "",
+            (Self::Binding, BookPrintProfile::CompactPaperback) => {
+                r#"
+@page :left { margin-left: 14mm; margin-right: 20mm; }
+@page :right { margin-left: 20mm; margin-right: 14mm; }
+"#
+            }
+            (Self::Binding, BookPrintProfile::LargeReading) => {
+                r#"
+@page :left { margin-left: 17mm; margin-right: 23mm; }
+@page :right { margin-left: 23mm; margin-right: 17mm; }
+"#
+            }
+        }
+    }
+}
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -180,6 +210,7 @@ pub struct BookHtmlOptions {
     /// Optional larger prose and extra leading without changing the trim.
     pub print_text: BookPrintText,
     pub print_scene_break: BookPrintSceneBreak,
+    pub print_margins: BookPrintMargins,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -241,6 +272,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     if options.print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
         return Err(BookIrError::PrintSceneRuleRequiresPaper);
     }
+    if options.print_margins != BookPrintMargins::Balanced && profile.is_none() {
+        return Err(BookIrError::PrintBindingMarginsRequirePaper);
+    }
     if first_line && profile.is_none() {
         return Err(BookIrError::ParagraphStyleRequiresPaper);
     }
@@ -282,6 +316,7 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if let Some(profile) = profile {
         html.push_str(profile.css());
+        html.push_str(options.print_margins.css(profile));
         html.push_str(options.print_text.css(profile));
         if options.print_scene_break == BookPrintSceneBreak::ShortRule {
             html.push_str(PRINT_SCENE_RULE_STYLE);
@@ -593,6 +628,41 @@ mod tests {
         assert!(!baseline.contains(scheme));
         assert!(!baseline.contains("font-src data:;"));
         assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
+    }
+
+    #[test]
+    fn binding_margins_only_add_mirrored_page_rules_for_supported_trim() {
+        let book = BookIr::new("novel", "شهر و باغ");
+        let options = BookHtmlOptions {
+            print_margins: BookPrintMargins::Binding,
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, options),
+            Err(BookIrError::PrintBindingMarginsRequirePaper)
+        );
+        for (profile, inner, outer) in [
+            (BookPrintProfile::CompactPaperback, 20, 14),
+            (BookPrintProfile::LargeReading, 23, 17),
+        ] {
+            let baseline = render_persian_book_html_with_print_profile(&book, profile).unwrap();
+            let with_binding = render_persian_book_html_with_options(
+                &book,
+                BookHtmlOptions {
+                    print_profile: Some(profile),
+                    ..options
+                },
+            )
+            .unwrap();
+            let rules = BookPrintMargins::Binding.css(profile);
+            assert!(rules.contains(&format!(
+                "@page :left {{ margin-left: {outer}mm; margin-right: {inner}mm; }}"
+            )));
+            assert!(rules.contains(&format!(
+                "@page :right {{ margin-left: {inner}mm; margin-right: {outer}mm; }}"
+            )));
+            assert_eq!(with_binding.replacen(rules, "", 1), baseline);
+        }
     }
 
     #[test]
