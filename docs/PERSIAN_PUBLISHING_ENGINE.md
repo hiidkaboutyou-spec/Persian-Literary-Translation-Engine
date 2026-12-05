@@ -36,6 +36,11 @@ The web app is the canonical editing surface. A single structured **Book IR** is
 
 ## Editability contract
 
+In the desktop Translation Editor, **Find in this chapter** locates exact
+source or translation text, including unsaved edits. Enter moves to the next
+matching paragraph and Shift+Enter moves to the previous one. Search stays in
+the current chapter and does not change or save the manuscript.
+
 ### Canonical editing
 
 All substantive editing happens against the persisted Book IR in the web app. Any edit to translated text, headings, notes, names, paragraph structure, or publication settings can regenerate every export format.

@@ -622,9 +622,69 @@ function renderGlossary(items, current) {
 function loadGlossary(project) {
   return loadLocalList("glossary", "list_glossary_entries", {}, renderGlossary, project);
 }
+function chapterFindMatches(editor, query) {
+  if (!currentChapterEditor(editor) || !query) return [];
+  return editor.rows.flatMap((row, index) =>
+    (row.paragraph.source || "").includes(query) || row.textarea.value.includes(query) ? [index] : []);
+}
+
+function setChapterFindTarget(editor, index) {
+  if (!currentChapterEditor(editor) || editor.findIndex === index) return;
+  const previous = editor.rows[editor.findIndex];
+  if (previous) previous.block.className = previous.baseClassName;
+  editor.findIndex = index;
+  const row = editor.rows[index];
+  if (row) row.block.className = row.baseClassName + " chapter-find-match";
+}
+
+function refreshChapterFind() {
+  const editor = state.chapterEditor;
+  const input = $("chapter-find-text");
+  const ready = currentChapterEditor(editor) && !state.chapterNavigationPending;
+  input.disabled = !ready;
+  const query = input.value.trim();
+  const hits = ready ? chapterFindMatches(editor, query) : [];
+  $("chapter-find-next").disabled = $("chapter-find-previous").disabled = !hits.length;
+  const active = hits.indexOf(editor?.findIndex);
+  if (active < 0 && currentChapterEditor(editor)) setChapterFindTarget(editor, null);
+  const message = !ready || !query ? "" : active >= 0
+    ? `Match ${active + 1} of ${hits.length} · paragraph ${editor.findIndex + 1}`
+    : hits.length ? `${hits.length} matching paragraph${hits.length === 1 ? "" : "s"}`
+    : "No match in this chapter.";
+  const status = $("chapter-find-status");
+  if (status.textContent !== message) status.textContent = message;
+  return hits;
+}
+
+function moveChapterFind(step) {
+  const editor = state.chapterEditor;
+  const hits = refreshChapterFind();
+  if (!hits.length) return;
+  const active = hits.indexOf(editor.findIndex);
+  const next = active < 0 ? (step > 0 ? 0 : hits.length - 1)
+    : (active + step + hits.length) % hits.length;
+  const index = hits[next];
+  setChapterFindTarget(editor, index);
+  editor.rows[index].block.scrollIntoView({ block: "center" });
+  refreshChapterFind();
+}
+
+$("chapter-find-text").addEventListener("input", () => {
+  setChapterFindTarget(state.chapterEditor, null);
+  refreshChapterFind();
+});
+$("chapter-find-text").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  moveChapterFind(event.shiftKey ? -1 : 1);
+});
+$("chapter-find-previous").addEventListener("click", () => moveChapterFind(-1));
+$("chapter-find-next").addEventListener("click", () => moveChapterFind(1));
+
 function clearChapterEditor() {
   state.editorLoadEpoch++;
   state.chapterEditor = null;
+  $("chapter-find-text").value = "";
   $("editor-chapter-title").value = "";
   refreshChapterSaveControls();
   $("chapter-meta").replaceChildren();
@@ -696,6 +756,7 @@ function refreshChapterSaveControls() {
   const editor = state.chapterEditor;
   const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
     || state.chapterNavigationPending;
+  refreshChapterFind();
   $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
   $("editor-chapter-title").disabled = !currentChapterEditor(editor);
   $("editor-chapter-title").readOnly = state.chapterNavigationPending;
@@ -909,6 +970,8 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     savedTitle, titleRevisionCount: chapter.title_revisions?.length || 0, titleStale: false,
   };
   state.chapterEditor = editorState;
+  editorState.findIndex = null;
+  $("chapter-find-text").value = "";
   chapter.paragraphs.forEach((paragraph) => {
     const block = document.createElement("div");
     block.className = paragraph.paragraph_id === focusParagraphId ? "paragraph pilot-focused" : "paragraph";
@@ -929,16 +992,20 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
       layoutCheckbox.setAttribute("aria-label", "Split this into two output paragraphs");
     }
     const row = {
-      paragraph, textarea, save, restore, layoutCheckbox,
+      paragraph, textarea, save, restore, layoutCheckbox, block, baseClassName: block.className,
       previousDraft: previousParagraphDraft(paragraph, layoutCheckbox != null),
       revisionCount: paragraph.revisions.length, stale: false,
     };
     editorState.rows.push(row);
-    textarea.addEventListener("input", () => refreshPreviousDraftControl(editorState, row));
+    textarea.addEventListener("input", () => {
+      refreshPreviousDraftControl(editorState, row);
+      if (currentChapterEditor(editorState) && $("chapter-find-text").value.trim()) refreshChapterFind();
+    });
     layoutCheckbox?.addEventListener("change", () => refreshPreviousDraftControl(editorState, row));
     restore.addEventListener("click", () => {
       if (!block.isConnected || !canLoadPreviousDraft(editorState, row)) return;
       textarea.value = row.previousDraft.text;
+      refreshChapterFind();
       if (row.layoutCheckbox) row.layoutCheckbox.checked = row.previousDraft.split;
       refreshPreviousDraftControl(editorState, row);
       textarea.focus();

@@ -258,6 +258,13 @@
             <label>Published chapter title<input id="editor-chapter-title" dir="auto" disabled></label>
             <button id="save-chapter-title" disabled>Save title</button>
           </div>
+          <div class="button-row chapter-find">
+            <label for="chapter-find-text">Find in this chapter</label>
+            <input id="chapter-find-text" type="search" dir="auto" maxlength="256" placeholder="Source or translation" aria-describedby="chapter-find-status" disabled>
+            <button type="button" id="chapter-find-previous" disabled>Previous match</button>
+            <button type="button" id="chapter-find-next" disabled>Next match</button>
+            <span id="chapter-find-status" class="meta" role="status"></span>
+          </div>
           <div id="paragraph-editor" class="paragraph-editor empty-state">Load a translated chapter.</div>
         </article>
       </section>
