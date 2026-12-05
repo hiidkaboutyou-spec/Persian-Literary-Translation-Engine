@@ -64,6 +64,9 @@ pub struct SourceLocation {
     /// Source-confirmed EPUB block quote or known Word quotation style.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub publication_quote: bool,
+    /// Explicit, source-confirmed EPUB footnote body, not typography.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub epub_footnote: bool,
     /// Explicit DOCX scene ornament immediately preceding this scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_break_marker: Option<String>,
@@ -87,6 +90,7 @@ impl SourceLocation {
             epub_break_marker_ids: Vec::new(),
             heading_level: None,
             publication_quote: false,
+            epub_footnote: false,
             scene_break_marker: None,
         }
     }

@@ -237,7 +237,8 @@ function snapshotItem(label, value) {
 
 function publicationSnapshotValue(record) {
   if (!record) return "Not created";
-  const label = record.format + " · " + record.relative_path;
+  const limitation = record.epub_footnotes_as_text ? " · Footnotes are plain text" : "";
+  const label = record.format + " · " + record.relative_path + limitation;
   if (record.copy_state === "unavailable") return label + " · Unavailable";
   if (record.exists === false) return label + " · Missing";
   if (record.copy_state === "changed_outside_project") {
@@ -2042,7 +2043,11 @@ $("export-project").addEventListener("click", async () => {
       "epub-vazirmatn": "EPUB with Vazirmatn font exported.",
     };
     const complete = editionNotice[format] ?? record.format.toUpperCase() + " export completed.";
-    showNotice(record.default_path ? complete + " Earlier files were kept." : complete);
+    let notice = record.default_path ? complete + " Earlier files were kept." : complete;
+    if (record.epub_footnotes_as_text) {
+      notice += " Footnotes are plain text in this Word file. Export EPUB to keep the notes and their links.";
+    }
+    showNotice(notice, record.epub_footnotes_as_text ? "warning" : "success");
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {

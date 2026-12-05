@@ -3437,6 +3437,7 @@ fn epub_primary_chapter_heading_keeps_native_emphasis_and_scripts_after_checked_
     let word = service
         .export_project_as(&reopened, "docx", &mut sink)
         .unwrap();
+    assert!(!word.epub_footnotes_as_text);
     let word_path = reopened.layout.export_dir.join(word.relative_path);
     assert_eq!(
         document_engine::ingest_file(&word_path).unwrap().chapters[0].title,
@@ -3473,5 +3474,83 @@ fn epub_primary_chapter_heading_keeps_native_emphasis_and_scripts_after_checked_
     assert_eq!(saved.chapter_id, before.chapter_id);
     assert_eq!(saved.title_source_block_id, before.title_source_block_id);
     assert_eq!(saved.translated_title.as_deref(), Some(EDITED));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}
+
+#[test]
+fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-footnote-roundtrip.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&source, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Notes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let imported = document_engine::ingest_file(&source).unwrap();
+    let notes = imported
+        .translation_units()
+        .filter(|p| p.source.epub_footnote)
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].original_text.contains("clarification"));
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let (main, note) = (
+        chapter
+            .paragraphs
+            .iter()
+            .find(|p| p.source.contains("old pier"))
+            .unwrap(),
+        chapter
+            .paragraphs
+            .iter()
+            .find(|p| p.source.contains("clarification"))
+            .unwrap(),
+    );
+    let main_body = "ساحلِ قدیمی<m1><m2>1</m2></m1>، یک سطر معمولی.";
+    let note_body = "توضیحِ ثبت‌شده. <m1>بازگشت</m1>";
+    for (p, body) in [(main, main_body), (note, note_body)] {
+        service
+            .apply_manual_translation_edit(&project, 0, &p.paragraph_id, body, None, &mut sink)
+            .unwrap();
+    }
+    let plain = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let toc = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    assert!(plain.epub_footnotes_as_text && toc.epub_footnotes_as_text);
+    assert!(!epub.epub_footnotes_as_text);
+    let word =
+        document_engine::ingest_file(project.layout.export_dir.join(&plain.relative_path)).unwrap();
+    assert!(word
+        .translation_units()
+        .any(|p| p.original_text == "توضیحِ ثبت‌شده. بازگشت"));
+    let edition =
+        document_engine::ingest_file(project.layout.export_dir.join(&epub.relative_path)).unwrap();
+    assert!(edition
+        .translation_units()
+        .any(|p| p.source.epub_footnote && p.original_text == note_body));
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let snapshot = service.snapshot(&reopened).unwrap();
+    assert_eq!(
+        snapshot
+            .exports
+            .iter()
+            .filter(|p| p.epub_footnotes_as_text)
+            .count(),
+        2
+    );
+    assert!(snapshot
+        .exports
+        .iter()
+        .all(|p| p.epub_footnotes_as_text == (p.format == "docx")));
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }

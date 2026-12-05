@@ -188,3 +188,18 @@ test("incompatible selection after changing sources never dispatches a substitut
   await button.events.click();
   assert.deepEqual(calls[0], ["export_project", { projectRoot: "/project/book", format: "epub" }]);
 });
+
+test("Word reports flattened EPUB footnotes immediately and on reopened export status", async () => {
+  const record = { format: "docx", relative_path: "manuscript.docx", epub_footnotes_as_text: true };
+  const { ctx, element } = harness(async (command) => {
+    if (command === "export_project") return record;
+    assert.equal(command, "open_project");
+    return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [], export: record };
+  });
+  element("export-format").value = "docx";
+  await element("export-project").events.click();
+  assert.equal(element("export-result").textContent, "manuscript.docx");
+  assert.match(element("notice").textContent, /Footnotes are plain text.*Export EPUB to keep the notes and their links/);
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Footnotes are plain text/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx", relative_path:"old.docx"})', ctx), /footnotes/i);
+});

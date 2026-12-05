@@ -163,6 +163,9 @@ pub struct ExportRecord {
     /// The file is the last export but no longer represents every saved edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+    /// This Word copy retained EPUB note text but does not have native notes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub epub_footnotes_as_text: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +358,8 @@ pub struct ExportSummary {
     pub stale: bool,
     #[serde(default)]
     pub copy_state: ExportCopyState,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub epub_footnotes_as_text: bool,
 }
 
 // ---------------------------------------------------------------------------
