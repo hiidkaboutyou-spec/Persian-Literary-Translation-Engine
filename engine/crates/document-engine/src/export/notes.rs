@@ -54,26 +54,38 @@ impl<'a> Notes<'a> {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
-        let automatic = book
-            .note_references
-            .iter()
-            .any(|reference| reference.label.chars().count() > 1);
         let mut refs = BTreeMap::<&str, Vec<_>>::new();
         for r in &book.note_references {
-            if automatic {
-                crate::docx::native_notes::automatic_label(&r.label)?;
-            } else if !matches!(
-                r.label.chars().next(),
-                Some('0'..='9' | '۰'..='۹' | '٠'..='٩')
-            ) {
-                return None;
-            }
             refs.entry(&r.source_block_id).or_default().push(r);
+        }
+        // Match physical citation order, not source-assigned block IDs.
+        // Automatic numbering also avoids duplicate custom marks in some
+        // editors, but only when it preserves every source label exactly.
+        let mut labels = book
+            .blocks
+            .iter()
+            .filter_map(|block| refs.get(block.id()))
+            .flatten()
+            .map(|r| crate::docx::native_notes::automatic_label(&r.label));
+        let automatic_start = labels.next().flatten().filter(|start| {
+            labels
+                .zip((*start + 1)..)
+                .all(|(label, expected)| label == Some(expected))
+        });
+        let automatic = automatic_start.is_some();
+        if !automatic
+            && book.note_references.iter().any(|r| {
+                let mut chars = r.label.chars();
+                !matches!(chars.next(), Some('0'..='9' | '۰'..='۹' | '٠'..='٩'))
+                    || chars.next().is_some()
+            })
+        {
+            return None;
         }
         let mut notes = Self {
             marks: BTreeMap::new(),
             bodies: BTreeSet::new(),
-            automatic_start: None,
+            automatic_start,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
@@ -87,15 +99,6 @@ impl<'a> Notes<'a> {
             let source = paragraphs.get(block.id())?;
             let mut marks = Vec::new();
             for r in references {
-                if automatic {
-                    // Evaluate numbering in the same document order the writer
-                    // uses for the actual references, not source-assigned ids.
-                    let label = crate::docx::native_notes::automatic_label(&r.label)?;
-                    let start = *notes.automatic_start.get_or_insert(label);
-                    if start.checked_add(u32::try_from(next - 1).ok()?)? != label {
-                        return None;
-                    }
-                }
                 let body = paragraphs.get(r.target_block_id.as_str())?;
                 // This profile does not move additional external links into a
                 // different story with its own relationship scope.
@@ -258,13 +261,21 @@ mod tests {
     fn only_a_complete_unpadded_decimal_sequence_gets_automatic_numbering() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("notes.docx");
-        for (pair, automatic) in [
-            (["9", "10"], true),
-            (["98", "100"], false),
-            (["98", "۹۹"], false),
-            (["100", "99"], false),
-            (["098", "099"], false),
-            (["1", "98"], false),
+        for (pair, automatic, native) in [
+            (["1", "2"], true, true),
+            (["4", "5"], true, true),
+            (["9", "10"], true, true),
+            (["1", "3"], false, true),
+            (["1", "1"], false, true),
+            (["2", "1"], false, true),
+            (["0", "1"], false, true),
+            (["۱", "۲"], false, true),
+            (["1", "٢"], false, true),
+            (["98", "100"], false, false),
+            (["98", "۹۹"], false, false),
+            (["100", "99"], false, false),
+            (["098", "099"], false, false),
+            (["1", "98"], false, false),
         ] {
             let text = format!("سر {} میان {} آخر", pair[0], pair[1]);
             let mut book = BookIr::new("notes", "کتاب");
@@ -297,7 +308,24 @@ mod tests {
                     &path, &book, false, 2
                 )
                 .unwrap(),
-                automatic,
+                native,
+                "{pair:?}"
+            );
+            let mut package = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let document = {
+                use std::io::Read as _;
+                let mut xml = String::new();
+                package
+                    .by_name("word/document.xml")
+                    .unwrap()
+                    .read_to_string(&mut xml)
+                    .unwrap();
+                xml
+            };
+            assert_eq!(document.contains("<w:numStart"), automatic, "{pair:?}");
+            assert_eq!(
+                document.contains("w:customMarkFollows"),
+                native && !automatic,
                 "{pair:?}"
             );
             let ingested = crate::ingest_file(&path).unwrap();
@@ -305,11 +333,75 @@ mod tests {
             assert_eq!(text_units[0].original_text, text, "{pair:?}");
             assert_eq!(
                 text_units.iter().filter(|u| u.source.docx_footnote).count(),
-                if automatic { 2 } else { 0 },
+                if native { 2 } else { 0 },
                 "{pair:?}"
             );
             assert!(text_units.iter().any(|u| u.original_text == "پاورقی یک"));
             assert!(text_units.iter().any(|u| u.original_text == "پاورقی دو"));
         }
+    }
+    #[test]
+    fn short_automatic_sequence_follows_book_order_not_block_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("notes.docx");
+        let mut book = BookIr::new("notes", "کتاب");
+        for (id, value) in [
+            ("z-first", "سر4"),
+            ("extra", "عبارت معمولی"),
+            ("a-later", "عبارت5"),
+            ("note-first", "یادداشتِ چهار"),
+            ("note-later", "یادداشتِ پنج"),
+        ] {
+            book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+                id: id.into(),
+                runs: vec![InlineRun::persian(value)],
+                quote: false,
+            }));
+        }
+        let reference = |source: &str, body: &str, notes: &str, label: &str| {
+            let start = body.find(label).unwrap();
+            BookNoteReference {
+                source_block_id: source.into(),
+                target_block_id: notes.into(),
+                label: label.into(),
+                span: InlineSpan {
+                    start,
+                    end: start + 1,
+                },
+            }
+        };
+        book.set_verified_note_references(vec![
+            reference("a-later", "عبارت5", "note-later", "5"),
+            reference("z-first", "سر4", "note-first", "4"),
+        ])
+        .unwrap();
+        assert!(
+            super::super::export_book_ir_persian_docx_with_verified_notes(&path, &book, false, 2)
+                .unwrap()
+        );
+        let ingested = crate::ingest_file(&path).unwrap();
+        assert_eq!(
+            ingested
+                .translation_units()
+                .map(|u| u.original_text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "سر4",
+                "یادداشتِ چهار",
+                "عبارت معمولی",
+                "عبارت5",
+                "یادداشتِ پنج"
+            ]
+        );
+        let mut package = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut document = String::new();
+        use std::io::Read as _;
+        package
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        assert!(document.contains(r#"<w:numStart w:val="4"/>"#));
+        assert!(!document.contains("w:customMarkFollows"));
     }
 }
