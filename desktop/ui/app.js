@@ -186,6 +186,10 @@ function updateBookPreviewControls(enabled) {
   sceneBreak.disabled = disabled || !hasPaper;
   const margins = $("preview-print-margins");
   margins.disabled = disabled || !hasPaper;
+  const folios = $("preview-print-folios");
+  const isPrintBook = hasPaper && flow.value === "print-book";
+  folios.disabled = disabled || !isPrintBook;
+  if (!isPrintBook) folios.value = "centered";
   if (!hasPaper) {
     flow.value = "continuous";
     paragraphs.value = "spaced";
@@ -1451,6 +1455,10 @@ $("preview-print-profile").addEventListener("change", () => {
   updateBookPreviewControls(Boolean(state.projectRoot));
 });
 
+$("preview-chapter-layout").addEventListener("change", () => {
+  updateBookPreviewControls(Boolean(state.projectRoot));
+});
+
 $("save-book-preview").addEventListener("click", async () => {
   const selection = captureProjectSelection();
   if (!selection || state.previewSaving || state.publicationMetadataBusy) return;
@@ -1467,6 +1475,9 @@ $("save-book-preview").addEventListener("click", async () => {
     if ($("preview-print-text").value === "larger") appearance.textSize = "larger";
     if ($("preview-scene-break").value === "short-rule") appearance.sceneBreak = "short-rule";
     if ($("preview-print-margins").value === "binding") appearance.margins = "binding";
+    if (chapterLayout === "print-book" && $("preview-print-folios").value === "outer") {
+      appearance.folios = "outer";
+    }
     if (Object.keys(appearance).length) args.printAppearance = appearance;
   }
   state.previewSaving = true;

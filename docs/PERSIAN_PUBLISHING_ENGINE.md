@@ -369,7 +369,10 @@ Each profile is a tokenized publication theme, not a separate exporter.
   A5/B5 print previews (CLI `--print-scene-break short-rule`) styles
   scene separators without replacing actual ornament/text, changing screen
   appearance, or writing to the manuscript;
-- page-number position;
+- page-number position. For A5/B5 **Book** layout, the local preview can
+  place Persian page numbers at the outside corners of facing pages
+  (CLI `--print-folios outer`). The title page stays unnumbered on paper;
+  text flow, screen preview, Word and EPUB do not change;
 - running header behavior;
 - justification vs ragged-start/end policy where the format supports it;
 - Persian vs Latin digit presentation rules by content type;

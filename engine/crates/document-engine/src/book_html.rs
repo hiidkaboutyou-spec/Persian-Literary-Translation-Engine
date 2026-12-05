@@ -55,6 +55,20 @@ const PRINT_BOOK_STYLE: &str = r#"
 }
 "#;
 
+const OUTER_FOLIO_STYLE: &str = r#"
+@page { @bottom-center { content: none; } }
+@page :left {
+  @bottom-left { content: counter(page, persian); text-align: left; font-size: 9pt; font-family: serif; color: #333; }
+}
+@page :right {
+  @bottom-right { content: counter(page, persian); text-align: right; font-size: 9pt; font-family: serif; color: #333; }
+}
+@page :first {
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+"#;
+
 const FIRST_LINE_STYLE: &str = r#"
 @media print {
   main > p[data-block-id] { margin-block: 0; text-indent: 1.25em; }
@@ -197,6 +211,14 @@ impl BookPrintMargins {
     }
 }
 
+/// Position Persian page numbers on the physical printed sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintFolios {
+    #[default]
+    Centered,
+    Outer,
+}
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -211,6 +233,7 @@ pub struct BookHtmlOptions {
     pub print_text: BookPrintText,
     pub print_scene_break: BookPrintSceneBreak,
     pub print_margins: BookPrintMargins,
+    pub print_folios: BookPrintFolios,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -278,6 +301,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     if first_line && profile.is_none() {
         return Err(BookIrError::ParagraphStyleRequiresPaper);
     }
+    if options.print_folios == BookPrintFolios::Outer && !print_book {
+        return Err(BookIrError::OuterFoliosRequirePrintBook);
+    }
     if print_book && profile.is_none() {
         return Err(BookIrError::PrintBookRequiresPaper);
     }
@@ -324,6 +350,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
+        if options.print_folios == BookPrintFolios::Outer {
+            html.push_str(OUTER_FOLIO_STYLE);
+        }
     }
     if first_line {
         html.push_str(FIRST_LINE_STYLE);
@@ -628,6 +657,43 @@ mod tests {
         assert!(!baseline.contains(scheme));
         assert!(!baseline.contains("font-src data:;"));
         assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
+    }
+
+    #[test]
+    fn outer_folios_are_print_book_only_and_do_not_change_body_markup() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+            id: "opening".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("فصل نخست")],
+        }));
+        let outer = BookHtmlOptions {
+            print_folios: BookPrintFolios::Outer,
+            print_profile: Some(BookPrintProfile::CompactPaperback),
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, outer),
+            Err(BookIrError::OuterFoliosRequirePrintBook)
+        );
+        let outer = BookHtmlOptions {
+            chapter_layout: BookChapterLayout::PrintBook,
+            print_margins: BookPrintMargins::Binding,
+            ..outer
+        };
+        let default = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_folios: BookPrintFolios::Centered,
+                ..outer
+            },
+        )
+        .unwrap();
+        let preview = render_persian_book_html_with_options(&book, outer).unwrap();
+        assert_eq!(preview.replacen(OUTER_FOLIO_STYLE, "", 1), default);
+        assert!(OUTER_FOLIO_STYLE.contains("@page :left {"));
+        assert!(OUTER_FOLIO_STYLE.contains("@page :right {"));
+        assert!(OUTER_FOLIO_STYLE.contains("@page :first {"));
     }
 
     #[test]

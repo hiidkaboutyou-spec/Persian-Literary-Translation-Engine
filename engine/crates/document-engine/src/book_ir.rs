@@ -238,6 +238,7 @@ pub enum BookIrError {
     PrintTextRequiresPaper,
     PrintSceneRuleRequiresPaper,
     PrintBindingMarginsRequirePaper,
+    OuterFoliosRequirePrintBook,
     PrintBookRequiresTitleAndOpeningChapter,
 }
 
