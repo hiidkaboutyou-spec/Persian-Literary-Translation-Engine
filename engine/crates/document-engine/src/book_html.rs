@@ -147,6 +147,26 @@ impl BookPrintText {
     }
 }
 
+/// Extra decoration for scene separators in print, never a text substitution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintSceneBreak {
+    #[default]
+    AsAuthored,
+    ShortRule,
+}
+
+const PRINT_SCENE_RULE_STYLE: &str = r#"
+@media print {
+  hr.scene-break, div.scene-break::after {
+    border: 0;
+    border-block-start: .65pt solid currentColor;
+    inline-size: 15mm;
+    margin-inline: auto;
+  }
+  div.scene-break::after { content: ""; display: block; margin-block-start: .3em; }
+}
+"#;
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -159,6 +179,7 @@ pub struct BookHtmlOptions {
     pub paragraph_style: BookParagraphStyle,
     /// Optional larger prose and extra leading without changing the trim.
     pub print_text: BookPrintText,
+    pub print_scene_break: BookPrintSceneBreak,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -217,6 +238,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     if options.print_text != BookPrintText::ProfileDefault && profile.is_none() {
         return Err(BookIrError::PrintTextRequiresPaper);
     }
+    if options.print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
+        return Err(BookIrError::PrintSceneRuleRequiresPaper);
+    }
     if first_line && profile.is_none() {
         return Err(BookIrError::ParagraphStyleRequiresPaper);
     }
@@ -259,6 +283,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     if let Some(profile) = profile {
         html.push_str(profile.css());
         html.push_str(options.print_text.css(profile));
+        if options.print_scene_break == BookPrintSceneBreak::ShortRule {
+            html.push_str(PRINT_SCENE_RULE_STYLE);
+        }
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
@@ -566,6 +593,45 @@ mod tests {
         assert!(!baseline.contains(scheme));
         assert!(!baseline.contains("font-src data:;"));
         assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
+    }
+
+    #[test]
+    fn short_print_scene_rule_does_not_replace_authored_text_or_mutate_the_book() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        for (id, marker) in [("plain", None), ("authored", Some("⁂ نیم‌فاصله <&>"))] {
+            book.blocks
+                .push(BookBlock::SceneBreak(crate::SceneBreakBlock {
+                    id: id.into(),
+                    marker: marker.map(str::to_owned),
+                }));
+        }
+        let options = BookHtmlOptions {
+            print_scene_break: BookPrintSceneBreak::ShortRule,
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, options),
+            Err(BookIrError::PrintSceneRuleRequiresPaper)
+        );
+        for profile in [
+            BookPrintProfile::CompactPaperback,
+            BookPrintProfile::LargeReading,
+        ] {
+            let baseline = render_persian_book_html_with_print_profile(&book, profile).unwrap();
+            let styled = render_persian_book_html_with_options(
+                &book,
+                BookHtmlOptions {
+                    print_profile: Some(profile),
+                    ..options
+                },
+            )
+            .unwrap();
+            assert!(styled.contains(PRINT_SCENE_RULE_STYLE));
+            assert_eq!(styled.replacen(PRINT_SCENE_RULE_STYLE, "", 1), baseline);
+            assert!(styled.contains("⁂ نیم‌فاصله &lt;&amp;&gt;"));
+            assert!(styled.contains(r#"<hr class="scene-break" data-block-id="plain">"#));
+            assert!(styled.contains(r#"role="separator" data-block-id="authored">"#));
+        }
     }
 
     #[test]

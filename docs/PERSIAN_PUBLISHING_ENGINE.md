@@ -341,7 +341,10 @@ Each profile is a tokenized publication theme, not a separate exporter.
   `--print-text larger`) for either A5 or ISO B5 to enlarge prose
   without changing the trim, print headings, or any archive export;
 - chapter-opening style;
-- scene-break ornament/text;
+- scene-break ornament/text. The optional **Add a short centered line** in local
+  A5/B5 print previews (CLI `--print-scene-break short-rule`) styles
+  scene separators without replacing actual ornament/text, changing screen
+  appearance, or writing to the manuscript;
 - page-number position;
 - running header behavior;
 - justification vs ragged-start/end policy where the format supports it;
