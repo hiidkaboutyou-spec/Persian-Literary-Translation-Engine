@@ -39,7 +39,10 @@ The web app is the canonical editing surface. A single structured **Book IR** is
 In the desktop Translation Editor, **Find in this chapter** locates exact
 source or translation text, including unsaved edits. Enter moves to the next
 matching paragraph and Shift+Enter moves to the previous one. Search stays in
-the current chapter and does not change or save the manuscript.
+the current chapter and does not change or save the manuscript. Use **Previous
+chapter** or **Next chapter** to move relative to the displayed chapter, or
+enter a chapter number to jump. Drafts remain visible if opening another
+chapter fails; a successful move uses the usual discard confirmation.
 
 ### Canonical editing
 
