@@ -3648,3 +3648,73 @@ fn export_keeps_unverified_footnote_as_plain_text_with_a_persistent_notice() {
         .any(|e| e.epub_footnotes_as_text));
     assert_eq!(std::fs::read(source).unwrap(), S);
 }
+
+#[test]
+fn saved_book_preview_places_verified_local_figure_with_the_edited_caption() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-captioned-figure.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("figures.epub");
+    std::fs::write(&source, SOURCE).unwrap();
+    let root = dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Figures", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let caption = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("نمای مسیرِ باغ"))
+        .unwrap();
+    let translated = "<m1>نقشهٔ ویرایش‌شدهٔ باغ</m1>";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &caption.paragraph_id,
+            translated,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(preview.matches("<figure class=\"book-figure\">").count(), 1);
+    assert_eq!(preview.matches("src=\"data:image/png;base64,").count(), 1);
+    assert!(preview.contains("img-src data:;"));
+    assert!(preview.contains("alt=\"نقشهٔ «باغ» &amp; مسیر\" width=\"320\" height=\"180\""));
+    assert!(preview.contains(&format!(
+        "<figcaption data-block-id=\"{}\">",
+        caption.paragraph_id
+    )));
+    assert!(preview.contains("<em>نقشهٔ ویرایش‌شدهٔ باغ</em></bdi></figcaption></figure>"));
+    let before = preview.find("Before the map.").unwrap();
+    let image = preview.find("<figure").unwrap();
+    let after = preview.find("After the map.").unwrap();
+    assert!(before < image && image < after);
+    assert!(!preview.contains("pixel.png"));
+
+    for profile in [
+        document_engine::BookPrintProfile::CompactPaperback,
+        document_engine::BookPrintProfile::LargeReading,
+    ] {
+        let print = service
+            .render_book_preview_html_with_profile(&reopened, Some(profile))
+            .unwrap();
+        assert!(!print.contains("src=\"data:image/"));
+        assert!(!print.contains("img-src data:;"));
+        assert!(print.contains("<em>نقشهٔ ویرایش‌شدهٔ باغ</em>"));
+    }
+    let epub = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let edition =
+        document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
+    assert!(edition
+        .translation_units()
+        .any(|u| u.original_text == translated));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}

@@ -265,6 +265,12 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source.epub_break_marker_ids = break_ids;
             source.publication_quote = quote && kind == BlockKind::Paragraph;
             source.epub_footnote = footnote;
+            if let Some(caption) = block_by_id
+                .get(source.block_id.as_deref().unwrap_or_default())
+                .filter(|b| b.kind == BookForgeBlockKind::Caption)
+            {
+                source.epub_caption_dom_path = caption.dom_path.0.clone();
+            }
             parsed_blocks.push(ParsedBlock { kind, text, source });
         }
     }

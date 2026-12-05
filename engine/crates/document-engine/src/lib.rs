@@ -9,6 +9,7 @@ pub mod chapter;
 pub mod docx;
 pub mod epub;
 pub mod epub_export;
+pub mod epub_figures;
 #[cfg(feature = "bookforge-epub")]
 mod epub_markers;
 #[cfg(feature = "bookforge-epub")]

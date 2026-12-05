@@ -851,6 +851,7 @@ dependencies = [
  "bookforge-epub",
  "lopdf",
  "pdf-extract",
+ "png 0.18.1",
  "quick-xml 0.41.0",
  "serde",
  "serde_json",

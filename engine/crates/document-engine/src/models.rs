@@ -67,6 +67,9 @@ pub struct SourceLocation {
     /// Native Word footnote body recovered from the generated note story.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_footnote: bool,
+    /// Pinned parser DOM path for a source-typed EPUB caption. Presentation only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_caption_dom_path: Vec<usize>,
     /// Explicit, source-confirmed EPUB footnote body, not typography.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnote: bool,
@@ -104,6 +107,7 @@ impl SourceLocation {
             heading_level: None,
             publication_quote: false,
             docx_footnote: false,
+            epub_caption_dom_path: Vec::new(),
             epub_footnote: false,
             epub_note_references: Vec::new(),
             scene_break_marker: None,
