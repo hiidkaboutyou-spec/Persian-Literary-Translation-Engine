@@ -389,7 +389,9 @@ The engine must enforce professional layout without requiring the user to know p
 
 - no orphaned chapter/section headings;
 - widow/orphan controls where supported;
-- keep scene separators with surrounding content sensibly;
+- keep scene separators with surrounding content sensibly. In A5/B5 **Book**
+  layouts, brief scene openings stay with the preceding ornament on paper
+  without changing the manuscript. Longer opening paragraphs can paginate;
 - avoid single-line paragraphs stranded at page boundaries where practical;
 - first paragraph after a chapter heading can use profile-specific no-indent rules;
 - preserve intentional blank/scene-break semantics;
