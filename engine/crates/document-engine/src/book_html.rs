@@ -26,6 +26,7 @@ h2, h3, h4, h5, h6 { break-after: avoid; }
 @media print {
   main { max-inline-size: none; padding: 0; }
   .scene-break { break-before: avoid-page; break-after: avoid-page; }
+  bdi[data-protected="isbn"] { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
 }
 "#;
 
@@ -566,6 +567,25 @@ mod tests {
     use crate::{
         BookBlock, HeadingBlock, InlineRun, ParagraphBlock, ProtectedKind, SceneBreakBlock,
     };
+
+    #[test]
+    fn print_keeps_protected_isbn_together_with_a_width_limit() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "p1".into(),
+            runs: vec![
+                InlineRun::persian("شناسهٔ کتاب "),
+                InlineRun::protected_ltr("ISBN 978-1-4028-9462-6", ProtectedKind::Isbn),
+                InlineRun::persian("، جدا از "),
+                InlineRun::protected_ltr("https://example.com", ProtectedKind::Url),
+            ],
+        }));
+        let html = render_persian_book_html(&book).unwrap();
+        assert!(html.contains(r#"bdi[data-protected="isbn"] { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }"#));
+        assert!(html.contains(r#"data-protected="isbn">ISBN 978-1-4028-9462-6</bdi>"#));
+        assert!(html.contains(r#"data-protected="url">https://example.com</bdi>"#));
+        assert!(!html.contains(r#"bdi[data-protected="url"] {"#));
+    }
 
     #[test]
     fn print_profiles_change_only_styles_and_keep_content_offline() {
