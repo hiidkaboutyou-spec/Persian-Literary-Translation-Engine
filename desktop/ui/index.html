@@ -66,10 +66,14 @@
         <article class="card">
           <div class="card-heading">
             <div><h2>Project snapshot</h2><p>Derived from the application layer; no UI-side state guessing.</p></div>
-            <button id="verify-source" disabled>Verify source</button>
+            <div class="button-row">
+              <button id="verify-source" disabled>Verify source</button>
+              <button id="verify-export-copies" disabled>Check exported copies</button>
+            </div>
           </div>
           <div id="snapshot-grid" class="snapshot-grid empty-state">Open a project to see its state.</div>
           <div id="warnings" class="warnings"></div>
+          <div id="export-copy-results" role="status"></div>
         </article>
 
         <article class="card">
@@ -180,6 +184,11 @@
             <select id="preview-scene-break" disabled>
               <option value="as-authored">Use original appearance</option>
               <option value="short-rule">Add a short centered line</option>
+            </select>
+            <label for="preview-print-margins">Print margins</label>
+            <select id="preview-print-margins" disabled>
+              <option value="balanced">Equal side margins</option>
+              <option value="binding">Extra space at the spine (facing pages)</option>
             </select>
             <button id="save-book-preview" disabled>Save local HTML preview</button>
           </div>

@@ -8,6 +8,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 
@@ -125,17 +126,28 @@ def exercise(binary, tmp):
     cli("editor-apply", project, draft)
     reject_edit(project, draft, history, "changed since you loaded")
 
-    cli("export", project, "--export-format", "epub")
-    edited = project / "exports/manuscript.epub"
+    def export_edition():
+        report = cli("export", project, "--export-format", "epub").strip()
+        head, separator, reported_path = report.partition(" to ")
+        path = Path(reported_path)
+        require(head.startswith("exported ") and separator and path.parent == project / "exports"
+                and path.suffix == ".epub" and path.is_file(),
+                "export did not identify a real EPUB edition")
+        return path
+
+    edited = export_edition()
     first_export = edited.read_bytes()
-    cli("export", project, "--export-format", "epub")
-    require(edited.read_bytes() == first_export, "re-export is not byte reproducible")
+    repeated = export_edition()
+    require(repeated != edited, "re-export did not create its own edition")
+    require(edited.read_bytes() == repeated.read_bytes() == first_export,
+            "re-export changed the original or generated different bytes")
     assert_valid(edited)
-    assert_publication(source, edited)
+    assert_valid(repeated)
+    assert_publication(source, repeated)
 
     reimported = tmp / "reimport"
     cli("create", reimported, "--name", "Synthetic edited EPUB reimport")
-    cli("import", reimported, edited)
+    cli("import", reimported, repeated)
     cli("analyze", reimported)
     cli("translate", reimported, "--provider", "echo")
     reimported_studio = tmp / "reimported.html"
@@ -150,8 +162,8 @@ def exercise(binary, tmp):
 
 def assert_shared_epub_credit(binary, tmp):
     """The original EPUB's publication credit is not the local project label."""
-    title = "رمان نمونه"
-    author = "شیرین سامان"
+    title = "رمانِ نمونه & <فصل>"
+    author = "شیرین & همکاران"
     project_name = "Different project label"
     source = tmp / "credited.epub"
     with ZipFile(FIXTURE) as original, ZipFile(source, "w") as fixture:
@@ -160,7 +172,7 @@ def assert_shared_epub_credit(binary, tmp):
             if entry.filename == "EPUB/package.opf":
                 data = data.replace(
                     b"<dc:title>Phase 20 Fixture</dc:title>",
-                    f"<dc:title>{title}</dc:title><dc:creator>{author}</dc:creator>".encode(),
+                    f"<dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>".encode(),
                 )
             fixture.writestr(entry, data)
     source_bytes = source.read_bytes()

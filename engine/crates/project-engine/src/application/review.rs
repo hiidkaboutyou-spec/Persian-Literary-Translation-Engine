@@ -6,8 +6,10 @@
 //! preview/fingerprint checks.
 
 use super::error::ApplicationError;
-use super::models::ReviewItemSummary;
-use super::project::ProjectLayout;
+use super::models::{ProjectFile, ReviewItemSummary};
+use super::project::{
+    ensure_real_storage_directory, load_manifest, write_or_reuse_immutable_file, ProjectLayout,
+};
 pub(crate) use crate::review_store as store;
 use chrono::{DateTime, Utc};
 use human_review_workflow::{
@@ -15,10 +17,43 @@ use human_review_workflow::{
     ReviewProposal, ReviewedValue,
 };
 use literary_intelligence_engine::ManuscriptIntelligence;
+use sha2::{Digest, Sha256};
+use std::fs;
 
-/// Load the review ledger, creating a placeholder-free error if analysis has
-/// not run yet (the ledger is bound to a manuscript ID).
+/// Whether saved analysis describes the source currently selected in the project.
+pub(super) fn review_basis_is_current(manifest: &ProjectFile) -> bool {
+    manifest
+        .source
+        .as_ref()
+        .zip(manifest.analysis.as_ref())
+        .is_some_and(|(source, analysis)| source.fingerprint == analysis.source_fingerprint)
+}
+
+/// Review commands may only read or modify the selected source's ledger.
 pub fn load_ledger(layout: &ProjectLayout) -> Result<ReviewLedger, ApplicationError> {
+    let manifest = load_manifest(layout)?;
+    if !review_basis_is_current(&manifest) {
+        return Err(ApplicationError::AnalysisFailed(
+            "Run analysis for the currently imported source before reviewing it.".into(),
+        ));
+    }
+    let ledger = load_saved_ledger(layout)?;
+    if manifest
+        .analysis
+        .as_ref()
+        .and_then(|analysis| analysis.manuscript_id.as_ref())
+        .is_some_and(|id| *id != ledger.manuscript_id)
+    {
+        return Err(ApplicationError::AnalysisFailed(
+            "The review ledger does not match the currently analyzed manuscript.".into(),
+        ));
+    }
+    Ok(ledger)
+}
+
+/// Deterministic analysis may inspect the older ledger to preserve its history.
+/// This is not a review or promotion authority.
+pub(super) fn load_saved_ledger(layout: &ProjectLayout) -> Result<ReviewLedger, ApplicationError> {
     if !layout.review_file.exists() {
         return Err(ApplicationError::AnalysisFailed(
             "no review ledger exists yet; run analysis first".to_string(),
@@ -26,6 +61,52 @@ pub fn load_ledger(layout: &ProjectLayout) -> Result<ReviewLedger, ApplicationEr
     }
     store::load_review_ledger(&layout.review_file)
         .map_err(|error| ApplicationError::PersistenceFailure(error.to_string()))
+}
+
+/// Keep the retired decisions and any verified matching analysis in the
+/// project. The byte digest makes retry after an interrupted rotation safe.
+pub(super) fn archive_ledger(
+    layout: &ProjectLayout,
+    previous: &ReviewLedger,
+    matching_analysis: Option<&[u8]>,
+) -> Result<(), ApplicationError> {
+    let ledger_bytes = fs::read(&layout.review_file)?;
+    let retained: ReviewLedger = serde_json::from_slice(&ledger_bytes).map_err(|error| {
+        ApplicationError::PersistenceFailure(format!(
+            "could not validate the review archive: {error}"
+        ))
+    })?;
+    if &retained != previous {
+        return Err(ApplicationError::PersistenceFailure(
+            "The earlier review ledger changed while it was being archived.".into(),
+        ));
+    }
+    let review_dir = layout
+        .review_file
+        .parent()
+        .ok_or_else(|| ApplicationError::Internal("missing review storage directory".into()))?;
+    ensure_real_storage_directory(review_dir)?;
+    let archives = review_dir.join("archive");
+    ensure_real_storage_directory(&archives)?;
+    let generation = archives.join(format!("{:x}", Sha256::digest(&ledger_bytes)));
+    ensure_real_storage_directory(&generation)?;
+    let keep = |name: &str, data: &[u8]| {
+        if write_or_reuse_immutable_file(&generation.join(name), data)? {
+            Ok(())
+        } else {
+            Err(ApplicationError::PersistenceFailure(
+                "An earlier review archive has different bytes. Existing decisions were left untouched.".into(),
+            ))
+        }
+    };
+    keep("review-ledger.json", &ledger_bytes)?;
+    if let Some(bytes) = matching_analysis {
+        keep(
+            &format!("deterministic-{:x}.json", Sha256::digest(bytes)),
+            bytes,
+        )?;
+    }
+    Ok(())
 }
 
 pub fn save_ledger(layout: &ProjectLayout, ledger: &ReviewLedger) -> Result<(), ApplicationError> {

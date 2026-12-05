@@ -458,6 +458,128 @@ fn read_epub_package_xml(path: &Path) -> Result<String, DocumentError> {
     read_zip_entry(&mut archive, &opf_path)
 }
 
+/// Complete source package credit for publication only. The historical import
+/// title, manuscript IDs, chapter addresses and translation plans do not change.
+pub fn publication_credit(path: &Path) -> (Option<String>, Option<String>) {
+    #[cfg(feature = "bookforge-epub")]
+    {
+        let read = || -> Option<(Option<String>, Option<String>)> {
+            fn bounded_entry(
+                archive: &mut ZipArchive<File>,
+                name: &str,
+                limit: u64,
+            ) -> Option<String> {
+                let entry = archive.by_name(name).ok()?;
+                if entry.size() > limit {
+                    return None;
+                }
+                let mut text = String::new();
+                entry.take(limit + 1).read_to_string(&mut text).ok()?;
+                (text.len() as u64 <= limit).then_some(text)
+            }
+            let mut archive = ZipArchive::new(File::open(path).ok()?).ok()?;
+            let container = bounded_entry(&mut archive, "META-INF/container.xml", 256 * 1024)?;
+            let package_path = extract_rootfile_path(&container)?;
+            let package = bounded_entry(&mut archive, &package_path, 4 * 1024 * 1024)?;
+            parse_publication_credit(&package)
+        };
+        read().unwrap_or_default()
+    }
+
+    #[cfg(not(feature = "bookforge-epub"))]
+    {
+        // The built-in reader already uses the package credit for its title
+        // and author. Publication can use those parser values as before.
+        let _ = path;
+        (None, None)
+    }
+}
+
+#[cfg(feature = "bookforge-epub")]
+fn parse_publication_credit(xml: &str) -> Option<(Option<String>, Option<String>)> {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    use quick_xml::NsReader;
+
+    const OPF: &[u8] = b"http://www.idpf.org/2007/opf";
+    const DC: &[u8] = b"http://purl.org/dc/elements/1.1/";
+    let mut reader = NsReader::from_str(xml);
+    let mut depth = 0usize;
+    let mut package = false;
+    let mut metadata = false;
+    let mut title = None;
+    let mut author = None;
+    let mut capture: Option<(bool, String)> = None;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) => {
+                depth += 1;
+                let (ns, name) = reader.resolver().resolve_element(e.name());
+                let opf = matches!(ns, ResolveResult::Bound(Namespace(OPF)));
+                let dc = matches!(ns, ResolveResult::Bound(Namespace(DC)));
+                match depth {
+                    1 => package = opf && name.as_ref() == b"package",
+                    2 => metadata = package && opf && name.as_ref() == b"metadata",
+                    3 if metadata && dc => match name.as_ref() {
+                        b"title" if title.is_none() => capture = Some((true, String::new())),
+                        b"creator" if author.is_none() => capture = Some((false, String::new())),
+                        _ => {}
+                    },
+                    _ => capture = None,
+                }
+            }
+            Event::Empty(_) if depth >= 3 => capture = None,
+            Event::Text(text) if capture.is_some() => {
+                capture.as_mut()?.1.push_str(&text.xml10_content().ok()?);
+            }
+            Event::CData(text) if capture.is_some() => {
+                capture.as_mut()?.1.push_str(&text.xml10_content().ok()?);
+            }
+            Event::GeneralRef(reference) if capture.is_some() => {
+                let entity = format!("&{};", reference.decode().ok()?);
+                capture
+                    .as_mut()?
+                    .1
+                    .push_str(&quick_xml::escape::unescape(&entity).ok()?);
+            }
+            Event::End(_) => {
+                if depth == 3 {
+                    if let Some((is_title, value)) = capture.take() {
+                        let value = value.trim();
+                        if !value.is_empty()
+                            && value.chars().count() <= MAX_IMPORTED_METADATA_CHARS
+                            && value.chars().all(|c| {
+                                matches!(
+                                    c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}'
+                                        | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'
+                                )
+                            })
+                        {
+                            if is_title {
+                                title = Some(value.to_owned());
+                            } else {
+                                author = Some(value.to_owned());
+                            }
+                        }
+                    }
+                }
+                if depth == 2 && metadata {
+                    return Some((title, author));
+                }
+                depth = depth.checked_sub(1)?;
+            }
+            Event::DocType(_) | Event::Eof => return None,
+            _ => {}
+        }
+        if capture
+            .as_ref()
+            .is_some_and(|(_, text)| text.len() > MAX_IMPORTED_METADATA_CHARS * 4)
+        {
+            capture = None;
+        }
+    }
+}
+
 fn merge_package_metadata(metadata: &mut std::collections::BTreeMap<String, String>, xml: &str) {
     for (key, names) in [
         ("epub_identifier", &["dc:identifier", "identifier"][..]),
@@ -765,6 +887,25 @@ fn file_stem_title(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "bookforge-epub")]
+    #[test]
+    fn publication_credit_reassembles_xml_text_without_using_unrelated_namespaces() {
+        let xml = r#"<package xmlns="http://www.idpf.org/2007/opf"
+          xmlns:p="http://purl.org/dc/elements/1.1/" xmlns:other="urn:other">
+          <metadata><other:title>Wrong</other:title><p:title> </p:title>
+          <p:title>رمان &amp; <![CDATA[<فصل>]]> &#x6F2;</p:title>
+          <p:creator> شیرین &amp; همکاران </p:creator>
+          <p:creator>Secondary author</p:creator></metadata></package>"#;
+        assert_eq!(
+            parse_publication_credit(xml),
+            Some((
+                Some("رمان & <فصل> ۲".into()),
+                Some("شیرین & همکاران".into())
+            ))
+        );
+        assert!(parse_publication_credit("<!DOCTYPE package><package />").is_none());
+    }
 
     #[test]
     fn extracts_rootfile_path() {

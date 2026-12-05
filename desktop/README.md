@@ -193,6 +193,9 @@ fidelity approval tool.
 In **Workflow → Publication**, choose **DOCX with table of contents** and
 select **Export**. This creates `exports/manuscript-with-contents.docx`
 without replacing `exports/manuscript.docx`; plain DOCX is still the default.
+If a name is already occupied, a new file is saved with a unique suffix.
+Earlier files, including changes saved in Word, stay intact. The app shows
+the exact new filename, and Project status shows the latest file per format.
 Export uses saved changes only. The contents entries point to real headings.
 After editing titles or changing pagination, update the entire table in Word.
 This button uses the same canonical exporter as CLI `--word-contents`;
