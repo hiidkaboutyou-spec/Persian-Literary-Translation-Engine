@@ -1375,6 +1375,7 @@ $("import-source").addEventListener("click", () => withProjectNavigation("Import
   const snapshot = await invoke("import_book", { projectRoot: selection.projectRoot, sourcePath: state.sourcePath });
   if (!selection.current()) return;
   state.projectSelectionEpoch += 1;
+  $("export-result").textContent = "";
   clearChapterEditor();
   resetReviewWorkspace("Source changed. Complete translation/review, then refresh the pilot workspace.");
   renderSelectedProject(snapshot);
@@ -1413,13 +1414,13 @@ $("preview-print-profile").addEventListener("change", () => {
 });
 
 $("save-book-preview").addEventListener("click", async () => {
-  const projectRoot = state.projectRoot;
-  if (!projectRoot || state.previewSaving || state.publicationMetadataBusy) return;
+  const selection = captureProjectSelection();
+  if (!selection || state.previewSaving || state.publicationMetadataBusy) return;
   const profile = $("preview-print-profile").value || "browser-default";
   const font = $("preview-font").value || "system";
   const chapterLayout = previewHasPaper(profile)
     ? ($("preview-chapter-layout").value || "continuous") : "continuous";
-  const args = { projectRoot, profile, font, chapterLayout };
+  const args = { projectRoot: selection.projectRoot, profile, font, chapterLayout };
   if (previewHasPaper(profile) && $("preview-paragraph-style").value === "first-line") {
     args.paragraphStyle = "first-line";
   }
@@ -1427,11 +1428,11 @@ $("save-book-preview").addEventListener("click", async () => {
   updateBookPreviewControls(true);
   try {
     const saved = await invoke("save_local_book_preview", args);
-    if (saved && state.projectRoot === projectRoot) {
+    if (saved && selection.current()) {
       showNotice("Private HTML preview saved. Open the file locally to view it.");
     }
   } catch (error) {
-    if (state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+    if (selection.current()) showNotice(errorMessage(error), "error");
   } finally {
     state.previewSaving = false;
     updateBookPreviewControls(Boolean(state.projectRoot));

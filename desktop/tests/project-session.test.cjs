@@ -242,3 +242,25 @@ test("saved changes also supersede an export-status read, keeping the generated 
   assert.equal(vm.runInContext("state.snapshot.export.stale",h.ctx),true);
   assert.equal(h.element("export-result").textContent,"");
 });
+
+test("failed replacement retains the previous export label; successful replacement clears it", async () => {
+  let failing = true;
+  const h = setup((command) => {
+    if (command === "pick_source_file") return "/source-revision.txt";
+    if (command === "import_book") {
+      if (failing) throw new Error("Could not import");
+      return { ...snapshot("New edition"), status: "imported", next_action: "run_analysis" };
+    }
+    throw new Error(command);
+  });
+  h.select("/book-a", snapshot("Published edition"));
+  h.element("export-result").textContent = "manuscript.docx";
+  await h.click("pick-import-source");
+  await h.click("import-source");
+  assert.equal(h.element("export-result").textContent, "manuscript.docx");
+  assert.equal(h.element("current-project").textContent, "Published edition");
+  failing = false;
+  await h.click("import-source");
+  assert.equal(h.element("current-project").textContent, "New edition");
+  assert.equal(h.element("export-result").textContent, "");
+});
