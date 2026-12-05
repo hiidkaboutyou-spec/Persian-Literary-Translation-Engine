@@ -6,8 +6,8 @@
 
 use super::error::ApplicationError;
 use super::models::{
-    ArtifactState, ArtifactSummary, CanonSummary, ExportSummary, NextAction, ProjectFile,
-    ProjectSnapshot, ProjectStatus, ReviewSummary, SourceSummary, TranslationState,
+    ArtifactState, ArtifactSummary, CanonSummary, ExportRecord, ExportSummary, NextAction,
+    ProjectFile, ProjectSnapshot, ProjectStatus, ReviewSummary, SourceSummary, TranslationState,
     TranslationSummary,
 };
 use super::project::{load_manifest, ProjectLayout};
@@ -117,16 +117,15 @@ fn translation_summary(manifest: &ProjectFile) -> Option<TranslationSummary> {
     })
 }
 
-fn export_summary(manifest: &ProjectFile, layout: &ProjectLayout) -> Option<ExportSummary> {
-    let record = manifest.export.as_ref()?;
-    Some(ExportSummary {
+fn export_summary(record: &ExportRecord, layout: &ProjectLayout) -> ExportSummary {
+    ExportSummary {
         format: record.format.clone(),
         relative_path: record.relative_path.clone(),
         chapters: record.chapters,
         created_at: record.created_at,
         exists: layout.export_dir.join(&record.relative_path).is_file(),
         stale: record.stale,
-    })
+    }
 }
 
 fn review_summary(
@@ -246,10 +245,16 @@ pub fn snapshot(
         .translation
         .as_ref()
         .and_then(|_record| translation_summary(&manifest));
+    let exports: Vec<_> = manifest
+        .export
+        .iter()
+        .chain(manifest.other_exports.values())
+        .map(|record| export_summary(record, layout))
+        .collect();
     let export = manifest
         .export
         .as_ref()
-        .and_then(|_record| export_summary(&manifest, layout));
+        .and_then(|_| exports.first().cloned());
     if let Some(translation) = &translation {
         if translation.context_stale {
             warnings.push(
@@ -280,6 +285,7 @@ pub fn snapshot(
         canon,
         translation,
         export,
+        exports,
         publication_metadata: super::publication_metadata::view(&manifest),
         status,
         next_action,

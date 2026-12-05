@@ -236,9 +236,10 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
             } else {
                 println!("Translation: not started");
             }
-            if let Some(export) = &snapshot.export {
+            for (index, export) in snapshot.exports.iter().enumerate() {
                 println!(
-                    "Export:  {} ({})",
+                    "{}:  {} ({})",
+                    if index == 0 { "Export" } else { "Other export" },
                     export.relative_path,
                     if !export.exists {
                         "missing"
@@ -248,7 +249,8 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
                         "ready"
                     }
                 );
-            } else {
+            }
+            if snapshot.exports.is_empty() {
                 println!("Export:  not created");
             }
             for warning in &snapshot.warnings {

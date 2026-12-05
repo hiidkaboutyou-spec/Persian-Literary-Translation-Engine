@@ -646,6 +646,7 @@ pub fn create_project(
         canon_fingerprint: String::new(),
         translation: None,
         export: None,
+        other_exports: Default::default(),
         publication_metadata: None,
     };
     save_manifest(&layout, &manifest)?;

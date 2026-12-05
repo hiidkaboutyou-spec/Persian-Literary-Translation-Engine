@@ -50,8 +50,12 @@ that generates the local HTML cover, the editable Word cover and properties
 and, for plain TXT, authored EPUB metadata. Blank fields restore the project title and the source credit
 when present. Saving does not rename the project, edit its source or change
 chapter/paragraph identity. Save rejects stale windows without losing their
-draft. The last exported file stays visible as a previous copy and stays
-untouched on disk until you explicitly regenerate it.
+draft. All tracked output variants stay visible as previous copies and
+remain untouched on disk until individually regenerated. The Project page
+and CLI status show the most recent export first, and label each earlier
+Word or EPUB variant as current, previous, or missing. A project created by
+an older version starts with its single known export record; existing but
+untracked files are not treated as current.
 Re-importing a source resets the optional overrides; imported EPUB packages
 keep their source metadata. The CLI equivalent is `project
 publication-metadata <dir> --title <text> --author <text>`.

@@ -92,9 +92,7 @@ pub(super) fn update(
     manifest.updated_at = now;
     // Preserve the record and bytes of the earlier edition. The newly saved
     // title and author are only included by the next explicit export.
-    if let Some(previous) = &mut manifest.export {
-        previous.stale = true;
-    }
+    manifest.mark_publications_stale();
     Ok(view(manifest))
 }
 

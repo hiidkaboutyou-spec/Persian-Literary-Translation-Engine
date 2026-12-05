@@ -334,11 +334,9 @@ fn write_chapter_artifact(
     // must reach disk before the chapter changes, so an interrupted save
     // never leaves an older publication marked as current.
     let mut manifest = super::project::load_manifest(layout)?;
-    let previous = if manifest.export.as_ref().is_some_and(|export| !export.stale) {
+    let previous = if manifest.has_current_publication() {
         let previous = manifest.clone();
-        if let Some(export) = &mut manifest.export {
-            export.stale = true;
-        }
+        manifest.mark_publications_stale();
         manifest.updated_at = Utc::now();
         super::project::save_manifest(layout, &manifest)?;
         Some(previous)
@@ -1965,7 +1963,7 @@ fn export_publication(
     };
 
     let mut manifest = super::project::load_manifest(layout)?;
-    manifest.export = Some(record.clone());
+    manifest.set_publication(record.clone());
     manifest.updated_at = Utc::now();
     super::project::save_manifest(layout, &manifest)?;
 
