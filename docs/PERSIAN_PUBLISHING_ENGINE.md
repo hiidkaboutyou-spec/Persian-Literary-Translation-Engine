@@ -182,6 +182,14 @@ proofs keep the original body content in place without adding native endnotes
 or preview navigation. EPUB keeps the source links, numbering and list.
 Ambiguous numbering or structure does not receive preview links.
 
+An EPUB can repeat its browser-tab title as the first visible heading.
+When both are verified as the same simple source title and the separately
+stored head-title entry is unmodified or identical to the provider's body
+heading, the reading/print previews and Word show one chapter, not a phantom
+chapter with the hidden title. A manual revision or independently translated
+title is kept. Editor chapter addresses, saved text, and the original EPUB
+head/title and body remain untouched.
+
 For a uniquely paired, explicitly typed EPUB reference and footnote, checked
 prose edits may move the reference with the Persian sentence but cannot
 change its source-owned label. The note body remains editable. In a bounded
