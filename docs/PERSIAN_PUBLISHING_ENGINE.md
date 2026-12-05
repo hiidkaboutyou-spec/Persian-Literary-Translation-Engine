@@ -149,6 +149,11 @@ For known EPUB footnotes, the Word export currently keeps the note text but
 does not create native Word footnotes. The project and CLI identify affected
 Word copies; use the source-aware EPUB export to retain the note links and
 destinations. Ordinary superscript text is not treated as a note.
+For a uniquely paired, explicitly typed EPUB reference and note in the same
+chapter file, checked prose edits may move the reference with the Persian
+sentence but cannot change its source-owned label. The note body remains
+editable. Ambiguous or unsupported link structures gain no inferred note role.
+
 
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates

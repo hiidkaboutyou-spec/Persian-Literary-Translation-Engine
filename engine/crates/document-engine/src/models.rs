@@ -67,9 +67,19 @@ pub struct SourceLocation {
     /// Explicit, source-confirmed EPUB footnote body, not typography.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnote: bool,
+    /// Verified same-resource, uniquely bound note labels in this source block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_note_references: Vec<EpubNoteReference>,
     /// Explicit DOCX scene ornament immediately preceding this scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_break_marker: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpubNoteReference {
+    pub marker_id: String,
+    pub target_block_id: String,
+    pub label: String,
 }
 
 impl SourceLocation {
@@ -91,6 +101,7 @@ impl SourceLocation {
             heading_level: None,
             publication_quote: false,
             epub_footnote: false,
+            epub_note_references: Vec::new(),
             scene_break_marker: None,
         }
     }

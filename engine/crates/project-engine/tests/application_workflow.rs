@@ -3510,7 +3510,35 @@ fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
             .find(|p| p.source.contains("clarification"))
             .unwrap(),
     );
-    let main_body = "ساحلِ قدیمی<m1><m2>1</m2></m1>، یک سطر معمولی.";
+    let reference = imported
+        .translation_units()
+        .find(|p| p.original_text.contains("old pier"))
+        .unwrap();
+    let pair = reference.source.epub_note_references.as_slice();
+    assert_eq!(pair.len(), 1);
+    assert_eq!(pair[0].marker_id, "m2");
+    assert_eq!(pair[0].label, "1");
+    assert_eq!(
+        Some(&pair[0].target_block_id),
+        notes[0].source.block_id.as_ref()
+    );
+    let wrong = "ساحلِ قدیمی<m1><m2>2</m2></m1>، یک سطر معمولی.";
+    assert!(matches!(
+        service.apply_manual_translation_edit(
+            &project,
+            0,
+            &main.paragraph_id,
+            wrong,
+            None,
+            &mut sink
+        ),
+        Err(project_engine::application::ApplicationError::EditStructureConflict)
+    ));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        chapter
+    );
+    let main_body = "ساحلِ قدیمی، یک سطر معمولی<m1><m2>1</m2></m1>.";
     let note_body = "توضیحِ ثبت‌شده. <m1>بازگشت</m1>";
     for (p, body) in [(main, main_body), (note, note_body)] {
         service
@@ -3538,6 +3566,14 @@ fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
     assert!(edition
         .translation_units()
         .any(|p| p.source.epub_footnote && p.original_text == note_body));
+    assert!(edition
+        .translation_units()
+        .any(|p| p.original_text == main_body
+            && p.source
+                .epub_note_references
+                .as_slice()
+                .first()
+                .is_some_and(|r| r.label == "1")));
     let reopened = ApplicationService::open_project(&root).unwrap();
     let snapshot = service.snapshot(&reopened).unwrap();
     assert_eq!(
