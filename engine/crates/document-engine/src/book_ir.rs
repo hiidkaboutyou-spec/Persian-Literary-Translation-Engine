@@ -63,6 +63,12 @@ impl BookIr {
                 if !valid_inline_spans(&run.text, &run.em_spans) {
                     return Err(BookIrError::InvalidEmSpan(id.to_string()));
                 }
+                if !valid_inline_spans(&run.text, &run.sup_spans)
+                    || !valid_inline_spans(&run.text, &run.sub_spans)
+                    || script_spans_overlap(&run.sup_spans, &run.sub_spans)
+                {
+                    return Err(BookIrError::InvalidScriptSpan(id.to_string()));
+                }
             }
         }
         Ok(())
@@ -123,19 +129,32 @@ pub struct InlineRun {
     /// Nonoverlapping UTF-8 ranges for semantic emphasis, independent of strong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub em_spans: Vec<InlineSpan>,
+    /// Exact, source-confirmed horizontal text retained at a different baseline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sup_spans: Vec<InlineSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_spans: Vec<InlineSpan>,
 }
 
 impl InlineRun {
-    pub(crate) fn for_styled_text(&self, mut visit: impl FnMut(&str, bool, bool)) {
-        if self.strong_spans.is_empty() && self.em_spans.is_empty() {
-            visit(&self.text, false, false);
+    pub(crate) fn for_styled_text(
+        &self,
+        mut visit: impl FnMut(&str, bool, bool, Option<InlineScript>),
+    ) {
+        let tracks = [
+            &self.strong_spans,
+            &self.em_spans,
+            &self.sup_spans,
+            &self.sub_spans,
+        ];
+        if tracks.iter().all(|track| track.is_empty()) {
+            visit(&self.text, false, false, None);
             return;
         }
-        let mut positions = [0; 2];
-        let tracks = [&self.strong_spans, &self.em_spans];
+        let mut positions = [0; 4];
         let mut position = 0;
         while position < self.text.len() {
-            let mut active = [false; 2];
+            let mut active = [false; 4];
             let mut next = self.text.len();
             for (index, spans) in tracks.iter().enumerate() {
                 let left = &mut positions[index];
@@ -147,7 +166,14 @@ impl InlineRun {
                     next = next.min(if active[index] { span.end } else { span.start });
                 }
             }
-            visit(&self.text[position..next], active[0], active[1]);
+            let script = if active[2] {
+                Some(InlineScript::Sup)
+            } else if active[3] {
+                Some(InlineScript::Sub)
+            } else {
+                None
+            };
+            visit(&self.text[position..next], active[0], active[1], script);
             position = next;
         }
     }
@@ -160,6 +186,8 @@ impl InlineRun {
             lang: Some("fa-IR".to_string()),
             strong_spans: Vec::new(),
             em_spans: Vec::new(),
+            sup_spans: Vec::new(),
+            sub_spans: Vec::new(),
         }
     }
 
@@ -171,6 +199,8 @@ impl InlineRun {
             lang: Some("en-US".to_string()),
             strong_spans: Vec::new(),
             em_spans: Vec::new(),
+            sup_spans: Vec::new(),
+            sub_spans: Vec::new(),
         }
     }
 }
@@ -182,6 +212,34 @@ pub struct InlineSpan {
 }
 
 pub type StrongSpan = InlineSpan;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineScript {
+    Sup,
+    Sub,
+}
+impl InlineScript {
+    pub(crate) fn tag(self) -> &'static str {
+        match self {
+            Self::Sup => "sup",
+            Self::Sub => "sub",
+        }
+    }
+}
+
+pub(crate) fn script_spans_overlap(sup: &[InlineSpan], sub: &[InlineSpan]) -> bool {
+    let (mut a, mut b) = (0, 0);
+    while let (Some(s), Some(t)) = (sup.get(a), sub.get(b)) {
+        if s.end <= t.start {
+            a += 1;
+        } else if t.end <= s.start {
+            b += 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
 
 pub(crate) fn valid_inline_spans(text: &str, spans: &[StrongSpan]) -> bool {
     let mut previous_end = 0;
@@ -233,6 +291,7 @@ pub enum BookIrError {
     EmptyInlineRun(String),
     InvalidStrongSpan(String),
     InvalidEmSpan(String),
+    InvalidScriptSpan(String),
     PrintBookRequiresPaper,
     ParagraphStyleRequiresPaper,
     PrintTextRequiresPaper,
@@ -252,7 +311,7 @@ mod tests {
         run.strong_spans.push(InlineSpan { start: 0, end: 6 });
         run.em_spans.push(InlineSpan { start: 2, end: 8 });
         let mut pieces = Vec::new();
-        run.for_styled_text(|value, strong, em| pieces.push((value.to_string(), strong, em)));
+        run.for_styled_text(|value, strong, em, _| pieces.push((value.to_string(), strong, em)));
         assert_eq!(
             pieces,
             [
@@ -278,7 +337,7 @@ mod tests {
             end: "باغِ".len(),
         });
         let mut pieces = Vec::new();
-        run.for_styled_text(|value, strong, em| {
+        run.for_styled_text(|value, strong, em, _| {
             assert!(!em);
             pieces.push((value.to_string(), strong));
         });

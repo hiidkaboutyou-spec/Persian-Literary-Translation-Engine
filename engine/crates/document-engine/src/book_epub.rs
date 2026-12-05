@@ -309,14 +309,24 @@ fn append_run(output: &mut String, run: &InlineRun, previous_cr: &mut bool) {
         }
         output.push('>');
     }
-    run.for_styled_text(|text, strong, em| {
+    run.for_styled_text(|text, strong, em, script| {
         if strong {
             output.push_str("<strong>");
         }
         if em {
             output.push_str("<em>");
         }
+        if let Some(script) = script {
+            output.push('<');
+            output.push_str(script.tag());
+            output.push('>');
+        }
         append_text_with_breaks(output, text, previous_cr);
+        if let Some(script) = script {
+            output.push_str("</");
+            output.push_str(script.tag());
+            output.push('>');
+        }
         if em {
             output.push_str("</em>");
         }

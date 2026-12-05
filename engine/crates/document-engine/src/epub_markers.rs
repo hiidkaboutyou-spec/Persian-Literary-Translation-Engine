@@ -56,6 +56,8 @@ pub fn visible_epub_publication_with_strong<'a>(
 pub struct EpubEmphasisRanges {
     pub strong: Vec<crate::InlineSpan>,
     pub em: Vec<crate::InlineSpan>,
+    pub sup: Vec<crate::InlineSpan>,
+    pub sub: Vec<crate::InlineSpan>,
 }
 
 /// Resolve independently nested strong and em roles at the edited positions.
@@ -79,14 +81,30 @@ pub fn visible_epub_publication_with_roles<'a>(
     em_ids: &[String],
     break_ids: &[String],
 ) -> Option<(Cow<'a, str>, EpubEmphasisRanges)> {
-    if strong_ids.is_empty() && em_ids.is_empty() && break_ids.is_empty() {
+    visible_epub_publication_with_scripts(source, edited, strong_ids, em_ids, break_ids, &[], &[])
+}
+
+/// Also carry source-confirmed superscripts and subscripts in the visible prose.
+pub fn visible_epub_publication_with_scripts<'a>(
+    source: &str,
+    edited: &'a str,
+    strong_ids: &[String],
+    em_ids: &[String],
+    break_ids: &[String],
+    sup_ids: &[String],
+    sub_ids: &[String],
+) -> Option<(Cow<'a, str>, EpubEmphasisRanges)> {
+    if [strong_ids, em_ids, break_ids, sup_ids, sub_ids]
+        .iter()
+        .all(|set| set.is_empty())
+    {
         return visible_epub_publication_text(source, edited)
             .map(|text| (text, EpubEmphasisRanges::default()));
     }
     if !preserves_epub_paragraph_markers(source, edited) {
         return None;
     }
-    let ids = [strong_ids, em_ids].map(|ids| {
+    let ids = [strong_ids, em_ids, sup_ids, sub_ids].map(|ids| {
         ids.iter()
             .map(String::as_str)
             .collect::<std::collections::BTreeSet<_>>()
@@ -96,10 +114,10 @@ pub fn visible_epub_publication_with_roles<'a>(
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
     let mut visible = String::with_capacity(edited.len());
-    let mut spans = [Vec::new(), Vec::new()];
+    let mut spans: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
     let mut stack = Vec::new();
-    let mut active = [0; 2];
-    let mut beginning = [0; 2];
+    let mut active = [0; 4];
+    let mut beginning = [0; 4];
     for part in edited.split_inclusive('>') {
         let Some(start) = part.rfind('<') else {
             visible.push_str(part);
@@ -111,6 +129,8 @@ pub fn visible_epub_publication_with_roles<'a>(
             let styles = [
                 ids[0].contains(open.id.as_str()),
                 ids[1].contains(open.id.as_str()),
+                ids[2].contains(open.id.as_str()),
+                ids[3].contains(open.id.as_str()),
             ];
             stack.push(styles);
             for (index, marked) in styles.into_iter().enumerate() {
@@ -143,8 +163,19 @@ pub fn visible_epub_publication_with_roles<'a>(
             visible.push_str(part);
         }
     }
-    let [strong, em] = spans;
-    Some((Cow::Owned(visible), EpubEmphasisRanges { strong, em }))
+    let [strong, em, sup, sub] = spans;
+    if crate::book_ir::script_spans_overlap(&sup, &sub) {
+        return None;
+    }
+    Some((
+        Cow::Owned(visible),
+        EpubEmphasisRanges {
+            strong,
+            em,
+            sup,
+            sub,
+        },
+    ))
 }
 
 fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
@@ -222,5 +253,29 @@ mod tests {
             "<m1>C</m1><m1>D</m1>"
         ));
         assert!(preserves_epub_paragraph_markers("A < B", "الف < ب"));
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    #[test]
+    fn baseline_roles_follow_their_verified_siblings_and_cannot_overlap() {
+        let sup = ["m1".to_string()];
+        let sub = ["m2".to_string()];
+        let source = "<m1>3</m1> and H<m2>2</m2>O";
+        let edited = "H<m2>۲</m2>O و <m1>۳</m1>؛ لفظ <sub>ساده</sub>.";
+        let (text, ranges) =
+            visible_epub_publication_with_scripts(source, edited, &[], &[], &[], &sup, &sub)
+                .unwrap();
+        assert_eq!(text, "H۲O و ۳؛ لفظ <sub>ساده</sub>.");
+        assert_eq!(&text[ranges.sup[0].start..ranges.sup[0].end], "۳");
+        assert_eq!(&text[ranges.sub[0].start..ranges.sub[0].end], "۲");
+        let nested = "<m1>3<m2>2</m2></m1>";
+        assert!(
+            visible_epub_publication_with_scripts(nested, nested, &[], &[], &[], &sup, &sub)
+                .is_none()
+        );
     }
 }

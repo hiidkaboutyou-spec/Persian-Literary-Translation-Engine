@@ -3253,3 +3253,66 @@ fn saved_publication_metadata_is_atomic_reversible_and_shared_by_offline_outputs
     ));
     assert_eq!(std::fs::read(&src).unwrap(), source);
 }
+
+#[test]
+fn epub_source_scripts_follow_edited_prose_in_word_and_html_without_changing_provenance() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-script-edit.epub");
+    const EDITED: &str = "نشانِ <m2>یادداشت<m3>۳</m3></m2> را با H<m1>۲</m1>O می‌خواند.";
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("script.epub");
+    let root = dir.path().join("project");
+    std::fs::write(&epub, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Scripts", None, &mut sink).unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let source = document_engine::ingest_file(&epub).unwrap();
+    let paragraph = source.translation_units().next().unwrap();
+    assert_eq!(paragraph.source.epub_sub_marker_ids, ["m1"]);
+    assert_eq!(paragraph.source.epub_sup_marker_ids, ["m3"]);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let id = chapter.paragraphs[0].paragraph_id.clone();
+    service
+        .apply_manual_translation_edit(&project, 0, &id, EDITED, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert!(preview.contains("<strong><sup>۳</sup></strong>"));
+    assert!(preview.contains("H<sub>۲</sub>O می‌خواند."));
+    assert!(!preview.contains("<m1>") && !preview.contains("<m3>"));
+    let word = service
+        .export_project_as(&reopened, "docx", &mut sink)
+        .unwrap();
+    let word_path = reopened.layout.export_dir.join(word.relative_path);
+    assert!(document_engine::load_docx_file(word_path)
+        .unwrap()
+        .text
+        .contains("نشانِ یادداشت۳ را با H۲O می‌خواند."));
+    let edition = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let epub_path = reopened.layout.export_dir.join(edition.relative_path);
+    let rebuilt = document_engine::ingest_file(epub_path).unwrap();
+    let rebuilt_paragraph = rebuilt.translation_units().next().unwrap();
+    assert!(rebuilt_paragraph.original_text.contains("یادداشت"));
+    assert_eq!(rebuilt_paragraph.source.epub_sup_marker_ids.len(), 1);
+    assert_eq!(rebuilt_paragraph.source.epub_sub_marker_ids.len(), 1);
+    let (visible, roles) = document_engine::visible_epub_publication_with_scripts(
+        &rebuilt_paragraph.original_text,
+        &rebuilt_paragraph.original_text,
+        &rebuilt_paragraph.source.epub_strong_marker_ids,
+        &rebuilt_paragraph.source.epub_em_marker_ids,
+        &rebuilt_paragraph.source.epub_break_marker_ids,
+        &rebuilt_paragraph.source.epub_sup_marker_ids,
+        &rebuilt_paragraph.source.epub_sub_marker_ids,
+    )
+    .unwrap();
+    assert_eq!(&visible[roles.sup[0].start..roles.sup[0].end], "۳");
+    assert_eq!(&visible[roles.sub[0].start..roles.sub[0].end], "۲");
+    let saved = service.get_translated_chapter(&reopened, 0).unwrap();
+    assert_eq!(saved.paragraphs[0].paragraph_id, id);
+    assert_eq!(saved.paragraphs[0].translated, EDITED);
+    assert_eq!(std::fs::read(epub).unwrap(), SOURCE);
+}

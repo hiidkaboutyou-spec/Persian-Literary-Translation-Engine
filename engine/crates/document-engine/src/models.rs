@@ -50,6 +50,11 @@ pub struct SourceLocation {
     /// Paired marker IDs for source EPUB semantic em (not presentation-only CSS).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub epub_em_marker_ids: Vec<String>,
+    /// Paired marker IDs for verified source EPUB baseline shifts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_sup_marker_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epub_sub_marker_ids: Vec<String>,
     /// Native XHTML br markers; absent for earlier serialized analysis metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub epub_break_marker_ids: Vec<String>,
@@ -74,6 +79,8 @@ impl SourceLocation {
             block_id: None,
             epub_strong_marker_ids: Vec::new(),
             epub_em_marker_ids: Vec::new(),
+            epub_sup_marker_ids: Vec::new(),
+            epub_sub_marker_ids: Vec::new(),
             epub_break_marker_ids: Vec::new(),
             heading_level: None,
             scene_break_marker: None,

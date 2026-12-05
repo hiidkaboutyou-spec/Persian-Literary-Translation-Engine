@@ -524,6 +524,8 @@ struct TranslatedPublication {
     manuscript: document_engine::Manuscript,
     strong_spans: BTreeMap<String, Vec<StrongSpan>>,
     em_spans: BTreeMap<String, Vec<InlineSpan>>,
+    sup_spans: BTreeMap<String, Vec<InlineSpan>>,
+    sub_spans: BTreeMap<String, Vec<InlineSpan>>,
 }
 
 /// Rebuild the imported manuscript with the persisted translated text while
@@ -550,6 +552,8 @@ fn translated_manuscript_for_book_ir(
     let mut translated = manuscript.clone();
     let mut strong_spans = BTreeMap::new();
     let mut em_spans = BTreeMap::new();
+    let mut sup_spans = BTreeMap::new();
+    let mut sub_spans = BTreeMap::new();
     translated.book.title = title.to_string();
     translated.book.language = Some("fa-IR".to_string());
 
@@ -634,14 +638,18 @@ fn translated_manuscript_for_book_ir(
                     }
                     if is_bookforge_block(&paragraph.source)
                         && (!paragraph.source.epub_strong_marker_ids.is_empty()
-                            || !paragraph.source.epub_em_marker_ids.is_empty())
+                            || !paragraph.source.epub_em_marker_ids.is_empty()
+                            || !paragraph.source.epub_sup_marker_ids.is_empty()
+                            || !paragraph.source.epub_sub_marker_ids.is_empty())
                     {
-                        let (text, spans) = document_engine::visible_epub_publication_with_roles(
+                        let (text, spans) = document_engine::visible_epub_publication_with_scripts(
                             &paragraph.original_text,
                             saved,
                             &paragraph.source.epub_strong_marker_ids,
                             &paragraph.source.epub_em_marker_ids,
                             &paragraph.source.epub_break_marker_ids,
+                            &paragraph.source.epub_sup_marker_ids,
+                            &paragraph.source.epub_sub_marker_ids,
                         )
                         .ok_or_else(|| conflicting_epub_style_markers(chapter.index))?;
                         paragraph.original_text = text.into_owned();
@@ -650,6 +658,12 @@ fn translated_manuscript_for_book_ir(
                         }
                         if !spans.em.is_empty() {
                             em_spans.insert(paragraph.id.clone(), spans.em);
+                        }
+                        if !spans.sup.is_empty() {
+                            sup_spans.insert(paragraph.id.clone(), spans.sup);
+                        }
+                        if !spans.sub.is_empty() {
+                            sub_spans.insert(paragraph.id.clone(), spans.sub);
                         }
                     } else {
                         paragraph.original_text = epub_book_ir_text(
@@ -717,6 +731,8 @@ fn translated_manuscript_for_book_ir(
         manuscript: translated,
         strong_spans,
         em_spans,
+        sup_spans,
+        sub_spans,
     })
 }
 
@@ -2084,10 +2100,12 @@ fn load_translated_book_ir_for_publication(
         translated.manuscript.book.author = Some(author);
     }
     latest_revision = latest_revision.max(metadata.map(|m| m.edited_at));
-    document_engine::manuscript_to_book_ir_with_inline_spans(
+    document_engine::manuscript_to_book_ir_with_script_spans(
         &translated.manuscript,
         &translated.strong_spans,
         &translated.em_spans,
+        &translated.sup_spans,
+        &translated.sub_spans,
     )
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))

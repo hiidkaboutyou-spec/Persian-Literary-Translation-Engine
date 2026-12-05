@@ -173,6 +173,8 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
                 block.id.0.clone(),
                 ids("strong"),
                 ids("em"),
+                ids("sup"),
+                ids("sub"),
                 break_ids,
             ));
         }
@@ -184,7 +186,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         let mut paragraph_index = 0usize;
         let has_explicit_heading = section_blocks
             .first()
-            .is_some_and(|(kind, _, _, _, _, _)| matches!(kind, BlockKind::Heading(_)));
+            .is_some_and(|(kind, _, _, _, _, _, _, _)| matches!(kind, BlockKind::Heading(_)));
         if !has_explicit_heading {
             let section_title = section
                 .title
@@ -208,7 +210,9 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             });
         }
 
-        for (kind, text, block_id, strong_ids, em_ids, break_ids) in section_blocks {
+        for (kind, text, block_id, strong_ids, em_ids, sup_ids, sub_ids, break_ids) in
+            section_blocks
+        {
             paragraph_index += 1;
             let mut source = root.clone();
             source.resource = Some(section.href.clone());
@@ -216,6 +220,8 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source.block_id = Some(block_id);
             source.epub_strong_marker_ids = strong_ids;
             source.epub_em_marker_ids = em_ids;
+            source.epub_sup_marker_ids = sup_ids;
+            source.epub_sub_marker_ids = sub_ids;
             source.epub_break_marker_ids = break_ids;
             parsed_blocks.push(ParsedBlock { kind, text, source });
         }
