@@ -88,3 +88,29 @@ test("unavailable metadata does not write or offer inputs", async () => {
   await element("save-publication-metadata").events.click();
   assert.match(element("publication-metadata-status").textContent, /other than EPUB/);
 });
+
+test("changing the title or byline keeps the old file identifiable as a previous edition", async () => {
+  const { ctx, element } = setup(async (name) => {
+    assert.equal(name, "save_publication_metadata");
+    return view(2, "عنوان تازه", "نویسنده");
+  });
+  const published = {
+    name: "Workspace", status: "exported", next_action: "none", target_language: "fa", source: null,
+    review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, translation: null,
+    publication_metadata: view(1, "Earlier title", "Writer"),
+    export: { format: "epub", relative_path: "manuscript.epub", exists: true, stale: false },
+  };
+  vm.runInContext(`renderSnapshot(${JSON.stringify(published)});`, ctx);
+  element("export-result").textContent = "manuscript.epub";
+  element("publication-title").value = "عنوان تازه";
+  element("publication-title").events.input();
+  await element("save-publication-metadata").events.click();
+  const status = plain(vm.runInContext("state.snapshot", ctx));
+  assert.equal(status.status, "ready_to_export");
+  assert.equal(status.next_action, "export");
+  assert.equal(status.export.relative_path, "manuscript.epub");
+  assert.equal(status.export.stale, true);
+  assert.equal(status.publication_metadata.basis.revision, 2);
+  assert.equal(element("export-result").textContent, "");
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Previous copy/);
+});

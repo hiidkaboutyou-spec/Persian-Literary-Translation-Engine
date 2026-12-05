@@ -3145,7 +3145,13 @@ fn saved_publication_metadata_is_atomic_reversible_and_shared_by_offline_outputs
     assert_eq!(std::fs::read(&manifest).unwrap(), after_save);
     let reopened = ApplicationService::open_project(&path).unwrap();
     let snapshot = service.snapshot(&reopened).unwrap();
-    assert!(snapshot.export.is_none());
+    let previous = snapshot.export.unwrap();
+    assert_eq!(previous.relative_path, "manuscript.epub");
+    assert!(previous.exists && previous.stale);
+    assert_eq!(
+        snapshot.status,
+        project_engine::application::ProjectStatus::ReadyToExport
+    );
     assert_eq!(snapshot.name, "Workspace");
     assert_eq!(snapshot.publication_metadata, Some(saved.clone()));
     let chapter_after = service.get_translated_chapter(&reopened, 0).unwrap();
@@ -3168,6 +3174,9 @@ fn saved_publication_metadata_is_atomic_reversible_and_shared_by_offline_outputs
         let artifact = service
             .export_project_as(&reopened, format, &mut sink)
             .unwrap();
+        let current = service.snapshot(&reopened).unwrap().export.unwrap();
+        assert!(current.exists && !current.stale);
+        assert_eq!(current.relative_path, artifact.relative_path);
         let exported = reopened.layout.export_dir.join(artifact.relative_path);
         let book = document_engine::ingest_file(&exported).unwrap().book;
         assert_eq!(book.title, title);

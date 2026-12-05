@@ -90,9 +90,11 @@ pub(super) fn update(
         author,
     });
     manifest.updated_at = now;
-    // Do not change or delete any old file. The latest status must no longer
-    // present it as the published copy of the just-saved metadata.
-    manifest.export = None;
+    // Preserve the record and bytes of the earlier edition. The newly saved
+    // title and author are only included by the next explicit export.
+    if let Some(previous) = &mut manifest.export {
+        previous.stale = true;
+    }
     Ok(view(manifest))
 }
 

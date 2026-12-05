@@ -205,18 +205,20 @@ function publicationSnapshotValue(record) {
   return record.stale ? label + " · Previous copy; regenerate to include saved edits" : label;
 }
 
-function markPublicationOlder(projectRoot) {
+function markPublicationOlder(projectRoot, publicationMetadata = null) {
   if (state.projectRoot !== projectRoot) return;
   state.snapshotRequestEpoch++;
   $("export-result").textContent = "";
   const snapshot = state.snapshot;
-  if (!snapshot?.export || snapshot.export.stale) return;
-  const needsExport = snapshot.status === "exported";
+  const previous = snapshot?.export;
+  if (!snapshot || ((!previous || previous.stale) && !publicationMetadata)) return;
+  const needsExport = previous && snapshot.status === "exported";
   renderSnapshot({
     ...snapshot,
     status: needsExport ? "ready_to_export" : snapshot.status,
     next_action: needsExport ? "export" : snapshot.next_action,
-    export: { ...snapshot.export, stale: true },
+    publication_metadata: publicationMetadata ?? snapshot.publication_metadata,
+    export: previous ? { ...previous, stale: true } : null,
   });
 }
 
@@ -1460,8 +1462,7 @@ $("save-publication-metadata").addEventListener("click", async () => {
     if (!current()) return;
     renderPublicationMetadata(saved, true);
     if (saved.basis.revision !== edit.basis.revision) {
-      $("export-result").textContent = "";
-      if (state.snapshot) renderSnapshot({ ...state.snapshot, publication_metadata: saved, export: null });
+      markPublicationOlder(projectRoot, saved);
       showNotice("Publication details saved. Regenerate any older exports.");
     } else {
       showNotice("Publication details were already saved.");

@@ -103,12 +103,17 @@ def exercise(binary, tmp):
 
     cli("publication-metadata", project, "--title", "", "--author", "")
     require(epub.read_bytes() == data, "metadata save prematurely overwrote the export")
+    status = cli("status", project)
+    require("manuscript.epub (previous copy; regenerate to include saved edits)" in status,
+            "changed title/author did not keep the previous edition identifiable on reopen")
     cli("export", project, "--word-contents")
     with ZipFile(word) as book:
         require(b"PLTECoverCredit" not in book.read("word/document.xml"),
                 "clearing an uncredited book left a spurious author byline")
     cli("export", project, "--export-format", "epub")
     assert_valid(epub)
+    require("manuscript.epub (ready)" in cli("status", project),
+            "regenerating did not mark the new EPUB current")
     with ZipFile(epub) as book:
         metadata = ET.fromstring(book.read("EPUB/package.opf")).find(f"{OPF}metadata")
         require(metadata.findtext(f"{DC}title") == "Workspace"
