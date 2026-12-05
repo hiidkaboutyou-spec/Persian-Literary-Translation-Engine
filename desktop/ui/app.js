@@ -116,9 +116,31 @@ function setProjectEnabled(enabled) {
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
 }
 
+function exportFormatAvailability(snapshot) {
+  const format = snapshot?.source?.format?.toLowerCase();
+  const target = snapshot?.translation?.target_language ?? snapshot?.target_language ?? "";
+  const authorsPersianEpub = format === "txt" && target.split("-")[0].toLowerCase() === "fa";
+  const preservesEpub = format === "epub";
+  const options = new Set(["docx", "word-contents"]);
+  if (preservesEpub || authorsPersianEpub) options.add("epub");
+  if (authorsPersianEpub) options.add("epub-vazirmatn");
+  let hint = "EPUB requires an EPUB source or a plain TXT source translated into Persian.";
+  if (!format) hint = "Import a source to see its EPUB options.";
+  if (preservesEpub) hint = "Use plain EPUB to preserve the imported ebook. The embedded-font edition is only for plain TXT.";
+  if (authorsPersianEpub) hint = "Choose plain EPUB for reader fonts, or the Vazirmatn edition to include that font.";
+  return { options, hint };
+}
+
 function updatePublicationControls(enabled) {
-  $("export-project").disabled = !enabled || state.publicationBusy || state.publicationMetadataBusy;
-  $("export-format").disabled = !enabled || state.publicationBusy || state.publicationMetadataBusy;
+  const format = $("export-format");
+  const { options, hint } = exportFormatAvailability(state.snapshot);
+  const busy = !enabled || state.publicationBusy || state.publicationMetadataBusy;
+  $("export-epub").disabled = !options.has("epub");
+  $("export-epub-vazirmatn").disabled = !options.has("epub-vazirmatn");
+  if (format.value && !options.has(format.value)) format.value = "";
+  $("export-format-hint").textContent = hint;
+  $("export-project").disabled = busy || !options.has(format.value);
+  format.disabled = busy;
   updatePublicationMetadataControls();
 }
 
@@ -263,6 +285,7 @@ function renderSnapshot(snapshot) {
     $("export-copy-results").replaceChildren();
   }
   state.snapshot = snapshot;
+  updatePublicationControls(Boolean(state.projectRoot));
   updateExportCopyCheck();
   renderPublicationMetadata(snapshot?.publication_metadata ?? null);
   $("current-project").textContent = snapshot ? snapshot.name : "None";
@@ -1590,12 +1613,18 @@ $("verify-export-copies").addEventListener("click", async () => {
   }
 });
 
+$("export-format").addEventListener("change", () => updatePublicationControls(Boolean(state.projectRoot)));
+
 $("export-project").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
   if (!projectRoot || state.publicationBusy || state.publicationMetadataBusy) return;
   const epoch = state.projectSelectionEpoch;
   const current = () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch;
   const format = $("export-format").value;
+  if (!exportFormatAvailability(state.snapshot).options.has(format)) {
+    updatePublicationControls(true);
+    return;
+  }
   state.publicationBusy = true;
   $("export-result").textContent = "";
   $("export-copy-results").replaceChildren();
