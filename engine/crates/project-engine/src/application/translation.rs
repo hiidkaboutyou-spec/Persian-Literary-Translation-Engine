@@ -1976,11 +1976,7 @@ pub(super) fn render_book_preview_html_with_options(
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
-    let figures = if options.print_profile.is_none() {
-        read_verified_publication_figures(&manuscript, &manifest)?
-    } else {
-        Default::default()
-    };
+    let figures = read_verified_publication_figures(&manuscript, &manifest)?;
     document_engine::book_html::render_persian_book_html_with_figures(&book, options, &figures)
         .map_err(|error| {
             ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}"))

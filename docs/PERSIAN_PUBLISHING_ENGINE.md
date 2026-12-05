@@ -238,9 +238,13 @@ one supported local PNG followed by its typed caption. The original image,
 dimensions and alternate text travel inside the saved local HTML, and the
 caption uses the saved translation and formatting at the same paragraph.
 The file does not request external images. Unverified figures keep their text
-caption without guessing an asset. This reading feature does not change A5/B5
-print proofs or source-aware EPUB export. The bounded Word figure uses the
-same verified local asset.
+caption without guessing an asset. A5/B5 paper previews also retain verified
+figures and their captions in place. Tall images fit below half the printable
+height without cropping or stretching, and ordinary captions stay with the
+image where the pair fits on a page. An unusually long caption can continue
+on the next page. The bounded Word figure uses the same verified local asset.
+This is paper-layout support, not a PDF writer or searchable-PDF approval.
+Source-aware EPUB export is unchanged.
 Move an independent marker pair with its words when Persian syntax requires
 it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or
