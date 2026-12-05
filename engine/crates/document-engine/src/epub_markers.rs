@@ -16,6 +16,45 @@ pub fn preserves_epub_paragraph_markers(source: &str, edited: &str) -> bool {
     }
 }
 
+/// Keep the exact labels of source-confirmed simple EPUB note references.
+pub fn preserves_epub_note_reference_labels(
+    edited: &str,
+    references: &[crate::models::EpubNoteReference],
+) -> bool {
+    if references.is_empty() {
+        return true;
+    }
+    let mut remaining = references
+        .iter()
+        .map(|r| (r.marker_id.as_str(), r.label.as_str()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (offset, part) in edited.match_indices('<') {
+        debug_assert_eq!(part, "<");
+        let tail = &edited[offset + 1..];
+        let digit_count = tail
+            .as_bytes()
+            .iter()
+            .skip(1)
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let size = 1 + digit_count;
+        if digit_count == 0 || !tail.starts_with('m') || tail.as_bytes().get(size) != Some(&b'>') {
+            continue;
+        }
+        let marker = &tail[..size];
+        if let Some(label) = remaining.remove(marker) {
+            let after = &tail[size + 1..];
+            if !after
+                .strip_prefix(label)
+                .is_some_and(|s| s.starts_with(&format!("</{marker}>")))
+            {
+                return false;
+            }
+        }
+    }
+    remaining.is_empty()
+}
+
 /// Project a BookForge-marked block as visible prose for plain Book IR runs.
 /// This is not EPUB reconstruction: the original marked revisions remain
 /// authoritative there. A mismatched anchored tree must not leak markers or
@@ -210,6 +249,26 @@ fn marker_tree(text: &str) -> Option<Vec<(Option<&str>, &str)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_reference_labels_can_move_but_cannot_be_renumbered() {
+        let refs = [crate::models::EpubNoteReference {
+            marker_id: "m2".into(),
+            target_block_id: "b-1".into(),
+            label: "[۳]".into(),
+        }];
+        assert!(preserves_epub_note_reference_labels(
+            "یک <m1><m2>[۳]</m2></m1> بند",
+            &refs
+        ));
+        assert!(preserves_epub_note_reference_labels(
+            "<m1><m2>[۳]</m2></m1> در آغاز",
+            &refs
+        ));
+        for candidate in ["<m2>[۴]</m2>", "<m2>[3]</m2>", "<m2>[۳] </m2>", "فقط [۳]"] {
+            assert!(!preserves_epub_note_reference_labels(candidate, &refs));
+        }
+    }
 
     #[test]
     fn cross_format_projection_only_removes_matching_transport_tokens() {

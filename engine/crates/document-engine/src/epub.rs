@@ -128,6 +128,15 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .map(|block| (block.id.0.as_str(), block))
         .collect::<HashMap<_, _>>();
     let mut parsed_blocks = Vec::new();
+    let mut supplemental = None;
+    let mut note_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
+    let repeated_hrefs = book.spine.iter().filter_map(|s| s.href.as_deref()).fold(
+        std::collections::BTreeMap::new(),
+        |mut counts, href| {
+            *counts.entry(href).or_insert(0_u32) += 1;
+            counts
+        },
+    );
 
     // BookForge exposes synthetic sections for OPF/nav/NCX metadata in addition
     // to real spine content. Only real spine sections are translation input.
@@ -136,6 +145,24 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .iter()
         .filter(|section| section.spine_index < book.spine.len())
     {
+        let source_blocks = section
+            .block_ids
+            .iter()
+            .filter_map(|id| block_by_id.get(id.0.as_str()).copied())
+            .collect::<Vec<_>>();
+        let mut note_pairs = if repeated_hrefs.get(section.href.as_str()) == Some(&1)
+            && source_blocks
+                .iter()
+                .any(|b| b.kind == BookForgeBlockKind::Footnote)
+        {
+            read_bounded_note_resource(path, &section.href, &mut supplemental, &mut note_budget)
+                .and_then(|xml| {
+                    crate::epub_note_pairs::find_pairs(&xml, &section.href, &source_blocks)
+                })
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut section_blocks = Vec::new();
         for block_id in &section.block_ids {
             let Some(block) = block_by_id.get(block_id.0.as_str()) else {
@@ -229,6 +256,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             let mut source = root.clone();
             source.resource = Some(section.href.clone());
             source.paragraph = Some(paragraph_index);
+            source.epub_note_references = note_pairs.remove(&block_id).unwrap_or_default();
             source.block_id = Some(block_id);
             source.epub_strong_marker_ids = strong_ids;
             source.epub_em_marker_ids = em_ids;
@@ -288,6 +316,30 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source: root,
         blocks: parsed_blocks,
     })
+}
+
+#[cfg(feature = "bookforge-epub")]
+fn read_bounded_note_resource(
+    path: &Path,
+    member: &str,
+    supplemental: &mut Option<ZipArchive<File>>,
+    budget: &mut u64,
+) -> Option<String> {
+    let limit = crate::epub_note_pairs::MAX_NOTE_RESOURCE;
+    if *budget < limit {
+        return None;
+    }
+    *budget -= limit; // Charge every attempt, including unreadable or oversized resources.
+    if supplemental.is_none() {
+        *supplemental = ZipArchive::new(File::open(path).ok()?).ok();
+    }
+    let entry = supplemental.as_mut()?.by_name(member).ok()?;
+    if entry.size() > limit {
+        return None;
+    }
+    let mut xml = String::new();
+    entry.take(limit + 1).read_to_string(&mut xml).ok()?;
+    (xml.len() as u64 <= limit).then_some(xml)
 }
 
 #[cfg(feature = "bookforge-epub")]

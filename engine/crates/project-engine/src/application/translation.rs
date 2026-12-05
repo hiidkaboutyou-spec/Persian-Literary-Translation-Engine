@@ -1527,7 +1527,11 @@ fn prepare_chapter_title(
     if chapter.source.format == DocumentFormat::Epub
         && (chapter.source.block_id.is_none()
             || chapter.source.block_id != artifact.title_source_block_id
-            || !document_engine::preserves_epub_paragraph_markers(&chapter.title, &input.new_title))
+            || !document_engine::preserves_epub_paragraph_markers(&chapter.title, &input.new_title)
+            || !document_engine::preserves_epub_note_reference_labels(
+                &input.new_title,
+                &chapter.source.epub_note_references,
+            ))
     {
         return Err(ApplicationError::EditStructureConflict);
     }
@@ -1697,7 +1701,12 @@ fn prepare_manual_revision(
                     && source.source.block_id == paragraph.source_block_id
             })
             .ok_or(ApplicationError::EditStructureConflict)?;
-        if !document_engine::preserves_epub_paragraph_markers(&source.original_text, new_text) {
+        if !document_engine::preserves_epub_paragraph_markers(&source.original_text, new_text)
+            || !document_engine::preserves_epub_note_reference_labels(
+                new_text,
+                &source.source.epub_note_references,
+            )
+        {
             return Err(ApplicationError::EditStructureConflict);
         }
     }
