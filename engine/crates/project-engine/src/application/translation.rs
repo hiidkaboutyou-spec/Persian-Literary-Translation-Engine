@@ -2041,9 +2041,15 @@ fn load_translated_book_ir_for_publication(
         .publication_metadata
         .as_ref()
         .filter(|_| manuscript.source.format != DocumentFormat::Epub);
-    let title = metadata
-        .and_then(|m| m.title.as_deref())
-        .unwrap_or(&manifest.name);
+    let title = if manuscript.source.format == DocumentFormat::Epub {
+        // The source-aware EPUB writer keeps the package's original credit.
+        // Match it in the local preview and Word without renaming the workspace.
+        &manuscript.book.title
+    } else {
+        metadata
+            .and_then(|m| m.title.as_deref())
+            .unwrap_or(&manifest.name)
+    };
     let mut translated = translated_manuscript_for_book_ir(manuscript, &artifacts, title)?;
     if let Some(author) = metadata.and_then(|m| m.author.as_ref()) {
         translated.manuscript.book.author = Some(author.clone());

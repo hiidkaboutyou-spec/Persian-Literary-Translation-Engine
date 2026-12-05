@@ -1,6 +1,7 @@
 """Conformance smoke for the application-produced, edited synthetic EPUB."""
 
 import argparse
+from html import unescape
 import json
 from pathlib import Path
 import re
@@ -147,12 +148,75 @@ def exercise(binary, tmp):
             "original EPUB bytes changed")
 
 
+def assert_shared_epub_credit(binary, tmp):
+    """The original EPUB's publication credit is not the local project label."""
+    title = "رمان نمونه"
+    author = "شیرین سامان"
+    project_name = "Different project label"
+    source = tmp / "credited.epub"
+    with ZipFile(FIXTURE) as original, ZipFile(source, "w") as fixture:
+        for entry in original.infolist():
+            data = original.read(entry.filename)
+            if entry.filename == "EPUB/package.opf":
+                data = data.replace(
+                    b"<dc:title>Phase 20 Fixture</dc:title>",
+                    f"<dc:title>{title}</dc:title><dc:creator>{author}</dc:creator>".encode(),
+                )
+            fixture.writestr(entry, data)
+    source_bytes = source.read_bytes()
+    assert_valid(source)
+
+    def cli(*args):
+        return subprocess.run([str(binary), "project", *map(str, args)], check=True,
+                              text=True, capture_output=True).stdout
+
+    project = tmp / "credit-project"
+    cli("create", project, "--name", project_name)
+    cli("import", project, source)
+    cli("analyze", project)
+    cli("translate", project, "--provider", "echo")
+    preview = tmp / "credited.html"
+    cli("preview-html", project, "--print-profile", "compact-paperback",
+        "--chapter-layout", "print-book", "--output", preview)
+    html = unescape(preview.read_text(encoding="utf-8"))
+    require(f"<title>{title}</title>" in html and f"<h1>{title}</h1>" in html
+            and f'<p class="author">{author}</p>' in html and project_name not in html,
+            "EPUB preview used the project label instead of the original publication credit")
+    for args, name, cover in [
+        ([], "manuscript.docx", False),
+        (["--word-contents"], "manuscript-with-contents.docx", True),
+    ]:
+        cli("export", project, *args)
+        with ZipFile(project / "exports" / name) as book:
+            core = ET.fromstring(book.read("docProps/core.xml"))
+            require((core.findtext(f"{DC}title"), core.findtext(f"{DC}creator")) == (title, author),
+                    "Word properties did not preserve the original EPUB credit")
+            if cover:
+                word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+                body = ET.fromstring(book.read("word/document.xml")).find(f"{word}body")
+                require(body is not None, "Word contents edition has no body")
+                text = ["".join(node.text or "" for node in para.iter(f"{word}t"))
+                        for para in list(body)[:2]]
+                require(text == [title, author], "Word cover did not preserve the original EPUB credit")
+    cli("export", project, "--export-format", "epub")
+    epub = project / "exports" / "manuscript.epub"
+    assert_valid(epub)
+    with ZipFile(epub) as book:
+        package = ET.fromstring(book.read("EPUB/package.opf"))
+        require((package.findtext(f".//{DC}title"), package.findtext(f".//{DC}creator"))
+                == (title, author), "source-aware EPUB did not preserve package credit")
+    require(source.read_bytes() == source_bytes, "publication modified the copied EPUB fixture")
+    require(project_name in cli("status", project), "publishing renamed the project workspace")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("literary_engine", type=Path, help="path to the built application CLI")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="saved-editor-epub-") as directory:
-        exercise(args.literary_engine.resolve(strict=True), Path(directory))
+        binary = args.literary_engine.resolve(strict=True)
+        exercise(binary, Path(directory))
+        assert_shared_epub_credit(binary, Path(directory))
     print("Saved editor EPUB passed conformance, semantic, and re-import checks.")
 
 
