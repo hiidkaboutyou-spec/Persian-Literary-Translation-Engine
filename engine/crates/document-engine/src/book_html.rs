@@ -89,6 +89,14 @@ const FIRST_LINE_STYLE: &str = r#"
 }
 "#;
 
+const PRINT_FIGURE_STYLE: &str = r#"
+@media print {
+  .book-figure { break-inside: avoid-page; }
+  .book-figure img { width: auto; height: auto; }
+  .book-figure figcaption { white-space: pre-wrap; widows: 2; orphans: 2; }
+}
+"#;
+
 /// Built-in paper layout for a local browser preview. These profiles do not
 /// select or bundle fonts and are not a PDF export or publishing approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +108,15 @@ pub enum BookPrintProfile {
 }
 
 impl BookPrintProfile {
+    fn figure_css(self) -> &'static str {
+        // Cap tall artwork below half the printable height, leaving room
+        // for its caption. Intrinsic ratio, not a crop or fixed height.
+        match self {
+            Self::CompactPaperback => "\n@media print { .book-figure img { max-height: 72mm; } }\n",
+            Self::LargeReading => "\n@media print { .book-figure img { max-height: 88mm; } }\n",
+        }
+    }
+
     fn css(self) -> &'static str {
         match self {
             Self::CompactPaperback => {
@@ -366,12 +383,16 @@ fn render_html_with_figures(
             note_bodies.insert(&note.target_block_id, note);
         }
     }
-    let has_figures = profile.is_none()
-        && book.blocks.iter().any(|block| {
-            matches!(block, BookBlock::Paragraph(p) if !p.quote)
-                && !note_bodies.contains_key(block.id())
-                && figures.contains_key(block.id())
-        });
+    let figure_for = |block: &BookBlock| {
+        let figure = figures.get(block.id())?;
+        (matches!(block, BookBlock::Paragraph(p) if !p.quote)
+            && !book
+                .note_references
+                .iter()
+                .any(|note| note.target_block_id == block.id()))
+        .then_some(figure)
+    };
+    let has_figures = book.blocks.iter().any(|block| figure_for(block).is_some());
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"fa\" dir=\"rtl\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
@@ -415,6 +436,10 @@ fn render_html_with_figures(
     }
     if let Some(profile) = profile {
         html.push_str(profile.css());
+        if has_figures {
+            html.push_str(PRINT_FIGURE_STYLE);
+            html.push_str(profile.figure_css());
+        }
         html.push_str(options.print_margins.css(profile));
         html.push_str(options.print_text.css(profile));
         if options.print_scene_break == BookPrintSceneBreak::ShortRule {
@@ -456,14 +481,7 @@ fn render_html_with_figures(
     let mut scene_pair_open = false;
     for (index, block) in book.blocks.iter().enumerate() {
         let note = note_bodies.get(block.id()).copied();
-        let figure = if has_figures
-            && note.is_none()
-            && matches!(block, BookBlock::Paragraph(p) if !p.quote)
-        {
-            figures.get(block.id())
-        } else {
-            None
-        };
+        let figure = figure_for(block);
         let (tag, runs) = match block {
             BookBlock::ChapterHeading(heading) => {
                 let tag = match heading.level {
@@ -490,7 +508,9 @@ fn render_html_with_figures(
             BookBlock::SceneBreak(scene) => {
                 scene_pair_open = print_book
                     && scene.marker.as_deref().is_none_or(short_scene_marker)
-                    && book.blocks.get(index + 1).is_some_and(short_scene_opening);
+                    && book.blocks.get(index + 1).is_some_and(|next| {
+                        figure_for(next).is_none() && short_scene_opening(next)
+                    });
                 if scene_pair_open {
                     html.push_str("<div class=\"scene-print-pair\">\n");
                 }

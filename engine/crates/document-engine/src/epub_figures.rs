@@ -620,6 +620,9 @@ mod tests {
                 runs: vec![crate::InlineRun::persian("زیرنویس")],
                 quote: false,
             }));
+        let mut orphaned = read_preview_figures(&bytes, std::slice::from_ref(&address));
+        let orphan = orphaned.remove("p1").unwrap();
+        orphaned.insert("unknown-caption".to_owned(), orphan);
         for print_profile in [
             crate::BookPrintProfile::CompactPaperback,
             crate::BookPrintProfile::LargeReading,
@@ -628,11 +631,19 @@ mod tests {
                 print_profile: Some(print_profile),
                 ..Default::default()
             };
+            let baseline = crate::render_persian_book_html_with_options(&book, options).unwrap();
             assert_eq!(
-                crate::render_persian_book_html_with_options(&book, options).unwrap(),
-                crate::book_html::render_persian_book_html_with_figures(&book, options, &figures)
+                baseline,
+                crate::book_html::render_persian_book_html_with_figures(&book, options, &orphaned)
                     .unwrap(),
             );
+            let print =
+                crate::book_html::render_persian_book_html_with_figures(&book, options, &figures)
+                    .unwrap();
+            assert!(print.contains("<figure class=\"book-figure\">"));
+            assert!(print.contains("<figcaption data-block-id=\"p1\">"));
+            assert!(print.contains("break-inside: avoid-page;"));
+            assert!(!baseline.contains(".book-figure"));
         }
         for unsupported in [
             format!("ordinary mixed content{body}"),

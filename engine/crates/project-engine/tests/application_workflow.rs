@@ -3697,16 +3697,24 @@ fn saved_book_preview_places_verified_local_figure_with_the_edited_caption() {
     assert!(before < image && image < after);
     assert!(!preview.contains("pixel.png"));
 
-    for profile in [
-        document_engine::BookPrintProfile::CompactPaperback,
-        document_engine::BookPrintProfile::LargeReading,
+    for (profile, limit) in [
+        (document_engine::BookPrintProfile::CompactPaperback, 72),
+        (document_engine::BookPrintProfile::LargeReading, 88),
     ] {
         let print = service
             .render_book_preview_html_with_profile(&reopened, Some(profile))
             .unwrap();
-        assert!(!print.contains("src=\"data:image/"));
-        assert!(!print.contains("img-src data:;"));
-        assert!(print.contains("<em>نقشهٔ ویرایش‌شدهٔ باغ</em>"));
+        assert_eq!(print.matches("<figure class=\"book-figure\">").count(), 1);
+        assert!(print.contains("img-src data:;"));
+        assert!(print.contains(&format!("max-height: {limit}mm")));
+        assert!(print.contains(".book-figure { break-inside: avoid-page; }"));
+        assert!(print.contains("alt=\"نقشهٔ «باغ» &amp; مسیر\" width=\"320\" height=\"180\""));
+        assert!(print.contains(&format!(
+            "<figcaption data-block-id=\"{}\">",
+            caption.paragraph_id
+        )));
+        assert!(print.contains("<em>نقشهٔ ویرایش‌شدهٔ باغ</em></bdi></figcaption></figure>"));
+        assert!(!print.contains("doc-noteref") && !print.contains("doc-backlink"));
     }
     let epub = service
         .export_project_as(&reopened, "epub", &mut sink)
