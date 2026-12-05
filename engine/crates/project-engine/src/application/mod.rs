@@ -35,9 +35,9 @@ pub use literary_review::{
     LiteraryReviewRunSummary, LiteraryReviewSettings,
 };
 pub use models::{
-    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, HistoryEvent, NextAction,
-    ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus, ReviewItemSummary,
-    ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
+    ApplicationCapabilities, ArtifactState, ChapterTitleRevision, ExportCopyCheck, ExportCopyState,
+    HistoryEvent, NextAction, ProjectEvent, ProjectEventSink, ProjectSnapshot, ProjectStatus,
+    ReviewItemSummary, ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
     TranslationRevision, TranslationState, VecEventSink,
 };
 pub use offline_editor_html::OfflineEditorImport;

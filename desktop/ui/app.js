@@ -22,6 +22,7 @@ const state = {
   editorLoadEpoch: 0,
   previewSaving: false,
   publicationBusy: false,
+  exportCopyCheckBusy: false,
   publicationMetadata: null,
   publicationMetadataBusy: false,
   projectSelectionEpoch: 0,
@@ -210,12 +211,26 @@ function snapshotItem(label, value) {
 function publicationSnapshotValue(record) {
   if (!record) return "Not created";
   const label = record.format + " · " + record.relative_path;
+  if (record.copy_state === "unavailable") return label + " · Unavailable";
   if (record.exists === false) return label + " · Missing";
+  if (record.copy_state === "changed_outside_project") {
+    return label + (record.stale ? " · Previous copy" : "") + " · Changed outside the project";
+  }
   return record.stale ? label + " · Previous copy; regenerate to include saved edits" : label;
 }
 
 function publicationRecords(snapshot) {
   return snapshot?.exports?.length ? snapshot.exports : (snapshot?.export ? [snapshot.export] : []);
+}
+
+function publicationCopyKey(snapshot) {
+  return JSON.stringify([snapshot?.project_id, snapshot?.root,
+    publicationRecords(snapshot).map((record) => [record.relative_path, record.created_at])]);
+}
+
+function updateExportCopyCheck() {
+  $("verify-export-copies").disabled = !state.projectRoot || state.exportCopyCheckBusy
+    || state.publicationBusy || !publicationRecords(state.snapshot).length;
 }
 
 function markPublicationOlder(projectRoot, publicationMetadata = null) {
@@ -240,7 +255,11 @@ function markPublicationOlder(projectRoot, publicationMetadata = null) {
 function renderSnapshot(snapshot) {
   // A rendered authoritative snapshot supersedes older pending status reads.
   state.snapshotRequestEpoch++;
+  if (publicationCopyKey(state.snapshot) !== publicationCopyKey(snapshot)) {
+    $("export-copy-results").replaceChildren();
+  }
   state.snapshot = snapshot;
+  updateExportCopyCheck();
   renderPublicationMetadata(snapshot?.publication_metadata ?? null);
   $("current-project").textContent = snapshot ? snapshot.name : "None";
   $("status-pill").textContent = snapshot ? snapshot.status : "No project";
@@ -1528,6 +1547,38 @@ $("reload-publication-metadata").addEventListener("click", async () => {
   }
 });
 
+$("verify-export-copies").addEventListener("click", async () => {
+  const project = captureProjectSelection();
+  if (!project?.current() || state.exportCopyCheckBusy || state.publicationBusy
+    || !publicationRecords(state.snapshot).length) return;
+  const key = publicationCopyKey(state.snapshot);
+  const current = () => project.current() && !state.publicationBusy && key === publicationCopyKey(state.snapshot);
+  const results = $("export-copy-results");
+  const labels = {
+    verified: "Matches the generated file",
+    changed_outside_project: "Changed outside the project",
+    unverified: "Unverified: no original file checksum",
+    missing: "Missing",
+    unavailable: "Could not safely verify",
+  };
+  state.exportCopyCheckBusy = true;
+  results.replaceChildren();
+  updateExportCopyCheck();
+  try {
+    const rows = await invoke("verify_export_copies", { projectRoot: project.projectRoot });
+    if (!current()) return;
+    if (!rows.length) results.append(textNode("p", "No tracked export copies."));
+    for (const row of rows) {
+      results.append(textNode("p", row.relative_path + " · " + (labels[row.state] ?? "Unverified")));
+    }
+  } catch (error) {
+    if (current()) results.append(textNode("p", errorMessage(error)));
+  } finally {
+    state.exportCopyCheckBusy = false;
+    updateExportCopyCheck();
+  }
+});
+
 $("export-project").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
   if (!projectRoot || state.publicationBusy || state.publicationMetadataBusy) return;
@@ -1536,6 +1587,8 @@ $("export-project").addEventListener("click", async () => {
   const format = $("export-format").value;
   state.publicationBusy = true;
   $("export-result").textContent = "";
+  $("export-copy-results").replaceChildren();
+  updateExportCopyCheck();
   updatePublicationControls(true);
   try {
     const record = await invoke("export_project", { projectRoot, format });
@@ -1553,6 +1606,7 @@ $("export-project").addEventListener("click", async () => {
     if (current()) showNotice(errorMessage(error), "error");
   } finally {
     state.publicationBusy = false;
+    updateExportCopyCheck();
     updatePublicationControls(Boolean(state.projectRoot));
   }
 });

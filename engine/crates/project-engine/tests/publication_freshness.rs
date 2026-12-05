@@ -308,3 +308,116 @@ fn regenerating_word_never_overwrites_a_copy_edited_outside_the_project() {
         .translation_units()
         .any(|p| p.original_text == "آزمایش کتاب و ویرایش فارسی."));
 }
+
+#[test]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
+fn export_copy_verification_does_not_confuse_external_bytes_with_manuscript_freshness() {
+    use project_engine::application::ExportCopyState::*;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.txt");
+    fs::write(
+        &source,
+        "Chapter 1: نخستین سطر\n\nدر باغ کوچک یک نامه پیدا شد.\n",
+    )
+    .unwrap();
+    let root = dir.path().join("book");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Sample", Some(&source), &mut sink).unwrap();
+    service.analyze_book(&project, &mut sink).unwrap();
+    service
+        .start_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+    let word = service.export_project(&project, &mut sink).unwrap();
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let word_path = project.layout.export_dir.join(&word.relative_path);
+    let touch_epub = project.layout.export_dir.join(&epub.relative_path);
+    let original_word = fs::read(&word_path).unwrap();
+    let original_epub = fs::read(&touch_epub).unwrap();
+    let original_manifest = fs::read(&project.layout.manifest).unwrap();
+    let verify = |relative: &str| {
+        service
+            .verify_export_copies(&project)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.relative_path == relative)
+            .unwrap()
+            .state
+    };
+    let snapshot_word = || {
+        service
+            .snapshot(&project)
+            .unwrap()
+            .exports
+            .into_iter()
+            .find(|r| r.relative_path == word.relative_path)
+            .unwrap()
+    };
+    assert_eq!(verify(&word.relative_path), Verified);
+    assert_eq!(verify(&epub.relative_path), Verified);
+    assert_eq!(snapshot_word().copy_state, Unverified);
+    fs::write(&touch_epub, &original_epub).unwrap();
+    assert_eq!(verify(&epub.relative_path), Verified);
+
+    let mut same_size_word = original_word.clone();
+    same_size_word[0] ^= 1;
+    fs::write(&word_path, &same_size_word).unwrap();
+    assert_eq!(snapshot_word().copy_state, Unverified);
+    assert_eq!(verify(&word.relative_path), ChangedOutsideProject);
+    assert!(!snapshot_word().stale);
+    assert_eq!(verify(&epub.relative_path), Verified);
+    fs::write(&word_path, b"external edit, different length").unwrap();
+    assert_eq!(snapshot_word().copy_state, ChangedOutsideProject);
+    assert_eq!(verify(&word.relative_path), ChangedOutsideProject);
+    fs::remove_file(&word_path).unwrap();
+    assert_eq!(verify(&word.relative_path), Missing);
+    fs::write(&word_path, &original_word).unwrap();
+    assert_eq!(verify(&word.relative_path), Verified);
+    assert_eq!(
+        fs::read(&project.layout.manifest).unwrap(),
+        original_manifest
+    );
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(&word_path).unwrap();
+        let other = dir.path().join("untracked.docx");
+        fs::write(&other, &original_word).unwrap();
+        std::os::unix::fs::symlink(&other, &word_path).unwrap();
+        assert_eq!(snapshot_word().copy_state, Unavailable);
+        assert_eq!(verify(&word.relative_path), Unavailable);
+        fs::remove_file(&word_path).unwrap();
+    }
+    fs::write(&word_path, &same_size_word).unwrap();
+    let regenerated = service.export_project(&project, &mut sink).unwrap();
+    assert_ne!(regenerated.relative_path, word.relative_path);
+    assert_eq!(fs::read(&word_path).unwrap(), same_size_word);
+    assert_eq!(verify(&regenerated.relative_path), Verified);
+    assert_eq!(verify(&epub.relative_path), Verified);
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(&project.layout.manifest).unwrap()).unwrap();
+    legacy["export"].as_object_mut().unwrap().remove("content");
+    fs::write(
+        &project.layout.manifest,
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(verify(&regenerated.relative_path), Unverified);
+}

@@ -155,11 +155,39 @@ pub struct ExportRecord {
     /// Stable variant name when an older file occupies the default filename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_path: Option<String>,
+    /// Exact bytes of this generated copy, absent in older manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ExportContent>,
     pub chapters: usize,
     pub created_at: DateTime<Utc>,
     /// The file is the last export but no longer represents every saved edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportContent {
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportCopyState {
+    /// A snapshot avoids reading bytes; older copies also lack a baseline.
+    #[default]
+    Unverified,
+    Verified,
+    ChangedOutsideProject,
+    Missing,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExportCopyCheck {
+    pub format: String,
+    pub relative_path: String,
+    pub state: ExportCopyState,
 }
 
 impl ExportRecord {
@@ -325,6 +353,8 @@ pub struct ExportSummary {
     pub exists: bool,
     #[serde(default)]
     pub stale: bool,
+    #[serde(default)]
+    pub copy_state: ExportCopyState,
 }
 
 // ---------------------------------------------------------------------------
