@@ -7,6 +7,7 @@ use crate::models::DocumentFormat;
 use crate::parser::{base_source, file_stem_title, BlockKind, ParsedBlock, ParsedDocument};
 use crate::{load_document, Document, DocumentError};
 
+mod figures;
 pub(crate) mod native_notes;
 
 pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
@@ -19,6 +20,14 @@ pub(crate) const GENERATED_COVER_TITLE_STYLE: &str = "PLTECoverTitle";
 pub(crate) const GENERATED_COVER_CREDIT_STYLE: &str = "PLTECoverCredit";
 // Built-in parser signal consumed before the manuscript metadata is returned.
 pub(crate) const SOFT_BREAKS_PARSE_FLAG: &str = "_plte_docx_soft_breaks";
+
+/// Read only bounded local images in the generated Word figure story.
+pub fn read_preview_figures(
+    bytes: &[u8],
+    captions: &[(usize, &str)],
+) -> std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure> {
+    figures::read(bytes, captions)
+}
 
 pub fn load_docx_file(path: impl AsRef<Path>) -> Result<Document, DocumentError> {
     let path = path.as_ref();
@@ -166,6 +175,7 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         let mut source = base.clone();
         source.resource = Some("word/document.xml".into());
         source.paragraph = Some(index + 1);
+        source.docx_figure_caption = figures::is_caption_style(&style);
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
         blocks.push(ParsedBlock { kind, text, source });

@@ -1977,7 +1977,7 @@ pub(super) fn render_book_preview_html_with_options(
     let manuscript = load_publication_manuscript(layout, &manifest)?;
     let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
     let figures = if options.print_profile.is_none() {
-        read_local_preview_figures(&manuscript, &manifest)?
+        read_verified_publication_figures(&manuscript, &manifest)?
     } else {
         Default::default()
     };
@@ -1987,7 +1987,7 @@ pub(super) fn render_book_preview_html_with_options(
         })
 }
 
-fn read_local_preview_figures(
+fn read_verified_publication_figures(
     manuscript: &document_engine::Manuscript,
     manifest: &super::models::ProjectFile,
 ) -> Result<BTreeMap<String, document_engine::epub_figures::PublicationFigure>, ApplicationError> {
@@ -1996,25 +1996,37 @@ fn read_local_preview_figures(
     };
     use std::io::Read as _;
     const MAX_SOURCE: u64 = MAX_PREVIEW_EPUB_BYTES as u64;
-    if manuscript.source.format != DocumentFormat::Epub {
-        return Ok(BTreeMap::new());
+    let mut captions = Vec::new();
+    let mut word_captions = Vec::new();
+    match manuscript.source.format {
+        DocumentFormat::Epub => {
+            captions = manuscript
+                .translation_units()
+                .filter_map(|unit| {
+                    if unit.source.epub_caption_dom_path.is_empty() {
+                        return None;
+                    }
+                    Some(FigureCaption {
+                        id: &unit.id,
+                        resource: unit.source.resource.as_deref()?,
+                        dom_path: &unit.source.epub_caption_dom_path,
+                        marked_source: &unit.original_text,
+                    })
+                })
+                .take(256)
+                .collect();
+        }
+        DocumentFormat::Docx => {
+            word_captions = manuscript
+                .translation_units()
+                .filter(|unit| unit.source.docx_figure_caption)
+                .filter_map(|u| Some((u.source.paragraph?, u.id.as_str())))
+                .take(24)
+                .collect();
+        }
+        _ => return Ok(BTreeMap::new()),
     }
-    let captions = manuscript
-        .translation_units()
-        .filter_map(|unit| {
-            if unit.source.epub_caption_dom_path.is_empty() {
-                return None;
-            }
-            Some(FigureCaption {
-                id: &unit.id,
-                resource: unit.source.resource.as_deref()?,
-                dom_path: &unit.source.epub_caption_dom_path,
-                marked_source: &unit.original_text,
-            })
-        })
-        .take(256)
-        .collect::<Vec<_>>();
-    if captions.is_empty() {
+    if captions.is_empty() && word_captions.is_empty() {
         return Ok(BTreeMap::new());
     }
     let file = fs::File::open(&manuscript.source.path)?;
@@ -2034,10 +2046,17 @@ fn read_local_preview_figures(
         .map(|record| record.fingerprint.as_str());
     if expected != Some(content_fingerprint(&snapshot).as_str()) {
         return Err(ApplicationError::ExportUnavailable(
-            "the stored EPUB no longer matches the imported copy; restore its original copy or reimport before publishing".into(),
+            "the stored source no longer matches the imported copy; restore its original copy or reimport before publishing".into(),
         ));
     }
-    Ok(read_preview_figures(&snapshot, &captions))
+    if manuscript.source.format == DocumentFormat::Epub {
+        Ok(read_preview_figures(&snapshot, &captions))
+    } else {
+        Ok(document_engine::docx::read_preview_figures(
+            &snapshot,
+            &word_captions,
+        ))
+    }
 }
 
 pub fn export_translation_as(
@@ -2259,11 +2278,13 @@ fn export_docx(
         .translation_units()
         .filter(|p| p.source.epub_footnote)
         .count();
-    document_engine::export_book_ir_persian_docx_with_verified_notes(
+    let images = read_verified_publication_figures(manuscript, manifest)?;
+    document_engine::export_book_ir_persian_docx_with_verified_assets(
         output,
         &book,
         with_contents,
         expected,
+        &images,
     )
     .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))
 }

@@ -60,6 +60,7 @@ pub use epub_markers::{
 };
 pub use export::{
     export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents,
+    export_book_ir_persian_docx_with_verified_assets,
     export_book_ir_persian_docx_with_verified_notes, export_persian_docx,
 };
 pub use models::{

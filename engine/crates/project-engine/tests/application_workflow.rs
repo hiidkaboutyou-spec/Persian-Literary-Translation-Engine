@@ -3718,3 +3718,118 @@ fn saved_book_preview_places_verified_local_figure_with_the_edited_caption() {
         .any(|u| u.original_text == translated));
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }
+
+#[test]
+fn product_word_figure_and_footnote_survive_generated_word_reimport() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-captioned-figure.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("figures.epub");
+    std::fs::write(&source, SOURCE).unwrap();
+    let root = dir.path().join("book");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Figures", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let caption = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("نمای مسیرِ باغ"))
+        .unwrap();
+    let edited = "نقشهٔ ویرایش‌شدهٔ باغ";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &caption.paragraph_id,
+            &format!("<m1>{edited}</m1>"),
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let plain = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let toc = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let source_doc = document_engine::ingest_file(&source).unwrap();
+    let origin = source_doc
+        .translation_units()
+        .find(|u| !u.source.epub_caption_dom_path.is_empty())
+        .unwrap();
+    let original_figure = document_engine::epub_figures::read_preview_figures(
+        SOURCE,
+        &[document_engine::epub_figures::FigureCaption {
+            id: "original",
+            resource: origin.source.resource.as_deref().unwrap(),
+            dom_path: &origin.source.epub_caption_dom_path,
+            marked_source: &origin.original_text,
+        }],
+    );
+    let original_figure = &original_figure["original"];
+    for (n, record) in [&plain, &toc].into_iter().enumerate() {
+        assert!(!record.epub_footnotes_as_text);
+        let path = project.layout.export_dir.join(&record.relative_path);
+        let imported = document_engine::ingest_file(&path).unwrap();
+        assert_eq!(
+            imported
+                .translation_units()
+                .filter(|u| u.source.docx_footnote)
+                .count(),
+            1
+        );
+        let paragraphs = imported.translation_units().collect::<Vec<_>>();
+        let i = paragraphs
+            .iter()
+            .position(|u| u.source.docx_figure_caption)
+            .unwrap();
+        assert_eq!(paragraphs[i].original_text, edited);
+        assert!(paragraphs[i - 1].original_text.contains("Before the map."));
+        assert!(paragraphs[i + 1].original_text.contains("After the map."));
+        let index = paragraphs[i].source.paragraph.unwrap();
+        let package = std::fs::read(&path).unwrap();
+        let figures = document_engine::docx::read_preview_figures(&package, &[(index, "reopened")]);
+        assert_eq!(figures.len(), 1);
+        assert_eq!(figures["reopened"].png(), original_figure.png());
+        assert_eq!(figures["reopened"].dimensions(), (320, 180));
+        assert_eq!(figures["reopened"].alt(), "نقشهٔ «باغ» & مسیر");
+        assert!(document_engine::docx::read_preview_figures(
+            &package,
+            &[(index + 1, "not-caption")]
+        )
+        .is_empty());
+        // User-facing project reopening path, not just package inspection.
+        let word_root = dir.path().join(format!("word-book-{n}"));
+        let word_project =
+            ApplicationService::create_project(&word_root, "Word Figures", None, &mut sink)
+                .unwrap();
+        service
+            .import_book(&word_project, &path, &mut sink)
+            .unwrap();
+        run_analysis(&word_project);
+        start_echo_translation(&word_project, None);
+        let out = service.render_book_preview_html(&word_project).unwrap();
+        assert_eq!(out.matches("<figure class=\"book-figure\">").count(), 1);
+        assert!(out.contains("alt=\"نقشهٔ «باغ» &amp; مسیر\" width=\"320\" height=\"180\""));
+        assert!(out.contains(edited));
+        let word_copy = service
+            .export_project_as(&word_project, "docx", &mut sink)
+            .unwrap();
+        let copy_path = word_project.layout.export_dir.join(word_copy.relative_path);
+        let copy_text = document_engine::ingest_file(&copy_path).unwrap();
+        let copy_caption = copy_text
+            .translation_units()
+            .find(|u| u.source.docx_figure_caption)
+            .unwrap();
+        let reopened_copy = document_engine::docx::read_preview_figures(
+            &std::fs::read(&copy_path).unwrap(),
+            &[(copy_caption.source.paragraph.unwrap(), "copy")],
+        );
+        assert_eq!(reopened_copy["copy"].png(), original_figure.png());
+        assert_eq!(copy_caption.original_text, edited);
+    }
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}

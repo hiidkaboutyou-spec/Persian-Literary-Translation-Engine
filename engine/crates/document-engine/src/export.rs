@@ -9,6 +9,7 @@ use zip::{CompressionMethod, ZipWriter};
 use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection, TextDirection};
 
 mod contents;
+mod figures;
 mod navigation;
 mod notes;
 
@@ -25,6 +26,7 @@ enum WordLayout<'a> {
         with_cover_credit: bool,
         has_quotes: bool,
         native_notes: Option<&'a str>,
+        figures: &'a figures::WordFigures<'a>,
     },
 }
 
@@ -81,11 +83,33 @@ pub fn export_book_ir_persian_docx_with_verified_notes(
     export_canonical_book(path, book, with_contents, expected)
 }
 
+/// Export a canonical editable Word copy with bounded source-verified figures
+/// and notes. Figure bytes never come from document text or remote locations.
+pub fn export_book_ir_persian_docx_with_verified_assets(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    expected_notes: usize,
+    images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
+) -> Result<bool, DocumentError> {
+    export_canonical_book_with_assets(path, book, with_contents, expected_notes, images)
+}
+
 fn export_canonical_book(
     path: impl AsRef<Path>,
     book: &BookIr,
     with_contents: bool,
     expected: usize,
+) -> Result<bool, DocumentError> {
+    export_canonical_book_with_assets(path, book, with_contents, expected, &Default::default())
+}
+
+fn export_canonical_book_with_assets(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    expected: usize,
+    images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
 ) -> Result<bool, DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
@@ -110,12 +134,14 @@ fn export_canonical_book(
         None
     };
     let mut notes = notes::Notes::from_book(book, &navigation, expected);
-    let mut document = book_ir_document_xml(
+    let figures = figures::WordFigures::from_book(book, images);
+    let mut document = book_ir_document_xml_with_figures(
         book,
         &navigation,
         contents.as_deref(),
         cover_credit,
         notes.as_ref(),
+        &figures,
     );
     if let Some(candidate) = notes.as_ref() {
         // Use the reader's exact bounded profile before writing the package.
@@ -128,8 +154,14 @@ fn export_canonical_book(
         .is_none()
         {
             notes = None;
-            document =
-                book_ir_document_xml(book, &navigation, contents.as_deref(), cover_credit, None);
+            document = book_ir_document_xml_with_figures(
+                book,
+                &navigation,
+                contents.as_deref(),
+                cover_credit,
+                None,
+                &figures,
+            );
         }
     }
     write_docx_package(
@@ -143,6 +175,7 @@ fn export_canonical_book(
             with_cover_credit: cover_credit.is_some(),
             has_quotes: book.has_quotes(),
             native_notes: notes.as_ref().map(|n| n.xml.as_str()),
+            figures: &figures,
         },
     )?;
     Ok(notes.is_some())
@@ -187,10 +220,33 @@ fn write_docx_package(
             )),
         ),
     };
-    let native_notes = match layout {
-        WordLayout::CanonicalBook { native_notes, .. } => native_notes,
-        WordLayout::Legacy => None,
+    let (native_notes, figures) = match layout {
+        WordLayout::CanonicalBook {
+            native_notes,
+            figures,
+            ..
+        } => (native_notes, Some(figures)),
+        WordLayout::Legacy => (None, None),
     };
+    if let Some(figures) = figures.filter(|f| !f.is_empty()) {
+        // Word package defaults precede overrides.
+        types = types
+            .replacen(
+                "<Override ",
+                &format!("{}\n  <Override ", figures::EXTENSION),
+                1,
+            )
+            .into();
+        relationships = relationships
+            .replace(
+                "</Relationships>",
+                &format!("{}\n</Relationships>", figures.relationships()),
+            )
+            .into();
+        styles = styles
+            .replace("</w:styles>", &format!("{}\n</w:styles>", figures::STYLES))
+            .into();
+    }
     if native_notes.is_some() {
         types = types
             .replace("</Types>", &format!("{}\n</Types>", notes::PART_TYPE))
@@ -248,6 +304,14 @@ fn write_docx_package(
 
     if let Some(xml) = native_notes {
         write_part(&mut archive, crate::docx::native_notes::PART, xml, deflated)?;
+    }
+    if let Some(figures) = figures {
+        for (name, bytes) in figures.parts() {
+            archive
+                .start_file(&name, stored)
+                .map_err(DocumentError::Zip)?;
+            archive.write_all(bytes)?;
+        }
     }
     archive.finish().map_err(DocumentError::Zip)?;
     Ok(())
@@ -461,12 +525,31 @@ fn document_xml(title: &str, chapters: &[Chapter]) -> String {
     )
 }
 
+#[cfg(test)]
 fn book_ir_document_xml(
     book: &BookIr,
     navigation: &DocxNavigation<'_>,
     contents: Option<&str>,
     cover_credit: Option<&str>,
     notes: Option<&notes::Notes<'_>>,
+) -> String {
+    book_ir_document_xml_with_figures(
+        book,
+        navigation,
+        contents,
+        cover_credit,
+        notes,
+        &Default::default(),
+    )
+}
+
+fn book_ir_document_xml_with_figures(
+    book: &BookIr,
+    navigation: &DocxNavigation<'_>,
+    contents: Option<&str>,
+    cover_credit: Option<&str>,
+    notes: Option<&notes::Notes<'_>>,
+    figures: &figures::WordFigures<'_>,
 ) -> String {
     let mut body = String::new();
     if let Some(author) = cover_credit {
@@ -501,12 +584,18 @@ fn book_ir_document_xml(
                 if notes.is_some_and(|notes| notes.bodies.contains(paragraph.id.as_str())) {
                     continue;
                 }
+                let drawing = figures.drawing(&paragraph.id);
+                if let Some(drawing) = &drawing {
+                    body.push_str(drawing);
+                }
                 let marks = notes
                     .and_then(|n| n.marks.get(paragraph.id.as_str()))
                     .map_or(&[][..], Vec::as_slice);
                 body.push_str(&navigation_paragraph_xml(
                     &paragraph.runs,
-                    if paragraph.quote {
+                    if drawing.is_some() {
+                        "PLTEBookFigureCaptionV1"
+                    } else if paragraph.quote {
                         "BookQuote"
                     } else {
                         "Normal"
@@ -1052,6 +1141,7 @@ mod tests {
                     with_cover_credit: verified_profile,
                     has_quotes: false,
                     native_notes: None,
+                    figures: &Default::default(),
                 },
             )
             .unwrap();
