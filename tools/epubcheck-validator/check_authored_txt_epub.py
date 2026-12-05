@@ -176,6 +176,78 @@ def exercise(binary, tmp, embedded=False):
     print("Synthetic EPUB SHA-256:", hashlib.sha256(data).hexdigest())
 
 
+def verify_soft_line_endings(binary, tmp):
+    """External JSON drafts can contain CRLF/CR even when the editor uses LF."""
+    def cli(*args):
+        return subprocess.run([str(binary), "project", *map(str, args)], check=True,
+                              text=True, capture_output=True).stdout
+
+    source = "Chapter 1\n\nThe wind came down the ravine.\n"
+    raw = "شیرین می‌رود.\r\nThe verse continues\rسطرِ سوم\n\nپایان."
+    visible = "شیرین می‌رود.\nThe verse continues\nسطرِ سوم\n\nپایان."
+    src = tmp / "line-endings.txt"
+    src.write_text(source, encoding="utf-8")
+    project = tmp / "lines"
+    cli("create", project, "--name", "آزمون سطر")
+    cli("import", project, src)
+    cli("analyze", project)
+    cli("translate", project, "--provider", "echo")
+    studio = tmp / "lines.html"
+    cli("editor-html", project, 1, studio)
+    snapshot = read_snapshot(studio)
+    paragraph, = snapshot["paragraphs"]
+    draft = tmp / "lines-edit.json"
+    draft.write_text(json.dumps({
+        "version": 1,
+        "project_id": snapshot["project_id"],
+        "chapter_index": snapshot["chapter_index"],
+        "paragraph_id": paragraph["paragraph_id"],
+        "basis": paragraph["basis"],
+        "new_text": raw,
+    }, ensure_ascii=False), encoding="utf-8")
+    cli("editor-apply", project, draft)
+
+    def verify_word(workspace):
+        cli("export", workspace, "--word-contents")
+        word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        with ZipFile(workspace / "exports/manuscript-with-contents.docx") as book:
+            doc = ET.fromstring(book.read("word/document.xml"))
+            bodies = ["".join((n.text or "") if n.tag == f"{word}t"
+                              else "\n" if n.tag == f"{word}br" else ""
+                              for n in p.iter()) for p in doc.iter(f"{word}p")]
+        require(bodies.count(visible) == 1, "Word lost soft line breaks or split the verse")
+
+    verify_word(project)
+    cli("export", project, "--export-format", "epub")
+    authored = project / "exports/manuscript.epub"
+    assert_valid(authored)
+
+    def xhtml_text(node):
+        return (node.text or "") + "".join(("\n" if e.tag == f"{XHTML}br" else xhtml_text(e))
+                                          + (e.tail or "") for e in node)
+
+    with ZipFile(authored) as book:
+        chapter = ET.fromstring(book.read("EPUB/chapter-1.xhtml"))
+        block, = list(chapter.iter(f"{XHTML}p"))
+        require(block.get("id") == "b-" + paragraph["paragraph_id"].encode().hex(),
+                "authored EPUB changed the stable verse paragraph")
+        require(xhtml_text(block) == visible and len(list(block.iter(f"{XHTML}br"))) == 4,
+                "EPUB changed soft line breaks in the saved verse")
+    reimported = tmp / "lines-reimport"
+    cli("create", reimported, "--name", "Verse reimport")
+    cli("import", reimported, authored)
+    cli("analyze", reimported)
+    cli("translate", reimported, "--provider", "echo")
+    verify_word(reimported)
+    reopened = tmp / "lines-reopened.html"
+    cli("editor-html", project, 1, reopened)
+    saved, = read_snapshot(reopened)["paragraphs"]
+    require(saved["translated"] == raw and saved["paragraph_id"] == paragraph["paragraph_id"]
+            and src.read_text(encoding="utf-8") == source,
+            "publication mutated the saved original draft or its stable address")
+    print("Soft line breaks: authored EPUB and Word preserved the saved verse after reimport.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("literary_engine", type=Path)
@@ -186,6 +258,7 @@ def main():
             tmp = base / name
             tmp.mkdir()
             exercise(args.literary_engine.resolve(strict=True), tmp, embedded)
+        verify_soft_line_endings(args.literary_engine.resolve(strict=True), base)
 
 
 if __name__ == "__main__":
