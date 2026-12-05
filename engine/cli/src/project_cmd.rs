@@ -12,9 +12,9 @@ use crate::OutputFormat;
 use human_review_workflow::{ReviewedRelationship, ReviewedTerminology};
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationService, BookChapterLayout, BookFontProfile,
-    BookHtmlOptions, BookParagraphStyle, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
-    CheckedPublicationMetadata, DecisionAction, LiteraryReviewSettings, Project, ReviewedValue,
-    TranslationConfig, VecEventSink,
+    BookHtmlOptions, BookParagraphStyle, BookPrintMargins, BookPrintProfile, BookPrintSceneBreak,
+    BookPrintText, CheckedPublicationMetadata, DecisionAction, LiteraryReviewSettings, Project,
+    ReviewedValue, TranslationConfig, VecEventSink,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -76,7 +76,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub|epub-vazirmatn] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--output <new .html>]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -675,7 +675,7 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--output <new .html>]";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--output <new .html>]";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
@@ -688,6 +688,7 @@ fn preview_html(
     let mut paragraph_style = None;
     let mut print_text = None;
     let mut print_scene_break = None;
+    let mut print_margins = None;
     let mut destination = None;
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
@@ -736,6 +737,13 @@ fn preview_html(
                     _ => return Err(format!("unknown print scene break; {USAGE}")),
                 });
             }
+            "--print-margins" if print_margins.is_none() => {
+                print_margins = Some(match value.as_str() {
+                    "balanced" => BookPrintMargins::Balanced,
+                    "binding" => BookPrintMargins::Binding,
+                    _ => return Err(format!("unknown print margins; {USAGE}")),
+                });
+            }
             "--output" if destination.is_none() => {
                 let path = Path::new(value);
                 if !has_html_extension(path) {
@@ -750,6 +758,12 @@ fn preview_html(
     let paragraph_style = paragraph_style.unwrap_or_default();
     let print_text = print_text.unwrap_or_default();
     let print_scene_break = print_scene_break.unwrap_or_default();
+    let print_margins = print_margins.unwrap_or_default();
+    if print_margins != BookPrintMargins::Balanced && profile.is_none() {
+        return Err(format!(
+            "print binding margins require --print-profile; {USAGE}"
+        ));
+    }
     if print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
         return Err(format!(
             "short print scene rule requires --print-profile; {USAGE}"
@@ -782,6 +796,7 @@ fn preview_html(
                 paragraph_style,
                 print_text,
                 print_scene_break,
+                print_margins,
             },
         )
         .map_err(|error| format!("preview failed: {error}"))?;
