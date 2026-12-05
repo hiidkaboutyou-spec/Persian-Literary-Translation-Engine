@@ -695,6 +695,11 @@ fn translated_manuscript_for_book_ir(
                     for (reference, span) in
                         document_engine::visible_epub_note_spans(saved, &paragraph.source)
                     {
+                        if reference.endnote {
+                            // It has a protected label, but no footnote role
+                            // and must stay in the original notes chapter.
+                            continue;
+                        }
                         let key = (
                             reference
                                 .target_resource
@@ -2283,9 +2288,11 @@ fn export_docx(
         // bodies to another chapter and leave their chapter behind empty.
         let has_cross_document_note = manuscript.translation_units().any(|u| {
             u.source.epub_note_references.iter().any(|pair| {
-                pair.target_resource
-                    .as_deref()
-                    .is_some_and(|target| u.source.resource.as_deref() != Some(target))
+                !pair.endnote
+                    && pair
+                        .target_resource
+                        .as_deref()
+                        .is_some_and(|target| u.source.resource.as_deref() != Some(target))
             })
         });
         if has_cross_document_note {

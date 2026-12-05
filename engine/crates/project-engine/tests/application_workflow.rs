@@ -4181,3 +4181,107 @@ fn cross_document_epub_note_protects_the_marker_and_keeps_its_notes_section() {
         .any(|u| u.original_text == captioned && u.source.epub_note_references.len() == 1));
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }
+
+#[test]
+fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("endnotes.epub");
+    let root = dir.path().join("project");
+    let fixture = include_bytes!("fixtures/cycle14-ordered-epub-endnote.epub");
+    std::fs::write(&source, fixture).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Endnotes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let source_paragraph = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("old pier"))
+        .unwrap();
+    let imported = document_engine::ingest_file(&source).unwrap();
+    let citation = imported
+        .translation_units()
+        .find(|p| p.original_text.contains("old pier"))
+        .unwrap();
+    let [reference] = citation.source.epub_note_references.as_slice() else {
+        panic!("one source-verified ordered endnote reference expected");
+    };
+    assert!(reference.endnote);
+    assert_eq!(reference.label, "1");
+    assert_eq!(
+        reference.target_resource.as_deref(),
+        Some("EPUB/Supplement/notes.xhtml")
+    );
+    assert!(matches!(
+        service.apply_manual_translation_edit(
+            &project,
+            0,
+            &source_paragraph.paragraph_id,
+            "کنارِ بندر<m1><m2>2</m2></m1>، هوا آرام بود.",
+            None,
+            &mut sink
+        ),
+        Err(project_engine::application::ApplicationError::EditStructureConflict),
+    ));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        chapter
+    );
+    let adjusted = "کنارِ بندر<m1><m2>1</m2></m1>، هوا آرام بود.";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &source_paragraph.paragraph_id,
+            adjusted,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let (index, id) = (0..5)
+        .find_map(|index| {
+            service
+                .get_translated_chapter(&project, index)
+                .ok()?
+                .paragraphs
+                .into_iter()
+                .find(|p| p.source.contains("Recorded note."))
+                .map(|p| (index, p.paragraph_id))
+        })
+        .unwrap();
+    let edited_note = "این متن آزمایشیِ یادداشت پایان کتاب است. <m1>بازگشت</m1>";
+    service
+        .apply_manual_translation_edit(&project, index, &id, edited_note, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert!(!preview.contains("doc-noteref"));
+    assert!(preview.contains("این متن آزمایشیِ یادداشت پایان کتاب است."));
+    let epub = service
+        .export_project_as(&reopened, "epub", &mut sink)
+        .unwrap();
+    let epub_path = reopened.layout.export_dir.join(epub.relative_path);
+    let manuscript = document_engine::ingest_file(&epub_path).unwrap();
+    assert!(manuscript
+        .translation_units()
+        .any(|u| u.original_text == adjusted
+            && u.source.epub_note_references.len() == 1
+            && u.source.epub_note_references[0].endnote));
+    assert!(manuscript
+        .translation_units()
+        .any(|u| u.original_text == edited_note && !u.source.epub_footnote));
+    let word = service
+        .export_project_with_word_contents(&reopened, &mut sink)
+        .unwrap();
+    assert!(!word.epub_footnotes_as_text);
+    let word_path = reopened.layout.export_dir.join(word.relative_path);
+    let word_docx = document_engine::ingest_file(&word_path).unwrap();
+    assert!(word_docx.translation_units().any(|u| u
+        .original_text
+        .contains("این متن آزمایشیِ یادداشت پایان کتاب است.")
+        && !u.source.docx_footnote));
+    assert_eq!(std::fs::read(source).unwrap(), fixture);
+}

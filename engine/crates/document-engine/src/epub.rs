@@ -339,10 +339,11 @@ fn read_cross_note_pairs(
         MAX_NOTE_RESOURCE,
     };
     if !(2..=MAX_CROSS_NOTE_MEMBERS).contains(&book.spine.len())
-        || !book
-            .blocks
-            .iter()
-            .any(|b| b.kind == BookForgeBlockKind::Footnote)
+        || !book.blocks.iter().any(|b| {
+            b.kind == BookForgeBlockKind::Footnote
+                || (b.kind == BookForgeBlockKind::ListItem
+                    && b.inline_marks.iter().any(|mark| mark.kind == "a"))
+        })
     {
         return None;
     }

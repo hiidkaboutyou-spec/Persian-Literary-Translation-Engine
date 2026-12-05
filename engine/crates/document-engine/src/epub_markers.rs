@@ -314,6 +314,7 @@ mod tests {
             marker_id: "m2".into(),
             target_block_id: "b-1".into(),
             target_resource: None,
+            endnote: false,
             label: "[۳]".into(),
         }];
         assert!(preserves_epub_note_reference_labels(

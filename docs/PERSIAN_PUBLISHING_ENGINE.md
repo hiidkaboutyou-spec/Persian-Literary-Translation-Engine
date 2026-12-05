@@ -171,8 +171,13 @@ manuscript and reports that fallback. Use source-aware EPUB to retain the
 original package and its note links.
 Re-import has been exercised after a LibreOffice save; neither this nor the
 OOXML structural tests substitute for native Microsoft Word verification.
-This does not add general Word footnote import, endnotes, or native
-republication of notes in an arbitrary Word source.
+This does not add general Word footnote import, native endnotes, or native
+republication of notes in an arbitrary Word source. For a separate, explicitly
+typed EPUB endnotes section containing a simple ordered list, a verified
+numeric citation and return link protect the original reference number from
+accidental edits. The existing EPUB links and list survive regeneration; Word
+and local preview leave the endnotes in the source chapter as body content.
+Ambiguous numbering or structure does not acquire a verified role.
 
 For a uniquely paired, explicitly typed EPUB reference and footnote, checked
 prose edits may move the reference with the Persian sentence but cannot
