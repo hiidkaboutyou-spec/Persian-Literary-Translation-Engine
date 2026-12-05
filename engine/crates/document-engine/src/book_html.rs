@@ -567,14 +567,24 @@ fn append_run(html: &mut String, run: &InlineRun) {
         );
     }
     html.push('>');
-    run.for_styled_text(|text, strong, em| {
+    run.for_styled_text(|text, strong, em, script| {
         if strong {
             html.push_str("<strong>");
         }
         if em {
             html.push_str("<em>");
         }
+        if let Some(script) = script {
+            html.push('<');
+            html.push_str(script.tag());
+            html.push('>');
+        }
         escape(html, text);
+        if let Some(script) = script {
+            html.push_str("</");
+            html.push_str(script.tag());
+            html.push('>');
+        }
         if em {
             html.push_str("</em>");
         }

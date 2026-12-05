@@ -33,6 +33,22 @@ pub fn manuscript_to_book_ir_with_inline_spans(
     strong_spans: &BTreeMap<String, Vec<StrongSpan>>,
     em_spans: &BTreeMap<String, Vec<InlineSpan>>,
 ) -> Result<BookIr, BookIrError> {
+    manuscript_to_book_ir_with_script_spans(
+        manuscript,
+        strong_spans,
+        em_spans,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+}
+
+pub fn manuscript_to_book_ir_with_script_spans(
+    manuscript: &Manuscript,
+    strong_spans: &BTreeMap<String, Vec<StrongSpan>>,
+    em_spans: &BTreeMap<String, Vec<InlineSpan>>,
+    sup_spans: &BTreeMap<String, Vec<InlineSpan>>,
+    sub_spans: &BTreeMap<String, Vec<InlineSpan>>,
+) -> Result<BookIr, BookIrError> {
     let mut book = BookIr::new(&manuscript.book.id, &manuscript.book.title);
     book.author.clone_from(&manuscript.book.author);
     book.metadata.clone_from(&manuscript.book.metadata);
@@ -56,6 +72,7 @@ pub fn manuscript_to_book_ir_with_inline_spans(
                 manuscript.book.language.as_deref(),
                 strong_spans,
                 em_spans,
+                (sup_spans, sub_spans),
             )?;
         }
     }
@@ -77,6 +94,8 @@ fn push_heading(book: &mut BookIr, chapter: &Chapter, language: Option<&str>) {
     }));
 }
 
+type ScriptSpanMap<'a> = &'a BTreeMap<String, Vec<InlineSpan>>;
+
 fn push_structured_scenes(
     book: &mut BookIr,
     chapter: &Chapter,
@@ -84,6 +103,7 @@ fn push_structured_scenes(
     language: Option<&str>,
     strong_spans: &BTreeMap<String, Vec<StrongSpan>>,
     em_spans: &BTreeMap<String, Vec<InlineSpan>>,
+    scripts: (ScriptSpanMap<'_>, ScriptSpanMap<'_>),
 ) -> Result<(), BookIrError> {
     for (scene_index, scene) in scenes.iter().enumerate() {
         if scene_index > 0 {
@@ -112,6 +132,18 @@ fn push_structured_scenes(
                     return Err(BookIrError::InvalidEmSpan(paragraph.id.clone()));
                 }
                 add_run_spans(&mut runs, spans, |run| &mut run.em_spans);
+            }
+            if let Some(spans) = scripts.0.get(&paragraph.id) {
+                if !valid_inline_spans(&paragraph.original_text, spans) {
+                    return Err(BookIrError::InvalidScriptSpan(paragraph.id.clone()));
+                }
+                add_run_spans(&mut runs, spans, |run| &mut run.sup_spans);
+            }
+            if let Some(spans) = scripts.1.get(&paragraph.id) {
+                if !valid_inline_spans(&paragraph.original_text, spans) {
+                    return Err(BookIrError::InvalidScriptSpan(paragraph.id.clone()));
+                }
+                add_run_spans(&mut runs, spans, |run| &mut run.sub_spans);
             }
             let block = match paragraph.source.heading_level {
                 Some(level @ 2..=9) => BookBlock::ChapterHeading(HeadingBlock {
@@ -190,6 +222,8 @@ fn editable_run(text: String, language: Option<&str>) -> InlineRun {
         lang: language.map(str::to_string),
         strong_spans: Vec::new(),
         em_spans: Vec::new(),
+        sup_spans: Vec::new(),
+        sub_spans: Vec::new(),
     }
 }
 

@@ -210,8 +210,13 @@ markers and restore their source structure. A paragraph's source
 `strong` and `em` roles follow the corresponding saved marker ranges in
 HTML. Word uses both normal and complex-script run properties for bold
 and italic, preserving overlap without changing direction or link targets.
-Formatting does not split a protected URL into multiple targets or alter
-its language and direction. The import copy must still match its original
+Verified XHTML `sup` and `sub` markers likewise follow the saved text to the
+offline preview and native Word superscript/subscript runs. They can overlap
+strong or italic emphasis without changing letters or direction. Ambiguous
+overlapping superscript and subscript fail closed for the shared preview/Word
+projection rather than flattening either. Imported EPUB retains the source
+markup in its normal round trip. Formatting does not split a protected URL
+into multiple targets or alter its language and direction. The import copy must still match its original
 fingerprint, even when the changed EPUB extracts the same words.
 This does not infer italics from CSS, reconstruct source-specific Word/HTML
 links or notes, embed an italic typeface, or grant a native Word or PDF

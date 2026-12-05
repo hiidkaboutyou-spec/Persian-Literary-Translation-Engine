@@ -482,6 +482,8 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
         lang: Some(if ltr { "en-US" } else { "fa-IR" }.to_string()),
         strong_spans: Vec::new(),
         em_spans: Vec::new(),
+        sup_spans: Vec::new(),
+        sub_spans: Vec::new(),
     }
 }
 
@@ -552,12 +554,17 @@ fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -
         ""
     };
     let mut xml = String::new();
-    run.for_styled_text(|text, strong, em| {
+    run.for_styled_text(|text, strong, em, script| {
         let bold = if strong { "<w:b/><w:bCs/>" } else { "" };
         let italic = if em { "<w:i/><w:iCs/>" } else { "" };
+        let baseline = match script {
+            Some(crate::book_ir::InlineScript::Sup) => "<w:vertAlign w:val=\"superscript\"/>",
+            Some(crate::book_ir::InlineScript::Sub) => "<w:vertAlign w:val=\"subscript\"/>",
+            None => "",
+        };
         let _ = write!(
             xml,
-            "<w:r><w:rPr>{link_style}{bold}{italic}{properties}</w:rPr>"
+            "<w:r><w:rPr>{link_style}{bold}{italic}{baseline}{properties}</w:rPr>"
         );
         word_text_elements(&mut xml, text, previous_cr);
         xml.push_str("</w:r>");
@@ -1162,5 +1169,29 @@ mod tests {
 
         assert!(error.to_string().contains("DuplicateId"));
         assert!(!path.exists());
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    #[test]
+    fn verified_baseline_shifts_emit_native_word_properties_without_reversing_text() {
+        let mut run = InlineRun::persian("ابجد");
+        run.strong_spans
+            .push(crate::InlineSpan { start: 0, end: 4 });
+        run.sup_spans.push(crate::InlineSpan { start: 2, end: 4 });
+        run.sub_spans.push(crate::InlineSpan { start: 4, end: 6 });
+        let xml = inline_paragraph_xml(&[run], "Normal");
+        assert_eq!(xml.matches("<w:vertAlign").count(), 2);
+        let sup = xml.find("<w:vertAlign w:val=\"superscript\"/>").unwrap();
+        let sub = xml.find("<w:vertAlign w:val=\"subscript\"/>").unwrap();
+        let first = xml.find(">ا</w:t>").unwrap();
+        let second = xml.find(">ب</w:t>").unwrap();
+        let third = xml.find(">ج</w:t>").unwrap();
+        let fourth = xml.find(">د</w:t>").unwrap();
+        assert!(first < sup && sup < second && second < sub && sub < third && third < fourth);
+        assert!(xml.contains("<w:b/><w:bCs/><w:vertAlign w:val=\"superscript\"/><w:rtl/>"));
     }
 }
