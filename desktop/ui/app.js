@@ -786,7 +786,7 @@ function clearChapterDraftDialog() {
   const dialog = $("chapter-drafts");
   if (dialog.open) dialog.close();
   $("chapter-draft-items").replaceChildren();
-  $("chapter-draft-conflicts").replaceChildren();
+  clearChapterDraftComparison();
   $("chapter-drafts-refresh-status").textContent = "";
   $("refresh-keep-chapter-drafts").disabled = true;
 }
@@ -847,8 +847,21 @@ function chapterDraftField(label, value) {
   return panel;
 }
 
-function renderChapterDraftConflicts(overlaps) {
-  const comparison = overlaps.map(({label, old, latest, oldSplit, latestSplit}) => {
+function clearChapterDraftComparison() {
+  if (state.chapterDraftReview) state.chapterDraftReview.resolution = null;
+  $("chapter-draft-conflicts").replaceChildren();
+  const apply = $("apply-chapter-draft-choices");
+  apply.hidden = true;
+  apply.disabled = true;
+}
+
+function renderChapterDraftConflicts(review, latestChapter, overlaps) {
+  const resolution = {latestChapter, draftSignature: chapterDraftSignature(review.editor), choices: []};
+  review.resolution = resolution;
+  const apply = $("apply-chapter-draft-choices");
+  apply.hidden = false;
+  apply.disabled = true;
+  const comparison = overlaps.map(({index, label, old, latest, oldSplit, latestSplit}) => {
     const details = textNode("details", "", "chapter-draft-conflict");
     const identical = old === latest && oldSplit === latestSplit;
     details.append(textNode("summary", `Compare saved versions: ${label}`));
@@ -864,10 +877,28 @@ function renderChapterDraftConflicts(overlaps) {
       chapterDraftField(splitLabel(`${label} saved now`, latestSplit), latest)
     );
     details.append(fields);
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", `Resolution for ${label}`);
+    for (const [value, label] of [["", "Choose a version"], ["draft", "Keep my version as a draft"],
+      ["saved", "Use latest saved version (drop my draft for this field)"]]) {
+      const option = textNode("option", label);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = "";
+    select.addEventListener("change", () => {
+      if (state.chapterDraftReview === review && review.resolution === resolution) {
+        apply.disabled = resolution.choices.some(({select}) => !isChapterResolutionChoice(select.value));
+      }
+    });
+    resolution.choices.push({index, select});
+    const choice = document.createElement("label");
+    choice.append(textNode("span", "Version to put in the editor"), select);
+    details.append(choice);
     return details;
   });
   const area = $("chapter-draft-conflicts");
-  area.replaceChildren(textNode("p", "Compare only the saved fields that overlap with your drafts.", "meta"), ...comparison);
+  area.replaceChildren(textNode("p", "Compare the overlapping versions and choose for each field. Applying choices does not save the chapter.", "meta"), ...comparison);
 }
 
 function sameChapterDraftBasis(old, latest) {
@@ -883,19 +914,113 @@ function sameDraftParagraphBaseline(row, paragraph) {
     && row.revisionCount === paragraph.revisions.length;
 }
 
+function currentChapterDraftReview(review) {
+  return state.chapterDraftReview === review && $("chapter-drafts").open
+    && review?.selection?.current() && currentChapterEditor(review.editor)
+    && state.snapshot?.project_id === review.editor.projectId;
+}
+
+function validChapterDraftSnapshot(editor, latest) {
+  return sameChapterDraftBasis(editor.chapter, latest)
+    && typeof (latest.translated_title ?? latest.title) === "string"
+    && (latest.title_revisions == null || Array.isArray(latest.title_revisions))
+    && Array.isArray(latest.paragraphs) && latest.paragraphs.length === editor.rows.length
+    && latest.paragraphs.every((p, index) => p?.paragraph_id
+      && p.paragraph_id === editor.rows[index].paragraph.paragraph_id
+      && typeof p.translated === "string" && Array.isArray(p.revisions))
+    && new Set(latest.paragraphs.map(p => p.paragraph_id)).size === editor.rows.length;
+}
+
+function chapterSavedSignature(chapter) {
+  return JSON.stringify([chapter.translated_title ?? chapter.title, chapter.title_revisions?.length || 0,
+    chapter.paragraphs.map(p => [p.paragraph_id, p.source, p.source_block_id, p.translated,
+      Boolean(p.publication_split), p.revisions.length])]);
+}
+
+function chapterDraftSignature(editor) {
+  return JSON.stringify([$("editor-chapter-title").value,
+    editor.rows.map(row => [row.textarea.value, row.layoutCheckbox?.checked])]);
+}
+
+function isChapterResolutionChoice(value) {
+  return value === "draft" || value === "saved";
+}
+
+function installRefreshedChapter(editor, latest, title, drafts, savedChanged, message) {
+  renderChapter(latest, null, editor.projectRoot);
+  const refreshed = state.chapterEditor;
+  if (title !== null) $("editor-chapter-title").value = title;
+  for (const draft of drafts) {
+    const row = refreshed.rows[draft.index];
+    row.textarea.value = draft.text;
+    if (draft.split !== undefined && row.layoutCheckbox) row.layoutCheckbox.checked = draft.split;
+  }
+  refreshChapterSaveControls();
+  if (savedChanged) {
+    markPublicationOlder(editor.projectRoot);
+    invalidatePilotUi("The saved chapter changed. Refresh pilot review before inspecting it again.");
+  }
+  $("editor-chapter-title").focus();
+  showNotice(message, "info");
+}
+
+$("apply-chapter-draft-choices").addEventListener("click", async () => {
+  const review = state.chapterDraftReview;
+  const resolution = review?.resolution;
+  const apply = $("apply-chapter-draft-choices");
+  const refresh = $("refresh-keep-chapter-drafts");
+  const status = $("chapter-drafts-refresh-status");
+  const current = () => currentChapterDraftReview(review) && review.resolution === resolution;
+  const busy = () => state.chapterWritePending || state.chapterNavigationPending || state.editorTransferBusy;
+  if (apply.disabled || refresh.disabled || !resolution || !current() || busy()) return;
+  const choices = new Map(resolution.choices.map(({index, select}) => [index, select.value]));
+  if (!choices.size || [...choices.values()].some(value => !isChapterResolutionChoice(value))) return;
+  const editor = review.editor;
+  apply.disabled = true;
+  refresh.disabled = true;
+  for (const {select} of resolution.choices) select.disabled = true;
+  status.textContent = "Checking the saved versions again…";
+  try {
+    const latest = await invoke("get_translated_chapter", {
+      projectRoot: editor.projectRoot, chapterIndex: editor.chapter.chapter_index,
+    });
+    if (!current()) return;
+    if (busy() || !validChapterDraftSnapshot(editor, latest)
+        || chapterSavedSignature(latest) !== chapterSavedSignature(resolution.latestChapter)
+        || chapterDraftSignature(editor) !== resolution.draftSignature) {
+      clearChapterDraftComparison();
+      status.textContent = "The chapter or drafts changed again. Review the saved versions again; nothing was applied.";
+      return;
+    }
+    const draftTitle = $("editor-chapter-title").value;
+    const title = draftTitle !== editor.savedTitle && choices.get(-1) !== "saved" ? draftTitle : null;
+    const drafts = editor.rows.flatMap((row, index) =>
+      isChapterRowDirty(row) && choices.get(index) !== "saved"
+        ? [{index, text: row.textarea.value, split: row.layoutCheckbox?.checked}]
+        : []);
+    installRefreshedChapter(editor, latest, title, drafts, true,
+      "Choices applied to the editor. Nothing was saved; use Save all edits to commit your drafts.");
+  } catch (error) {
+    if (current()) {
+      clearChapterDraftComparison();
+      status.textContent = "The saved versions could not be verified. Your drafts are still here. " + errorMessage(error);
+    }
+  } finally {
+    if (currentChapterDraftReview(review)) refresh.disabled = false;
+  }
+});
+
 $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
   const review = state.chapterDraftReview;
   const button = $("refresh-keep-chapter-drafts");
   const status = $("chapter-drafts-refresh-status");
-  const current = () => state.chapterDraftReview === review && $("chapter-drafts").open
-    && review?.selection?.current() && currentChapterEditor(review.editor)
-    && state.snapshot?.project_id === review.editor.projectId;
+  const current = () => currentChapterDraftReview(review);
   if (button.disabled || !current() || state.chapterWritePending || state.chapterNavigationPending
       || state.editorTransferBusy) return;
   const editor = review.editor;
   button.disabled = true;
   status.textContent = "Reading the saved local chapter…";
-  $("chapter-draft-conflicts").replaceChildren();
+  clearChapterDraftComparison();
   try {
     const latest = await invoke("get_translated_chapter", {
       projectRoot: editor.projectRoot, chapterIndex: editor.chapter.chapter_index,
@@ -905,12 +1030,7 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
       status.textContent = "Another chapter operation is in progress. Your drafts are still here.";
       return;
     }
-    if (!sameChapterDraftBasis(editor.chapter, latest)
-        || !Array.isArray(latest.paragraphs) || latest.paragraphs.length !== editor.rows.length
-        || latest.paragraphs.some((p, index) => !p?.paragraph_id
-          || p.paragraph_id !== editor.rows[index].paragraph.paragraph_id
-          || typeof p.translated !== "string" || !Array.isArray(p.revisions))
-        || new Set(latest.paragraphs.map(p => p.paragraph_id)).size !== editor.rows.length) {
+    if (!validChapterDraftSnapshot(editor, latest)) {
       status.textContent = "The source, translation run, or paragraph identities changed. Drafts were not moved. Copy what you need before reloading.";
       return;
     }
@@ -922,7 +1042,7 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
     const drafts = [];
     const overlaps = [];
     if (titleDirty && titleChanged) {
-      overlaps.push({label: "chapter title", old: editor.savedTitle, latest: savedTitle});
+      overlaps.push({index: -1, label: "chapter title", old: editor.savedTitle, latest: savedTitle});
     }
     let anySavedChange = titleChanged;
     editor.rows.forEach((row, index) => {
@@ -933,7 +1053,7 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
         const newest = latest.paragraphs[index];
         const hasLayout = row.layoutCheckbox != null;
         overlaps.push({
-          label: `paragraph ${index + 1}`,
+          index, label: `paragraph ${index + 1}`,
           old: row.paragraph.translated, latest: newest.translated,
           oldSplit: hasLayout ? Boolean(row.paragraph.publication_split) : null,
           latestSplit: hasLayout ? Boolean(newest.publication_split) : null,
@@ -945,27 +1065,13 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
       const first = overlaps.slice(0, 5).map(({label}) => label).join(", ");
       const more = overlaps.length > 5 ? ` and ${overlaps.length - 5} more` : "";
       status.textContent = `The saved version also changed: ${first}${more}. Nothing was reloaded or saved. Compare or copy the text before reloading.`;
-      renderChapterDraftConflicts(overlaps);
+      renderChapterDraftConflicts(review, latest, overlaps);
       return;
     }
     if (!titleDirty && !drafts.length) return;
-    // The verified snapshot is new, but the carried fields have the same optimistic basis.
     // A later concurrent write is still rejected by the normal Rust save command.
-    renderChapter(latest, null, editor.projectRoot);
-    const refreshed = state.chapterEditor;
-    if (titleDirty) $("editor-chapter-title").value = title;
-    for (const draft of drafts) {
-      const row = refreshed.rows[draft.index];
-      row.textarea.value = draft.text;
-      if (draft.split !== undefined) row.layoutCheckbox.checked = draft.split;
-    }
-    refreshChapterSaveControls();
-    if (anySavedChange) {
-      markPublicationOlder(editor.projectRoot);
-      invalidatePilotUi("The saved chapter changed. Refresh pilot review before inspecting it again.");
-    }
-    $("editor-chapter-title").focus();
-    showNotice("Saved chapter refreshed. Your non-overlapping edits are still drafts; nothing was saved.", "info");
+    installRefreshedChapter(editor, latest, titleDirty ? title : null, drafts, anySavedChange,
+      "Saved chapter refreshed. Your non-overlapping edits are still drafts; nothing was saved.");
   } catch (error) {
     if (current()) status.textContent = "The saved chapter could not be refreshed. Your drafts are still here. " + errorMessage(error);
   } finally {
