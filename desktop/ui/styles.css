@@ -184,3 +184,12 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 .chapter-draft-item strong { display: block; }
 .chapter-draft-item textarea { inline-size: 100%; min-block-size: 4rem; }
 .chapter-draft-item button { justify-self: start; }
+
+
+#chapter-draft-conflicts:not(:empty) { display: grid; gap: .55rem; margin-block: .75rem; }
+.chapter-draft-conflict { padding: .6rem; border: 1px solid var(--border); border-radius: 8px; }
+.chapter-draft-conflict summary { cursor: pointer; font-weight: 600; }
+.chapter-draft-comparison { display: grid; gap: .55rem; }
+@media (min-width: 640px) {
+  .chapter-draft-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

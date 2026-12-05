@@ -806,3 +806,42 @@ test("closing and reopening draft review ignores an in-flight reply to the old d
   assert.equal(old.rows[1].textarea.value,"دوم");
   assert.equal(ui.status.textContent,"");
 });
+
+test("conflict review exposes only original and current saved values for overlapping fields", async () => {
+  const calls = [];
+  let fresh;
+  const ui = draftRefreshHarness(async name => { calls.push(name); return fresh; });
+  const original = ui.editor();
+  const heading = ui.nodes.get("editor-chapter-title");
+  const prose = "می‌رود ISBN 978-1\n\nپیش‌نویس دوم";
+  heading.value = "عنوانِ من";
+  original.rows[0].textarea.value = prose;
+  fresh = ui.latest();
+  fresh.translated_title = "عنوانِ دیگر";
+  fresh.title_revisions = [{}];
+  fresh.paragraphs[0].publication_split = true;
+  fresh.paragraphs[0].revisions.push({});
+  fresh.paragraphs[1].translated = "Unrelated outside edit";
+  ui.reopen();
+  await ui.refresh.events.click();
+  const area = ui.nodes.get("chapter-draft-conflicts");
+  assert.deepEqual(area.children.slice(1).map(d => d.children[0].textContent),
+    ["Compare saved versions: chapter title", "Compare saved versions: paragraph 1"]);
+  const values = area.children.slice(1).flatMap(d => d.children.at(-1).children
+    .map(p => p.children[0].children[1]).map(f => [f["aria-label"], f.value, f.readOnly]));
+  assert.deepEqual(values, [
+    ["chapter title originally opened", "Test", true],
+    ["chapter title saved now", "عنوانِ دیگر", true],
+    ["paragraph 1 originally opened · output split off", "اول\n\nپایان", true],
+    ["paragraph 1 saved now · output split on", "اول\n\nپایان", true],
+  ]);
+  assert.equal(heading.value, "عنوانِ من");
+  assert.equal(original.rows[0].textarea.value, prose);
+  assert.equal(original.rows[1].textarea.value, "دوم");
+  assert.equal(ui.editor(), original);
+  fresh.generation = "different";
+  await ui.refresh.events.click();
+  assert.deepEqual(area.children, []);
+  assert.equal(original.rows[0].textarea.value, prose);
+  assert.deepEqual(calls, ["get_translated_chapter", "get_translated_chapter"]);
+});
