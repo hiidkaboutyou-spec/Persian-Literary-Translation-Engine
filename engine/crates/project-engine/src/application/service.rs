@@ -992,6 +992,19 @@ impl ApplicationService {
         book_editor::snapshot(&manifest, chapter)
     }
 
+    /// Capture the saved chapter and its independent checked-title basis atomically.
+    /// The detached offline HTML snapshot keeps its existing wire format.
+    pub fn live_book_editor_chapter(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+    ) -> Result<super::BookEditorLiveChapter, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "live-book-editor")?;
+        let manifest = load_manifest(&project.layout)?;
+        let chapter = book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+        book_editor::live_snapshot(&manifest, chapter)
+    }
+
     /// Return the same private standalone editor for desktop and CLI callers.
     pub fn render_offline_book_editor_html(
         &self,

@@ -61,6 +61,6 @@ pub use service::{
 pub use translation::TranslationConfig;
 
 pub use book_editor::{
-    BookEditorChapter, BookEditorParagraph, OfflineBookEdit, OfflineBookEditBundle,
-    OfflineBookEditCommit, OfflineParagraphEdit,
+    BookEditorChapter, BookEditorLiveChapter, BookEditorParagraph, BookEditorTitleBasis,
+    OfflineBookEdit, OfflineBookEditBundle, OfflineBookEditCommit, OfflineParagraphEdit,
 };
