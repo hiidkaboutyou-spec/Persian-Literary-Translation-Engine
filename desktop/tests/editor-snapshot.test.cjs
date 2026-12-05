@@ -611,3 +611,46 @@ test("chapter find follows exact Persian drafts, wraps, and makes no native call
   assert.equal(next.disabled, true);
   assert.equal(result.textContent, "");
 });
+
+test("adjacent chapter navigation uses the displayed chapter, not an edited jump field", async () => {
+  const calls = [];
+  const ui = batchHarness(async (name, args) => {
+    calls.push([name, {...args}]);
+    return { generation:"next-generation", chapter_index: args.chapterIndex, title:"Next",
+      style_profile:"literary", paragraphs:[{paragraph_id:"next-p",source:"Next",translated:"بعد",revisions:[]}] };
+  });
+  const button = ui.nodes.get("chapter-next");
+  const input = ui.nodes.get("editor-chapter-index");
+  vm.runInContext('state.snapshot.source = { chapters:5 }; refreshChapterNavigationControls()', ui.context);
+  assert.equal(ui.nodes.get("chapter-position").textContent, "Chapter 4 of 5");
+  input.value = "99";
+  await button.events.click();
+  assert.deepEqual(calls, [["get_translated_chapter", {projectRoot:"/project/a", chapterIndex:4}]]);
+  assert.equal(input.value,"5");
+  assert.equal(ui.nodes.get("chapter-position").textContent, "Chapter 5 of 5");
+  assert.equal(button.disabled,true);
+  await button.events.click();
+  assert.equal(calls.length,1);
+});
+
+test("approved jump captures the requested index and rejects a different response without losing drafts", async () => {
+  const calls = [];
+  const ui = batchHarness(async (name, args) => {
+    calls.push([name, {...args}]);
+    return {chapter_index:1, title:"Wrong result", paragraphs:[]};
+  });
+  const modal = draftModal(ui);
+  ui.rows[0][0].value = "پیش‌نویسِ هنوز ذخیره‌نشده";
+  const input = ui.nodes.get("editor-chapter-index");
+  input.value = "3";
+  const loading = ui.nodes.get("load-chapter").events.click();
+  assert.equal(input.readOnly,true);
+  input.value = "7";
+  modal.respond("discard");
+  await loading;
+  assert.deepEqual(calls, [["get_translated_chapter", {projectRoot:"/project/a", chapterIndex:2}]]);
+  assert.equal(input.readOnly,false);
+  assert.equal(ui.rows[0][0].value,"پیش‌نویسِ هنوز ذخیره‌نشده");
+  assert.match(ui.nodes.get("notice").textContent,/displayed chapter was kept/);
+  assert.equal(ui.nodes.get("chapter-position").textContent, "Chapter 4");
+});

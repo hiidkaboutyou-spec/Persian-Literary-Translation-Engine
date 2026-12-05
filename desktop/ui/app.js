@@ -285,6 +285,7 @@ function renderSnapshot(snapshot) {
     $("export-copy-results").replaceChildren();
   }
   state.snapshot = snapshot;
+  refreshChapterNavigationControls();
   updatePublicationControls(Boolean(state.projectRoot));
   updateExportCopyCheck();
   renderPublicationMetadata(snapshot?.publication_metadata ?? null);
@@ -684,6 +685,7 @@ $("chapter-find-next").addEventListener("click", () => moveChapterFind(1));
 function clearChapterEditor() {
   state.editorLoadEpoch++;
   state.chapterEditor = null;
+  $("editor-chapter-index").value = "1";
   $("chapter-find-text").value = "";
   $("editor-chapter-title").value = "";
   refreshChapterSaveControls();
@@ -752,11 +754,30 @@ function recordSavedParagraph(row, newText, split) {
   row.revisionCount++;
 }
 
+function sourceChapterCount() {
+  const count = state.snapshot?.source?.chapters ?? state.snapshot?.translation?.total_chapters;
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
+function refreshChapterNavigationControls() {
+  const editor = state.chapterEditor;
+  const index = currentChapterEditor(editor) ? editor.chapter.chapter_index : null;
+  const total = sourceChapterCount();
+  const blocked = state.chapterNavigationPending || state.chapterWritePending || state.editorTransferBusy;
+  $("chapter-previous").disabled = blocked || index == null || index <= 0;
+  $("chapter-next").disabled = blocked || index == null || total == null || index + 1 >= total;
+  $("load-chapter").disabled = !state.projectRoot || blocked;
+  $("editor-chapter-index").readOnly = state.chapterNavigationPending;
+  const position = index == null ? "" : `Chapter ${index + 1}${total == null ? "" : ` of ${total}`}`;
+  if ($("chapter-position").textContent !== position) $("chapter-position").textContent = position;
+}
+
 function refreshChapterSaveControls() {
   const editor = state.chapterEditor;
   const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
     || state.chapterNavigationPending;
   refreshChapterFind();
+  refreshChapterNavigationControls();
   $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
   $("editor-chapter-title").disabled = !currentChapterEditor(editor);
   $("editor-chapter-title").readOnly = state.chapterNavigationPending;
@@ -959,6 +980,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
 
 function renderChapter(chapter, focusParagraphId, projectRoot) {
   const savedTitle = chapter.translated_title ?? chapter.title;
+  $("editor-chapter-index").value = String(chapter.chapter_index + 1);
   renderChapterMeta(chapter, savedTitle);
   $("editor-chapter-title").value = savedTitle;
   const editor = $("paragraph-editor");
@@ -1807,15 +1829,42 @@ $("apply-editor-packet").addEventListener("click", () => withEditorTransfer(asyn
   }
 }));
 
-$("load-chapter").addEventListener("click", () => withChapterNavigation("Loading a chapter", async () => {
-  const projectRoot = state.projectRoot;
-  const epoch = ++state.editorLoadEpoch;
-  const chapterIndex = Math.max(0, Number($("editor-chapter-index").value || 1) - 1);
-  const chapter = await invoke("get_translated_chapter", { projectRoot, chapterIndex });
-  if (state.projectRoot === projectRoot && state.editorLoadEpoch === epoch) {
-    renderChapter(chapter, null, projectRoot);
+function loadEditorChapter(chapterIndex) {
+  const selection = captureProjectSelection();
+  if (!selection || state.chapterNavigationPending) return;
+  const total = sourceChapterCount();
+  if (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0
+      || (total != null && chapterIndex >= total)) {
+    showNotice(total == null ? "Choose a positive chapter number." : `Choose a chapter from 1 to ${total}.`, "error");
+    return;
   }
-}));
+  return withChapterNavigation("Loading a chapter", async () => {
+    if (!selection.current()) return;
+    const projectRoot = selection.projectRoot;
+    const epoch = ++state.editorLoadEpoch;
+    const chapter = await invoke("get_translated_chapter", { projectRoot, chapterIndex });
+    if (!selection.current() || state.editorLoadEpoch !== epoch) return;
+    if (chapter.chapter_index !== chapterIndex) throw new Error("The requested chapter did not load. The displayed chapter was kept.");
+    renderChapter(chapter, null, projectRoot);
+  });
+}
+
+function stepEditorChapter(delta) {
+  const editor = state.chapterEditor;
+  if (!currentChapterEditor(editor)) return;
+  const control = $(delta < 0 ? "chapter-previous" : "chapter-next");
+  if (control.disabled) return;
+  return loadEditorChapter(editor.chapter.chapter_index + delta);
+}
+
+$("load-chapter").addEventListener("click", () => loadEditorChapter(Number($("editor-chapter-index").value || 1) - 1));
+$("editor-chapter-index").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing || $("load-chapter").disabled) return;
+  event.preventDefault();
+  return loadEditorChapter(Number($("editor-chapter-index").value || 1) - 1);
+});
+$("chapter-previous").addEventListener("click", () => stepEditorChapter(-1));
+$("chapter-next").addEventListener("click", () => stepEditorChapter(1));
 
 async function literaryRequest(command, input, render, afterWrite = null) {
   const project = reviewProject();
