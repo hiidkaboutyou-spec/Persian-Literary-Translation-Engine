@@ -187,6 +187,7 @@ fn build_manuscript(
         let heading = matches!(block.kind, BlockKind::Heading(level) if
             docx_chapter_level.is_none_or(|chapter_level| level == chapter_level))
             || (matches!(block.kind, BlockKind::Paragraph)
+                && !block.source.docx_footnote
                 && looks_like_chapter_heading(&block.text));
         if heading {
             if !blocks.is_empty() {

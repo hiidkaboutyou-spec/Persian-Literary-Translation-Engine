@@ -2028,17 +2028,21 @@ fn export_publication(
             )))
         }
     };
+    let mut native_word_notes = false;
     let (relative_path, content) = super::publication_file::write_publication_file(
         &layout.export_dir,
         basename,
         |candidate| match normalized.as_str() {
-            "docx" => export_docx(
-                layout,
-                &manifest,
-                &manuscript,
-                with_word_contents,
-                candidate,
-            ),
+            "docx" => {
+                native_word_notes = export_docx(
+                    layout,
+                    &manifest,
+                    &manuscript,
+                    with_word_contents,
+                    candidate,
+                )?;
+                Ok(())
+            }
             _ => export_epub(
                 layout,
                 &manifest,
@@ -2061,6 +2065,7 @@ fn export_publication(
         created_at: Utc::now(),
         stale: false,
         epub_footnotes_as_text: normalized == "docx"
+            && !native_word_notes
             && manuscript
                 .translation_units()
                 .any(|unit| unit.source.epub_footnote),
@@ -2189,16 +2194,19 @@ fn export_docx(
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
     output: &Path,
-) -> Result<(), ApplicationError> {
+) -> Result<bool, ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, manifest)?;
-    let result = if with_contents {
-        document_engine::export_book_ir_persian_docx_with_contents(output, &book)
-    } else {
-        document_engine::export_book_ir_persian_docx(output, &book)
-    };
-    result.map_err(|error| {
-        ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
-    })
+    let expected = manuscript
+        .translation_units()
+        .filter(|p| p.source.epub_footnote)
+        .count();
+    document_engine::export_book_ir_persian_docx_with_verified_notes(
+        output,
+        &book,
+        with_contents,
+        expected,
+    )
+    .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))
 }
 
 fn export_epub(

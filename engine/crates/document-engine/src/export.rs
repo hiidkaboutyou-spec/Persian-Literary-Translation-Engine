@@ -10,6 +10,7 @@ use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection,
 
 mod contents;
 mod navigation;
+mod notes;
 
 use navigation::{Bookmark, DocxNavigation};
 
@@ -23,6 +24,7 @@ enum WordLayout<'a> {
         with_contents: bool,
         with_cover_credit: bool,
         has_quotes: bool,
+        native_notes: Option<&'a str>,
     },
 }
 
@@ -56,7 +58,7 @@ pub fn export_book_ir_persian_docx(
     path: impl AsRef<Path>,
     book: &BookIr,
 ) -> Result<(), DocumentError> {
-    export_canonical_book(path, book, false)
+    export_canonical_book(path, book, false, 0).map(|_| ())
 }
 
 /// Export an optional, updateable Word table of contents from the Book IR.
@@ -64,14 +66,27 @@ pub fn export_book_ir_persian_docx_with_contents(
     path: impl AsRef<Path>,
     book: &BookIr,
 ) -> Result<(), DocumentError> {
-    export_canonical_book(path, book, true)
+    export_canonical_book(path, book, true, 0).map(|_| ())
+}
+
+/// Write native Word notes only if the expected number of source-confirmed
+/// note bodies all have verified republishable pairs. Returns whether the
+/// native part was written; unresolved input retains legacy plain-text notes.
+pub fn export_book_ir_persian_docx_with_verified_notes(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    expected: usize,
+) -> Result<bool, DocumentError> {
+    export_canonical_book(path, book, with_contents, expected)
 }
 
 fn export_canonical_book(
     path: impl AsRef<Path>,
     book: &BookIr,
     with_contents: bool,
-) -> Result<(), DocumentError> {
+    expected: usize,
+) -> Result<bool, DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
     if book.blocks.is_empty() {
@@ -94,18 +109,43 @@ fn export_canonical_book(
     } else {
         None
     };
+    let mut notes = notes::Notes::from_book(book, &navigation, expected);
+    let mut document = book_ir_document_xml(
+        book,
+        &navigation,
+        contents.as_deref(),
+        cover_credit,
+        notes.as_ref(),
+    );
+    if let Some(candidate) = notes.as_ref() {
+        // Use the reader's exact bounded profile before writing the package.
+        // Leave the old in-flow representation intact if it cannot be read.
+        if crate::docx::native_notes::verify_generated_xml(
+            &crate::docx::without_generated_contents(&document),
+            &candidate.xml,
+            expected,
+        )
+        .is_none()
+        {
+            notes = None;
+            document =
+                book_ir_document_xml(book, &navigation, contents.as_deref(), cover_credit, None);
+        }
+    }
     write_docx_package(
         path,
         &book.title,
         book.author.as_deref(),
-        &book_ir_document_xml(book, &navigation, contents.as_deref(), cover_credit),
+        &document,
         WordLayout::CanonicalBook {
             navigation: &navigation,
             with_contents,
             with_cover_credit: cover_credit.is_some(),
             has_quotes: book.has_quotes(),
+            native_notes: notes.as_ref().map(|n| n.xml.as_str()),
         },
-    )
+    )?;
+    Ok(notes.is_some())
 }
 
 fn write_docx_package(
@@ -120,7 +160,7 @@ fn write_docx_package(
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    let (types, styles, relationships) = match layout {
+    let (mut types, mut styles, mut relationships) = match layout {
         WordLayout::Legacy => (
             std::borrow::Cow::Borrowed(content_types()),
             std::borrow::Cow::Borrowed(styles_xml()),
@@ -131,6 +171,7 @@ fn write_docx_package(
             with_contents,
             with_cover_credit,
             has_quotes,
+            ..
         } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
@@ -146,6 +187,22 @@ fn write_docx_package(
             )),
         ),
     };
+    let native_notes = match layout {
+        WordLayout::CanonicalBook { native_notes, .. } => native_notes,
+        WordLayout::Legacy => None,
+    };
+    if native_notes.is_some() {
+        types = types
+            .replace("</Types>", &format!("{}\n</Types>", notes::PART_TYPE))
+            .into();
+        relationships = relationships
+            .replace(
+                "</Relationships>",
+                &format!("{}\n</Relationships>", notes::PART_REL),
+            )
+            .into();
+        styles = styles.replace("</w:styles>", r#"<w:style w:type="paragraph" w:styleId="BookFootnote"><w:name w:val="Book Footnote"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:spacing w:after="80" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style></w:styles>"#).into();
+    }
     write_part(&mut archive, "[Content_Types].xml", &types, stored)?;
     write_part(
         &mut archive,
@@ -168,6 +225,7 @@ fn write_docx_package(
                     ..
                 }
             ),
+            native_notes.is_some(),
         ),
         deflated,
     )?;
@@ -188,6 +246,9 @@ fn write_docx_package(
         )?;
     }
 
+    if let Some(xml) = native_notes {
+        write_part(&mut archive, crate::docx::native_notes::PART, xml, deflated)?;
+    }
     archive.finish().map_err(DocumentError::Zip)?;
     Ok(())
 }
@@ -236,12 +297,15 @@ fn core_properties(
     author: Option<&str>,
     soft_breaks: bool,
     cover_credit: bool,
+    native_notes: bool,
 ) -> String {
-    let profile = match (soft_breaks, cover_credit) {
-        (true, true) => Some(crate::docx::GENERATED_CREDIT_AND_BREAKS_PROFILE),
-        (true, false) => Some(crate::docx::GENERATED_SOFT_BREAKS_PROFILE),
-        (false, true) => Some(crate::docx::GENERATED_CREDIT_PROFILE),
-        (false, false) => None,
+    let profile = match (soft_breaks, cover_credit, native_notes) {
+        (_, true, true) => Some(crate::docx::GENERATED_CREDIT_AND_NATIVE_NOTES_PROFILE),
+        (_, false, true) => Some(crate::docx::GENERATED_NATIVE_NOTES_PROFILE),
+        (true, true, false) => Some(crate::docx::GENERATED_CREDIT_AND_BREAKS_PROFILE),
+        (true, false, false) => Some(crate::docx::GENERATED_SOFT_BREAKS_PROFILE),
+        (false, true, false) => Some(crate::docx::GENERATED_CREDIT_PROFILE),
+        (false, false, false) => None,
     }
     .map_or_else(String::new, |value| {
         format!("  <cp:category>{value}</cp:category>\n")
@@ -402,6 +466,7 @@ fn book_ir_document_xml(
     navigation: &DocxNavigation<'_>,
     contents: Option<&str>,
     cover_credit: Option<&str>,
+    notes: Option<&notes::Notes<'_>>,
 ) -> String {
     let mut body = String::new();
     if let Some(author) = cover_credit {
@@ -429,9 +494,16 @@ fn book_ir_document_xml(
                     &style,
                     navigation.bookmark(&heading.id),
                     Some(navigation),
+                    &[],
                 ));
             }
             BookBlock::Paragraph(paragraph) => {
+                if notes.is_some_and(|notes| notes.bodies.contains(paragraph.id.as_str())) {
+                    continue;
+                }
+                let marks = notes
+                    .and_then(|n| n.marks.get(paragraph.id.as_str()))
+                    .map_or(&[][..], Vec::as_slice);
                 body.push_str(&navigation_paragraph_xml(
                     &paragraph.runs,
                     if paragraph.quote {
@@ -441,6 +513,7 @@ fn book_ir_document_xml(
                     },
                     None,
                     Some(navigation),
+                    marks,
                 ));
             }
             BookBlock::SceneBreak(scene_break) => {
@@ -509,7 +582,7 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
 }
 
 fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
-    navigation_paragraph_xml(runs, style, None, None)
+    navigation_paragraph_xml(runs, style, None, None, &[])
 }
 
 fn navigation_paragraph_xml(
@@ -517,6 +590,7 @@ fn navigation_paragraph_xml(
     style: &str,
     bookmark: Option<&Bookmark>,
     navigation: Option<&DocxNavigation<'_>>,
+    marks: &[notes::Mark<'_>],
 ) -> String {
     let mut xml = format!(
         "<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:bidi/></w:pPr>",
@@ -530,16 +604,20 @@ fn navigation_paragraph_xml(
         );
     }
     let mut previous_cr = false;
+    let mut offset = 0;
     for run in runs {
         let relationship = navigation.and_then(|nav| nav.relationship_id(run));
         if let Some(id) = relationship {
             let _ = write!(xml, "<w:hyperlink r:id=\"{id}\">");
         }
-        xml.push_str(&directional_run_xml(
+        xml.push_str(&directional_run_xml_with_marks(
             run,
             relationship.is_some(),
             &mut previous_cr,
+            marks,
+            offset,
         ));
+        offset += run.text.len();
         if relationship.is_some() {
             xml.push_str("</w:hyperlink>");
         }
@@ -552,6 +630,16 @@ fn navigation_paragraph_xml(
 }
 
 fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -> String {
+    directional_run_xml_with_marks(run, as_link, previous_cr, &[], 0)
+}
+
+fn directional_run_xml_with_marks(
+    run: &InlineRun,
+    as_link: bool,
+    previous_cr: &mut bool,
+    marks: &[notes::Mark<'_>],
+    mut offset: usize,
+) -> String {
     let ltr = run.direction == TextDirection::Ltr
         || matches!(&run.protection, RunProtection::Protected(_));
     let language = run
@@ -583,12 +671,23 @@ fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -
             Some(crate::book_ir::InlineScript::Sub) => "<w:vertAlign w:val=\"subscript\"/>",
             None => "",
         };
-        let _ = write!(
-            xml,
-            "<w:r><w:rPr>{link_style}{bold}{italic}{baseline}{properties}</w:rPr>"
-        );
-        word_text_elements(&mut xml, text, previous_cr);
-        xml.push_str("</w:r>");
+        let emit = |xml: &mut String, text: &str, previous_cr: &mut bool| {
+            let _ = write!(xml, "<w:r><w:rPr>{link_style}{bold}{italic}{baseline}{properties}</w:rPr>");
+            word_text_elements(xml, text, previous_cr);
+            xml.push_str("</w:r>");
+        };
+        let mut last = 0;
+        for mark in marks.iter().filter(|m| offset <= m.start && m.end <= offset + text.len()) {
+            let (start, end) = (mark.start - offset, mark.end - offset);
+            if start > last { emit(&mut xml, &text[last..start], previous_cr); }
+            let id = mark.id;
+            let label = escape_xml(mark.label);
+            let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
+            *previous_cr = false;
+            last = end;
+        }
+        if marks.is_empty() || last < text.len() { emit(&mut xml, &text[last..], previous_cr); }
+        offset += text.len();
     });
     xml
 }
@@ -902,7 +1001,7 @@ mod tests {
         let path = temp_docx();
 
         for with_contents in [false, true] {
-            export_canonical_book(&path, &book, with_contents).unwrap();
+            export_canonical_book(&path, &book, with_contents, 0).unwrap();
             let imported = crate::ingest_file(&path).unwrap();
             assert_eq!(imported.book.title, title);
             assert_eq!(imported.book.author.as_deref(), Some(author));
@@ -934,12 +1033,13 @@ mod tests {
 
         // Even our reserved style names cannot hide prose without the right
         // generator profile, nor when one of the visible lines has changed.
-        let original = book_ir_document_xml(&book, &navigation, None, Some(author));
+        let original = book_ir_document_xml(&book, &navigation, None, Some(author), None);
         for (verified_profile, visible_author, expected) in [
             (false, author, author),
             (true, "اعتبار دست‌خورده", "اعتبار دست‌خورده"),
         ] {
-            let altered = book_ir_document_xml(&book, &navigation, None, Some(visible_author));
+            let altered =
+                book_ir_document_xml(&book, &navigation, None, Some(visible_author), None);
             assert_eq!(altered == original, !verified_profile);
             write_docx_package(
                 &path,
@@ -951,6 +1051,7 @@ mod tests {
                     with_contents: false,
                     with_cover_credit: verified_profile,
                     has_quotes: false,
+                    native_notes: None,
                 },
             )
             .unwrap();

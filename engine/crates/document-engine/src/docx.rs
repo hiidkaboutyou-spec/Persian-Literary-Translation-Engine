@@ -7,10 +7,14 @@ use crate::models::DocumentFormat;
 use crate::parser::{base_source, file_stem_title, BlockKind, ParsedBlock, ParsedDocument};
 use crate::{load_document, Document, DocumentError};
 
+pub(crate) mod native_notes;
+
 pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
 pub(crate) const GENERATED_SOFT_BREAKS_PROFILE: &str = "PLTEBookSoftBreaksV1";
 pub(crate) const GENERATED_CREDIT_PROFILE: &str = "PLTEBookCoverCreditV1";
 pub(crate) const GENERATED_CREDIT_AND_BREAKS_PROFILE: &str = "PLTEBookCoverCreditSoftBreaksV1";
+pub(crate) const GENERATED_NATIVE_NOTES_PROFILE: &str = "PLTEBookFootnotesV1";
+pub(crate) const GENERATED_CREDIT_AND_NATIVE_NOTES_PROFILE: &str = "PLTEBookCoverCreditFootnotesV1";
 pub(crate) const GENERATED_COVER_TITLE_STYLE: &str = "PLTECoverTitle";
 pub(crate) const GENERATED_COVER_CREDIT_STYLE: &str = "PLTECoverCredit";
 // Built-in parser signal consumed before the manuscript metadata is returned.
@@ -20,6 +24,26 @@ pub fn load_docx_file(path: impl AsRef<Path>) -> Result<Document, DocumentError>
     let path = path.as_ref();
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file).map_err(DocumentError::Zip)?;
+    let native_profile = archive.by_name("docProps/core.xml").ok().and_then(|entry| {
+        if entry.size() > 64 * 1024 {
+            return None;
+        }
+        let mut core = String::new();
+        entry.take(64 * 1024 + 1).read_to_string(&mut core).ok()?;
+        extract_element(&core, "cp:category")
+    });
+    if is_native_note_profile(native_profile.as_deref()) {
+        drop(archive);
+        let parsed = parse_docx(path)?;
+        let text = parsed
+            .blocks
+            .into_iter()
+            .map(|b| b.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let title = file_stem_title(path);
+        return Ok(load_document(title, text));
+    }
     let mut document_xml = String::new();
 
     archive
@@ -49,21 +73,30 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
             path.display()
         ))
     })?;
+    let core = read_docx_core(&mut archive);
+    let profile = core
+        .as_deref()
+        .and_then(|value| extract_element(value, "cp:category"));
+    let native_note_profile = is_native_note_profile(profile.as_deref());
     let mut xml = String::new();
-    archive
-        .by_name("word/document.xml")
-        .map_err(|error| {
-            DocumentError::CorruptedFile(format!("DOCX is missing word/document.xml: {error}"))
-        })?
-        .read_to_string(&mut xml)?;
+    let mut entry = archive.by_name("word/document.xml").map_err(|error| {
+        DocumentError::CorruptedFile(format!("DOCX is missing word/document.xml: {error}"))
+    })?;
+    if native_note_profile {
+        if entry.size() > native_notes::MAX_DOCUMENT as u64 {
+            return Err(unsupported_native_notes());
+        }
+        (&mut entry)
+            .take(native_notes::MAX_DOCUMENT as u64 + 1)
+            .read_to_string(&mut xml)?;
+        if xml.len() > native_notes::MAX_DOCUMENT {
+            return Err(unsupported_native_notes());
+        }
+    } else {
+        entry.read_to_string(&mut xml)?;
+    }
+    drop(entry);
     let xml = without_generated_contents(&xml);
-    let core = archive
-        .by_name("docProps/core.xml")
-        .ok()
-        .and_then(|mut entry| {
-            let mut value = String::new();
-            entry.read_to_string(&mut value).ok().map(|_| value)
-        });
     let core_title = core
         .as_deref()
         .and_then(|value| extract_element(value, "dc:title"))
@@ -77,16 +110,23 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .and_then(|value| extract_element(value, "dc:language"));
     // External and previously exported DOCX retain their exact historical
     // parsing behavior so existing source fingerprints do not change.
-    let profile = core
-        .as_deref()
-        .and_then(|value| extract_element(value, "cp:category"));
-    let preserve_docx_soft_breaks = matches!(
-        profile.as_deref(),
-        Some(GENERATED_SOFT_BREAKS_PROFILE | GENERATED_CREDIT_AND_BREAKS_PROFILE)
-    );
+    let mut native_notes = if native_note_profile {
+        native_notes::read_notes(&mut archive, &xml).ok_or_else(unsupported_native_notes)?
+    } else {
+        Default::default()
+    };
+    let preserve_docx_soft_breaks = native_note_profile
+        || matches!(
+            profile.as_deref(),
+            Some(GENERATED_SOFT_BREAKS_PROFILE | GENERATED_CREDIT_AND_BREAKS_PROFILE)
+        );
     let verify_generated_cover = matches!(
         profile.as_deref(),
-        Some(GENERATED_CREDIT_PROFILE | GENERATED_CREDIT_AND_BREAKS_PROFILE)
+        Some(
+            GENERATED_CREDIT_PROFILE
+                | GENERATED_CREDIT_AND_BREAKS_PROFILE
+                | GENERATED_CREDIT_AND_NATIVE_NOTES_PROFILE
+        )
     );
     let mut exact_cover_title = false;
     let mut exact_cover_credit = false;
@@ -129,6 +169,28 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
         blocks.push(ParsedBlock { kind, text, source });
+        // The checked XML reader records exact byte offsets; the historical
+        // main-story slices must match them, not just nearby paragraph text.
+        let offset = paragraph_xml.as_ptr() as usize - xml.as_ptr() as usize;
+        if let Some(notes) = native_notes.remove(&offset) {
+            if kind == BlockKind::SceneBreak || (verify_generated_cover && index < 2) {
+                return Err(unsupported_native_notes());
+            }
+            for note in notes {
+                let mut source = base.clone();
+                source.resource = Some(native_notes::PART.into());
+                source.block_id = Some(format!("word-footnote-{}", note.id));
+                source.docx_footnote = true;
+                blocks.push(ParsedBlock {
+                    kind: BlockKind::Paragraph,
+                    text: note.text,
+                    source,
+                });
+            }
+        }
+    }
+    if !native_notes.is_empty() {
+        return Err(unsupported_native_notes());
     }
     // A standard cover that repeats core metadata is not an extra chapter.
     // Keep a title-only file readable, and never discard a mismatched title.
@@ -162,11 +224,30 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     })
 }
 
+fn read_docx_core(archive: &mut ZipArchive<File>) -> Option<String> {
+    let mut entry = archive.by_name("docProps/core.xml").ok()?;
+    let mut value = String::new();
+    entry.read_to_string(&mut value).ok().map(|_| value)
+}
+
+fn is_native_note_profile(profile: Option<&str>) -> bool {
+    matches!(
+        profile,
+        Some(GENERATED_NATIVE_NOTES_PROFILE | GENERATED_CREDIT_AND_NATIVE_NOTES_PROFILE)
+    )
+}
+
+fn unsupported_native_notes() -> DocumentError {
+    DocumentError::InvalidStructure(
+        "generated Word footnotes could not be read without losing note content".into(),
+    )
+}
+
 /// A live automatic contents control holds derived front matter, not new prose.
 /// Word-compatible editors can remove our tag on save, so also identify a
 /// standard TOC gallery control containing a real TOC instruction. Ordinary
 /// content controls and TOC-styled text are not sufficient evidence.
-fn without_generated_contents(xml: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn without_generated_contents(xml: &str) -> std::borrow::Cow<'_, str> {
     let mut cleaned = String::new();
     let mut retained_from = 0;
     for (start, tag) in xml.match_indices("<w:sdt>") {

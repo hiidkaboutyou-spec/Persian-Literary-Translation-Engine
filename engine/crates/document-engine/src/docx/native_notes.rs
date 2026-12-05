@@ -1,0 +1,631 @@
+//! Read the bounded, single-paragraph native note story emitted by the book
+//! publisher. This is intentionally not an arbitrary OOXML story converter.
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek};
+
+use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
+use zip::ZipArchive;
+
+const WORD: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const RELS: &[u8] = b"http://schemas.openxmlformats.org/package/2006/relationships";
+const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-types";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
+pub(crate) const PART: &str = "word/footnotes.xml";
+pub(crate) const MAX_PART: usize = 512 * 1024;
+pub(crate) const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_NOTES: usize = 512;
+
+#[derive(Default)]
+struct Node {
+    name: String,
+    parent: usize,
+    children: Vec<usize>,
+    attrs: BTreeMap<String, String>,
+    text: String,
+    offset: usize,
+}
+
+pub(crate) struct Note {
+    pub id: u32,
+    pub text: String,
+}
+
+fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
+    let entry = archive.by_name(name).ok()?;
+    if entry.is_dir() || entry.size() > MAX_PART as u64 {
+        return None;
+    }
+    let mut value = String::new();
+    entry
+        .take(MAX_PART as u64 + 1)
+        .read_to_string(&mut value)
+        .ok()?;
+    (value.len() <= MAX_PART).then_some(value)
+}
+
+fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>> {
+    if xml.len() > max_bytes {
+        return None;
+    }
+    let mut reader = NsReader::from_str(xml);
+    let mut nodes = vec![Node::default()];
+    let (mut parent, mut depth) = (0, 0);
+    loop {
+        let offset = usize::try_from(reader.buffer_position()).ok()?;
+        let (tag, start) = match reader.read_event().ok()? {
+            Event::Start(tag) => (tag, true),
+            Event::Empty(tag) => (tag, false),
+            Event::End(_) => {
+                if parent == 0 {
+                    return None;
+                }
+                parent = nodes[parent].parent;
+                depth -= 1;
+                continue;
+            }
+            Event::Text(t) => {
+                if nodes[parent].name == "t" {
+                    nodes[parent]
+                        .text
+                        .push_str(&t.xml_content(XmlVersion::Implicit1_0).ok()?);
+                } else if namespace != WORD && !t.decode().ok()?.trim().is_empty() {
+                    return None;
+                }
+                continue;
+            }
+            Event::GeneralRef(r) if nodes[parent].name == "t" => {
+                let c = if let Some(ch) = r.resolve_char_ref().ok()? {
+                    ch
+                } else {
+                    match r.decode().ok()?.as_ref() {
+                        "amp" => '&',
+                        "lt" => '<',
+                        "gt" => '>',
+                        "quot" => '"',
+                        "apos" => '\'',
+                        _ => return None,
+                    }
+                };
+                nodes[parent].text.push(c);
+                continue;
+            }
+            Event::DocType(_) | Event::CData(_) | Event::PI(_) => return None,
+            Event::Eof => return (parent == 0 && nodes[0].children.len() == 1).then_some(nodes),
+            _ => continue,
+        };
+        if depth >= 48 || nodes.len() >= 100_000 {
+            return None;
+        }
+        let (resolved, local) = reader.resolver().resolve_element(tag.name());
+        let name = match resolved {
+            ResolveResult::Bound(ns) if ns.as_ref() == namespace => {
+                std::str::from_utf8(local.as_ref()).ok()?.to_owned()
+            }
+            ResolveResult::Unknown(_) => return None,
+            _ => String::new(),
+        };
+        let mut attrs = BTreeMap::new();
+        for attr in tag.attributes() {
+            let attr = attr.ok()?;
+            let (resolved, key) = reader.resolver().resolve_attribute(attr.key);
+            match resolved {
+                ResolveResult::Bound(ns)
+                    if ns.as_ref() == b"http://www.w3.org/XML/1998/namespace"
+                        && key.as_ref() == b"base" =>
+                {
+                    return None
+                }
+                ResolveResult::Bound(ns) if namespace == WORD && ns.as_ref() == WORD => {}
+                ResolveResult::Unbound if namespace != WORD => {}
+                ResolveResult::Unknown(_) => return None,
+                _ => continue,
+            }
+            let key = std::str::from_utf8(key.as_ref()).ok()?.to_owned();
+            let value = attr
+                .normalized_value(XmlVersion::Implicit1_0)
+                .ok()?
+                .into_owned();
+            if attrs.insert(key, value).is_some() {
+                return None;
+            }
+        }
+        let index = nodes.len();
+        nodes[parent].children.push(index);
+        nodes.push(Node {
+            name,
+            parent,
+            attrs,
+            offset,
+            ..Node::default()
+        });
+        if start {
+            depth += 1;
+            parent = index;
+        }
+    }
+}
+
+fn root<'a>(nodes: &'a [Node], name: &str) -> Option<&'a Node> {
+    let root = nodes.get(1)?;
+    (root.name == name).then_some(root)
+}
+
+fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    node.attrs.get(name).map(String::as_str)
+}
+
+fn good_relationship(xml: &str) -> Option<()> {
+    let nodes = parse_xml(xml, RELS, MAX_PART)?;
+    let parent = root(&nodes, "Relationships")?;
+    let mut ids = BTreeSet::new();
+    let mut found = false;
+    for &child in &parent.children {
+        let rel = &nodes[child];
+        if rel.name != "Relationship" || !rel.children.is_empty() || !ids.insert(attr(rel, "Id")?) {
+            return None;
+        }
+        if attr(rel, "Type")? == REL || attr(rel, "Target")? == "footnotes.xml" {
+            if found
+                || attr(rel, "Type")? != REL
+                || attr(rel, "Target")? != "footnotes.xml"
+                || !matches!(attr(rel, "TargetMode"), None | Some("Internal"))
+            {
+                return None;
+            }
+            found = true;
+        }
+    }
+    found.then_some(())
+}
+
+fn good_content_type(xml: &str) -> Option<()> {
+    let nodes = parse_xml(xml, TYPES, MAX_PART)?;
+    let types = root(&nodes, "Types")?;
+    let notes = types
+        .children
+        .iter()
+        .map(|&i| &nodes[i])
+        .filter(|n| {
+            attr(n, "PartName") == Some("/word/footnotes.xml")
+                || attr(n, "ContentType") == Some(MIME)
+        })
+        .collect::<Vec<_>>();
+    match notes.as_slice() {
+        [note]
+            if note.name == "Override"
+                && note.children.is_empty()
+                && attr(note, "PartName") == Some("/word/footnotes.xml")
+                && attr(note, "ContentType") == Some(MIME) =>
+        {
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+fn note_id(node: &Node) -> Option<u32> {
+    let s = attr(node, "id")?;
+    if s.len() > 9 || s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+pub(crate) fn label_ok(label: &str) -> bool {
+    label.len() <= 16
+        && label
+            .chars()
+            .any(|c| matches!(c, '0'..='9' | '۰'..='۹' | '٠'..='٩'))
+        && label
+            .chars()
+            .all(|c| matches!(c, '0'..='9' | '۰'..='۹' | '٠'..='٩' | '*' | '[' | ']'))
+}
+
+fn separator(nodes: &[Node], note: &Node, kind: &str) -> Option<()> {
+    let [p] = note.children.as_slice() else {
+        return None;
+    };
+    let p = &nodes[*p];
+    let [r] = p.children.as_slice() else {
+        return None;
+    };
+    let r = &nodes[*r];
+    let [leaf] = r.children.as_slice() else {
+        return None;
+    };
+    let leaf = &nodes[*leaf];
+    (p.name == "p"
+        && r.name == "r"
+        && leaf.name == kind
+        && leaf.children.is_empty()
+        && leaf.attrs.is_empty())
+    .then_some(())
+}
+
+fn is_resaved_label(nodes: &[Node], run: &Node, label: &str) -> bool {
+    let [pr, text] = run.children.as_slice() else {
+        return false;
+    };
+    let (pr, text) = (&nodes[*pr], &nodes[*text]);
+    let [style] = pr.children.as_slice() else {
+        return false;
+    };
+    let style = &nodes[*style];
+    pr.name == "rPr"
+        && style.name == "rStyle"
+        && style.children.is_empty()
+        && attr(style, "val") == Some("FootnoteCharacters")
+        && text.name == "t"
+        && text.children.is_empty()
+        && text.text == label
+}
+
+fn note_paragraph(nodes: &[Node], paragraph: &Node, label: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut has_ref = false;
+    let mut first_run = true;
+    for (i, &child) in paragraph.children.iter().enumerate() {
+        let run = &nodes[child];
+        if i == 0 && run.name == "pPr" {
+            continue;
+        }
+        if run.name != "r" {
+            return None;
+        }
+        // Some writing applications save the custom mark as a separate,
+        // explicitly styled body run. Require an exact main-story match.
+        if first_run && is_resaved_label(nodes, run, label) {
+            first_run = false;
+            has_ref = true;
+            continue;
+        }
+        for (j, &child) in run.children.iter().enumerate() {
+            let leaf = &nodes[child];
+            if j == 0 && leaf.name == "rPr" {
+                continue;
+            }
+            if !leaf.children.is_empty() {
+                return None;
+            }
+            match leaf.name.as_str() {
+                "footnoteRef"
+                    if first_run && !has_ref && text.is_empty() && leaf.attrs.is_empty() =>
+                {
+                    has_ref = true
+                }
+                "t" if has_ref => text.push_str(&leaf.text),
+                "tab" if has_ref && leaf.attrs.is_empty() => text.push('\t'),
+                "br" if has_ref && leaf.attrs.is_empty() => text.push('\n'),
+                _ => return None,
+            }
+        }
+        first_run = false;
+    }
+    (has_ref && !text.trim().is_empty()).then_some(text)
+}
+
+pub(super) fn read_notes<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    document: &str,
+) -> Option<BTreeMap<usize, Vec<Note>>> {
+    for name in [
+        PART,
+        "[Content_Types].xml",
+        "word/_rels/document.xml.rels",
+        "word/document.xml",
+    ] {
+        if archive
+            .file_names()
+            .filter(|n| n.as_ref().is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+            .count()
+            != 1
+        {
+            return None;
+        }
+    }
+    if archive.has_overlapping_entries().ok()? {
+        return None;
+    }
+    good_relationship(&read_part(archive, "word/_rels/document.xml.rels")?)?;
+    good_content_type(&read_part(archive, "[Content_Types].xml")?)?;
+    let note_xml = read_part(archive, PART)?;
+    map_note_xml(document, &note_xml)
+}
+
+pub(crate) fn verify_generated_xml(document: &str, notes: &str, expected: usize) -> Option<()> {
+    let notes = map_note_xml(document, notes)?;
+    (notes.values().map(Vec::len).sum::<usize>() == expected).then_some(())
+}
+
+fn map_note_xml(document: &str, note_xml: &str) -> Option<BTreeMap<usize, Vec<Note>>> {
+    let story_nodes = parse_xml(note_xml, WORD, MAX_PART)?;
+    let root_node = root(&story_nodes, "footnotes")?;
+    let mut bodies = BTreeMap::new();
+    let mut all_ids = BTreeSet::new();
+    let mut special_types = BTreeSet::new();
+    for &ix in &root_node.children {
+        let n = &story_nodes[ix];
+        if n.name != "footnote" || !all_ids.insert(attr(n, "id")?) {
+            return None;
+        }
+        if let Some(kind) = attr(n, "type") {
+            if matches!(kind, "separator" | "continuationSeparator")
+                && matches!(attr(n, "id"), Some("-1" | "0" | "1"))
+                && special_types.insert(kind)
+            {
+                separator(&story_nodes, n, kind)?;
+                continue;
+            }
+            return None;
+        }
+        let [paragraph] = n.children.as_slice() else {
+            return None;
+        };
+        let paragraph = &story_nodes[*paragraph];
+        let id = note_id(n)?;
+        if paragraph.name != "p"
+            || bodies.insert(id, paragraph).is_some()
+            || bodies.len() > MAX_NOTES
+        {
+            return None;
+        }
+    }
+    let nodes = parse_xml(document, WORD, MAX_DOCUMENT)?;
+    let root_node = root(&nodes, "document")?;
+    let [body] = root_node.children.as_slice() else {
+        return None;
+    };
+    if nodes[*body].name != "body" {
+        return None;
+    }
+    let mut result = BTreeMap::<usize, Vec<Note>>::new();
+    for n in nodes.iter().filter(|n| n.name == "footnoteReference") {
+        let run = &nodes[n.parent];
+        let paragraph = &nodes[run.parent];
+        if run.name != "r"
+            || paragraph.name != "p"
+            || paragraph.parent != *body
+            || !n.children.is_empty()
+            || attr(n, "customMarkFollows") != Some("1")
+        {
+            return None;
+        }
+        // Word's custom label is in the very same run, after the reference.
+        let children = run
+            .children
+            .iter()
+            .map(|&i| &nodes[i])
+            .filter(|n| n.name != "rPr")
+            .collect::<Vec<_>>();
+        let [reference, label] = children.as_slice() else {
+            return None;
+        };
+        if !std::ptr::eq(n, *reference)
+            || label.name != "t"
+            || !label.children.is_empty()
+            || !label_ok(&label.text)
+            || !document.get(label.offset..).is_some_and(|tail| {
+                tail.split_once('>').is_some_and(|(tag, rest)| {
+                    (tag == "<w:t" || tag.starts_with("<w:t "))
+                        && rest
+                            .strip_prefix(&label.text)
+                            .is_some_and(|s| s.starts_with("</w:t>"))
+                })
+            })
+        {
+            return None;
+        }
+        let id = note_id(n)?;
+        let paragraph_note = bodies.remove(&id)?;
+        let text = note_paragraph(&story_nodes, paragraph_note, &label.text)?;
+        result
+            .entry(paragraph.offset)
+            .or_default()
+            .push(Note { id, text });
+    }
+    (!result.is_empty() && bodies.is_empty()).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, io::Write, path::Path};
+    use zip::write::SimpleFileOptions;
+
+    const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>فصل یک</w:t></w:r></w:p>
+    <w:p><w:r><w:t xml:space="preserve">واژه </w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="7" w:customMarkFollows="1"/><w:t>۳</w:t></w:r><w:r><w:t>.</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>فصل دو</w:t></w:r></w:p>
+    <w:p><w:r><w:t>عین متن</w:t></w:r><w:r><w:footnoteReference w:id="2" w:customMarkFollows="1"/><w:t>[7]</w:t></w:r></w:p>
+    </w:body></w:document>"#;
+    const NOTES: &str = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+    <w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>یادداشت دوم</w:t></w:r></w:p></w:footnote>
+    <w:footnote w:id="7"><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:footnoteRef/></w:r><w:r><w:t>فصل یادداشت: نیم‌فاصله &amp; &lt;3</w:t><w:tab/><w:t>RTL</w:t><w:br/><w:t>سطر دوم</w:t></w:r></w:p></w:footnote>
+    </w:footnotes>"#;
+    const CORE: &str = "<cp:coreProperties><dc:title>کتاب</dc:title><cp:category>PLTEBookFootnotesV1</cp:category></cp:coreProperties>";
+
+    fn rels(target: &str) -> String {
+        format!(
+            r#"<Relationships xmlns="{}"><Relationship Id="rIdFootnote" Type="{REL}" Target="{target}"/></Relationships>"#,
+            std::str::from_utf8(RELS).unwrap()
+        )
+    }
+
+    fn types() -> String {
+        format!(
+            r#"<Types xmlns="{}"><Override PartName="/word/footnotes.xml" ContentType="{MIME}"/></Types>"#,
+            std::str::from_utf8(TYPES).unwrap()
+        )
+    }
+
+    fn package(
+        path: &Path,
+        doc: &str,
+        notes: &str,
+        relationships: &str,
+        content_types: &str,
+        core: &str,
+    ) {
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        for (name, value) in [
+            ("word/document.xml", doc),
+            ("word/footnotes.xml", notes),
+            ("word/_rels/document.xml.rels", relationships),
+            ("[Content_Types].xml", content_types),
+            ("docProps/core.xml", core),
+        ] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(value.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn native_profile_reread_keeps_persian_labels_linked_body_order_and_soft_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.docx");
+        package(&file, XML, NOTES, &rels("footnotes.xml"), &types(), CORE);
+        let book = crate::DocumentIngestor::default().ingest(&file).unwrap();
+        assert_eq!(
+            book.chapters
+                .iter()
+                .map(|c| c.title.as_str())
+                .collect::<Vec<_>>(),
+            ["فصل یک", "فصل دو"]
+        );
+        let texts = book
+            .translation_units()
+            .map(|p| p.original_text.as_str())
+            .collect::<Vec<_>>();
+        let first = "فصل یادداشت: نیم‌فاصله & <3\tRTL\nسطر دوم";
+        assert_eq!(texts, ["واژه ۳.", first, "عین متن[7]", "یادداشت دوم"]);
+        let typed = book
+            .translation_units()
+            .filter(|p| p.source.docx_footnote)
+            .map(|p| (p.source.resource.as_deref(), p.source.block_id.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            typed,
+            [
+                (Some(PART), Some("word-footnote-7")),
+                (Some(PART), Some("word-footnote-2"))
+            ]
+        );
+        assert!(crate::load_docx_file(&file).unwrap().text.contains(first));
+        package(
+            &file,
+            XML,
+            NOTES,
+            &rels("footnotes.xml"),
+            &types(),
+            &CORE.replace("PLTEBookFootnotesV1", "Other"),
+        );
+        let legacy = crate::DocumentIngestor::default().ingest(&file).unwrap();
+        assert_eq!(
+            legacy
+                .translation_units()
+                .map(|p| p.original_text.as_str())
+                .collect::<Vec<_>>(),
+            ["واژه ۳.", "عین متن[7]"]
+        );
+    }
+
+    #[test]
+    fn generated_profile_rejects_an_ambiguous_or_incomplete_native_story() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.docx");
+        let secure = rels("footnotes.xml");
+        let mime = types();
+        for (name, doc, notes, relationships, content_type) in [
+            (
+                "missing reference",
+                XML.replace("w:id=\"2\"", "w:id=\"4\""),
+                NOTES.to_owned(),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "duplicate reference",
+                XML.replace("w:id=\"2\"", "w:id=\"7\""),
+                NOTES.to_owned(),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "duplicate body",
+                XML.to_owned(),
+                NOTES.replace("w:id=\"2\"", "w:id=\"7\""),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "remote target",
+                XML.to_owned(),
+                NOTES.to_owned(),
+                rels("https://example.invalid/footnotes.xml"),
+                mime.clone(),
+            ),
+            (
+                "external mode",
+                XML.to_owned(),
+                NOTES.to_owned(),
+                secure.replace("Target=", "TargetMode=\"External\" Target="),
+                mime.clone(),
+            ),
+            (
+                "wrong content type",
+                XML.to_owned(),
+                NOTES.to_owned(),
+                secure.clone(),
+                mime.replace(MIME, "text/xml"),
+            ),
+            (
+                "wrong namespace",
+                XML.to_owned(),
+                NOTES.replace(std::str::from_utf8(WORD).unwrap(), "urn:not-word"),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "DTD",
+                XML.to_owned(),
+                format!("<!DOCTYPE footnotes []>{NOTES}"),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "oversized note",
+                XML.to_owned(),
+                NOTES.replace("یادداشت دوم", &"x".repeat(MAX_PART)),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "split label",
+                XML.replace("<w:t>[7]", "</w:r><w:r><w:t>[7]"),
+                NOTES.to_owned(),
+                secure.clone(),
+                mime.clone(),
+            ),
+            (
+                "unsupported note payload",
+                XML.to_owned(),
+                NOTES.replace("<w:tab/>", "<w:drawing/>"),
+                secure,
+                mime,
+            ),
+        ] {
+            package(&file, &doc, &notes, &relationships, &content_type, CORE);
+            assert!(
+                matches!(
+                    crate::DocumentIngestor::default().ingest(&file),
+                    Err(crate::DocumentError::InvalidStructure(_))
+                ),
+                "{name}"
+            );
+            assert!(crate::load_docx_file(&file).is_err(), "{name}");
+        }
+    }
+}

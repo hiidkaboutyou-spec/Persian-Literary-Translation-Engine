@@ -145,10 +145,22 @@ source-aware EPUB keeps its original heading and anchor. The saved title's
 identity and marker tree do not change; an edit that drops or invents a marker
 is rejected instead of flattening the heading.
 
-For known EPUB footnotes, the Word export currently keeps the note text but
-does not create native Word footnotes. The project and CLI identify affected
-Word copies; use the source-aware EPUB export to retain the note links and
-destinations. Ordinary superscript text is not treated as a note.
+For EPUB-origin books, when every typed footnote has one source-verified
+reference, a single numeric label, and a republishable note body, both Word
+variants emit editable
+OOXML footnotes with the exact source numbers instead of duplicate body text.
+Re-importing these generated packages restores the note text after its
+reference paragraph. Ordinary or ambiguous links do not acquire a note role.
+Multi-character marks can appear twice when another office editor re-saves
+them and are intentionally excluded from native output. If any note is
+unresolved or outside this bounded profile, the entire Word
+copy keeps its note text in the manuscript and reports that fallback. Use
+source-aware EPUB to retain the original package and its note links.
+Re-import has been exercised after a LibreOffice save; neither this nor the
+OOXML structural tests substitute for native Microsoft Word verification.
+This does not add general Word footnote import, endnotes, or native
+republication of notes in an arbitrary Word source.
+
 For a uniquely paired, explicitly typed EPUB reference and note in the same
 chapter file, checked prose edits may move the reference with the Persian
 sentence but cannot change its source-owned label. The note body remains

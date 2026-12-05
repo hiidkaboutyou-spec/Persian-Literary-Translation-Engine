@@ -58,7 +58,8 @@ pub use epub_markers::{
     visible_epub_publication_with_strong, EpubEmphasisRanges,
 };
 pub use export::{
-    export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents, export_persian_docx,
+    export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents,
+    export_book_ir_persian_docx_with_verified_notes, export_persian_docx,
 };
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,

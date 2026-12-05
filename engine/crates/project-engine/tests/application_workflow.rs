@@ -3478,7 +3478,7 @@ fn epub_primary_chapter_heading_keeps_native_emphasis_and_scripts_after_checked_
 }
 
 #[test]
-fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
+fn export_preserves_verified_native_word_notes_and_epub_navigation() {
     const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-footnote-roundtrip.epub");
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("notes.epub");
@@ -3554,13 +3554,24 @@ fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
     let epub = service
         .export_project_as(&project, "epub", &mut sink)
         .unwrap();
-    assert!(plain.epub_footnotes_as_text && toc.epub_footnotes_as_text);
+    assert!(!plain.epub_footnotes_as_text && !toc.epub_footnotes_as_text);
     assert!(!epub.epub_footnotes_as_text);
-    let word =
-        document_engine::ingest_file(project.layout.export_dir.join(&plain.relative_path)).unwrap();
-    assert!(word
-        .translation_units()
-        .any(|p| p.original_text == "توضیحِ ثبت‌شده. بازگشت"));
+    for out in [&plain, &toc] {
+        let path = project.layout.export_dir.join(&out.relative_path);
+        let word = document_engine::ingest_file(&path).unwrap();
+        let reread = word.translation_units().collect::<Vec<_>>();
+        let i = reread
+            .iter()
+            .position(|p| p.original_text == "ساحلِ قدیمی، یک سطر معمولی1.")
+            .unwrap();
+        assert_eq!(reread[i + 1].original_text, "توضیحِ ثبت‌شده. بازگشت");
+        assert!(reread[i + 1].source.docx_footnote);
+        assert_eq!(
+            reread[i + 1].source.resource.as_deref(),
+            Some("word/footnotes.xml")
+        );
+        assert!(reread.iter().all(|p| !p.original_text.contains("TOC")));
+    }
     let edition =
         document_engine::ingest_file(project.layout.export_dir.join(&epub.relative_path)).unwrap();
     assert!(edition
@@ -3592,17 +3603,48 @@ fn export_reports_epub_footnotes_as_plain_text_only_in_word() {
         .unwrap();
     assert!(!print.contains("doc-noteref") && !print.contains("doc-backlink"));
     let snapshot = service.snapshot(&reopened).unwrap();
-    assert_eq!(
-        snapshot
-            .exports
-            .iter()
-            .filter(|p| p.epub_footnotes_as_text)
-            .count(),
-        2
-    );
-    assert!(snapshot
+    assert!(snapshot.exports.iter().all(|p| !p.epub_footnotes_as_text));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}
+
+#[test]
+fn export_keeps_unverified_footnote_as_plain_text_with_a_persistent_notice() {
+    // Same owned source as cycle14-footnote-roundtrip.epub except its inline
+    // hyperlink deliberately has no typed noteref role.
+    const S: &[u8] = include_bytes!("fixtures/cycle14-unverified-footnote.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("unverified.epub");
+    std::fs::write(&source, S).unwrap();
+    let root = dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(&root, "Notes", None, &mut sink).unwrap();
+    let original = document_engine::ingest_file(&source).unwrap();
+    assert!(original.translation_units().any(|u| u.source.epub_footnote));
+    assert!(original
+        .translation_units()
+        .all(|u| u.source.epub_note_references.is_empty()));
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let docx = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    assert!(docx.epub_footnotes_as_text);
+    let reparsed =
+        document_engine::ingest_file(project.layout.export_dir.join(&docx.relative_path)).unwrap();
+    assert!(reparsed
+        .translation_units()
+        .any(|u| u.original_text.contains("A recorded clarification.") && !u.source.docx_footnote));
+    assert!(reparsed
+        .translation_units()
+        .all(|u| u.source.resource.as_deref() != Some("word/footnotes.xml")));
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    assert!(service
+        .snapshot(&reopened)
+        .unwrap()
         .exports
         .iter()
-        .all(|p| p.epub_footnotes_as_text == (p.format == "docx")));
-    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+        .any(|e| e.epub_footnotes_as_text));
+    assert_eq!(std::fs::read(source).unwrap(), S);
 }
