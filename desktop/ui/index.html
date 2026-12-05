@@ -248,6 +248,7 @@
               <label class="inline-label">Chapter <input id="editor-chapter-index" type="number" min="1" value="1"></label>
               <button id="load-chapter" disabled>Load</button>
               <button id="save-chapter-revisions" disabled>Save all edits</button>
+              <button type="button" id="view-chapter-drafts" disabled>Review unsaved edits</button>
               <button id="save-editor-file" disabled>Save offline editor</button>
               <button id="apply-editor-packet" disabled>Choose and apply edit</button>
             </div>
@@ -414,6 +415,14 @@
       <button value="keep" class="primary" autofocus>Keep editing</button>
       <button value="discard">Discard unsaved edits</button>
     </form>
+  </dialog>
+  <dialog id="chapter-drafts" class="editor-draft-dialog chapter-drafts" aria-labelledby="chapter-drafts-title" aria-describedby="chapter-drafts-help">
+    <h2 id="chapter-drafts-title">Unsaved chapter edits</h2>
+    <p id="chapter-drafts-help">Copy any text you want to keep before reloading. Nothing is copied or saved automatically.</p>
+    <form method="dialog" class="editor-draft-actions">
+      <button autofocus>Close</button>
+    </form>
+    <div id="chapter-draft-items"></div>
   </dialog>
   <script src="app.js"></script>
 </body>

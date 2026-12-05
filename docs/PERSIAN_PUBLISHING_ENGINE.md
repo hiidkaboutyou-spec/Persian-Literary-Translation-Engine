@@ -43,6 +43,10 @@ the current chapter and does not change or save the manuscript. Use **Previous
 chapter** or **Next chapter** to move relative to the displayed chapter, or
 enter a chapter number to jump. Drafts remain visible if opening another
 chapter fails; a successful move uses the usual discard confirmation.
+Use **Review unsaved edits** before reloading or after a save conflict to
+select exact draft title and paragraph text, including blank lines and
+Persian half-spaces. The private dialog lists only changed fields, shows the
+proposed paragraph split, and does not save or copy anything automatically.
 
 ### Canonical editing
 

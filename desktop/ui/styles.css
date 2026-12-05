@@ -176,3 +176,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 }
 .chapter-find input { width: min(100%, 20rem); }
 .paragraph.chapter-find-match { outline: 2px solid currentColor; outline-offset: -2px; }
+
+
+.chapter-drafts { inline-size: min(38rem, calc(100vw - 2rem)); }
+#chapter-draft-items { display: grid; gap: .75rem; margin-block-start: .65rem; }
+.chapter-draft-item { display: grid; gap: .4rem; min-inline-size: 0; }
+.chapter-draft-item strong { display: block; }
+.chapter-draft-item textarea { inline-size: 100%; min-block-size: 4rem; }
+.chapter-draft-item button { justify-self: start; }

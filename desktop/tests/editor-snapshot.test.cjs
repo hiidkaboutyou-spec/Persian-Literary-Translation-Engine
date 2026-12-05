@@ -654,3 +654,56 @@ test("approved jump captures the requested index and rejects a different respons
   assert.match(ui.nodes.get("notice").textContent,/displayed chapter was kept/);
   assert.equal(ui.nodes.get("chapter-position").textContent, "Chapter 4");
 });
+
+test("draft review exposes only edited Unicode fields, including a layout-only edit, without saving", async () => {
+  const calls = [];
+  const { context, nodes } = batchHarness((name) => {
+    calls.push(name);
+    throw {code: "edit_conflict", message: "Reload before saving."};
+  });
+  vm.runInContext(`
+    state.snapshot.source = {format:"txt"};
+    const existing = state.chapterEditor.chapter;
+    existing.paragraphs.push({paragraph_id:"third", source:"Private source", translated:"Unchanged", revisions:[]});
+    renderChapter(existing, null, "/project/a");
+  `, context);
+  const review = nodes.get("view-chapter-drafts");
+  assert.equal(review.disabled, true);
+  const dialog = nodes.get("chapter-drafts");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.events.close(); };
+  const draftTitle = nodes.get("editor-chapter-title");
+  const revised = "می‌رود ISBN 978-1\n\nاین هم ادامه";
+  const first = nodes.get("paragraph-editor").children[0].children[1];
+  const split = nodes.get("paragraph-editor").children[1].children[4].children[0];
+  draftTitle.value = "فصلِ تازه";
+  draftTitle.events.input();
+  first.value = revised;
+  first.events.input();
+  split.checked = true;
+  split.events.change();
+  await nodes.get("save-chapter-revisions").events.click();
+  assert.equal(nodes.get("save-chapter-revisions").disabled, true);
+  assert.equal(review.disabled, false);
+  review.events.click();
+  assert.equal(dialog.open, true);
+  assert.equal(nodes.get("chapter-drafts-title").textContent, "Unsaved edits in Chapter 4");
+  let items = nodes.get("chapter-draft-items").children;
+  assert.deepEqual(items.map(item => item.children[0].children[0].textContent),
+    ["Chapter title", "Paragraph 1 · output split off", "Paragraph 2 · output split on"]);
+  const fields = items.map(item => item.children[0].children[1]);
+  assert.deepEqual(fields.map(field => field.value), ["فصلِ تازه", revised, "دوم"]);
+  assert.ok(fields.every(field => field.readOnly && field.dir === "auto"));
+  fields[1].select = () => { fields[1].selected = true; };
+  items[1].children[1].events.click();
+  assert.ok(fields[1].selected && fields[1].focused);
+  assert.deepEqual(calls, ["apply_chapter_save"]);
+  dialog.close();
+  assert.deepEqual(nodes.get("chapter-draft-items").children, []);
+  assert.equal(first.value, revised);
+  review.events.click();
+  vm.runInContext("clearChapterEditor()", context);
+  assert.equal(dialog.open, false);
+  assert.deepEqual(nodes.get("chapter-draft-items").children, []);
+  assert.equal(review.disabled, true);
+});

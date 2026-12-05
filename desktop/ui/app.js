@@ -683,6 +683,7 @@ $("chapter-find-previous").addEventListener("click", () => moveChapterFind(-1));
 $("chapter-find-next").addEventListener("click", () => moveChapterFind(1));
 
 function clearChapterEditor() {
+  clearChapterDraftDialog();
   state.editorLoadEpoch++;
   state.chapterEditor = null;
   $("editor-chapter-index").value = "1";
@@ -772,12 +773,79 @@ function refreshChapterNavigationControls() {
   if ($("chapter-position").textContent !== position) $("chapter-position").textContent = position;
 }
 
+function refreshChapterDraftControl() {
+  const editor = state.chapterEditor;
+  $("view-chapter-drafts").disabled = !currentChapterEditor(editor) || state.chapterNavigationPending
+    || state.chapterWritePending || state.editorTransferBusy
+    || ($("editor-chapter-title").value === editor.savedTitle && !editor.rows.some(isChapterRowDirty));
+}
+
+function clearChapterDraftDialog() {
+  const dialog = $("chapter-drafts");
+  if (dialog.open) dialog.close();
+  $("chapter-draft-items").replaceChildren();
+}
+
+$("editor-chapter-title").addEventListener("input", refreshChapterDraftControl);
+$("chapter-drafts").addEventListener("close", () => {
+  if (!$("chapter-drafts").open) $("chapter-draft-items").replaceChildren();
+});
+
+$("view-chapter-drafts").addEventListener("click", () => {
+  refreshChapterDraftControl();
+  const dialog = $("chapter-drafts");
+  if ($("view-chapter-drafts").disabled || dialog.open) return;
+  if (typeof dialog.showModal !== "function") {
+    showNotice("Draft review is unavailable here. Copy your edits directly from the chapter.", "warning");
+    return;
+  }
+  const editor = state.chapterEditor;
+  const items = $("chapter-draft-items");
+  const title = $("editor-chapter-title").value;
+  const fields = [];
+  if (title !== editor.savedTitle) fields.push({ label: "Chapter title", value: title });
+  editor.rows.forEach((row, index) => {
+    if (!isChapterRowDirty(row)) return;
+    const label = `Paragraph ${index + 1}`;
+    const layout = row.layoutCheckbox == null ? null : row.layoutCheckbox.checked;
+    fields.push({
+      label: layout == null ? label : `${label} · output split ${layout ? "on" : "off"}`,
+      value: row.textarea.value,
+    });
+  });
+  const panels = fields.map(({label, value}) => {
+    const panel = textNode("div", "", "chapter-draft-item");
+    const text = document.createElement("textarea");
+    text.dir = "auto";
+    text.readOnly = true;
+    text.value = value;
+    text.setAttribute("aria-label", label);
+    const select = textNode("button", "Select text");
+    select.type = "button";
+    select.setAttribute("aria-label", `Select text: ${label}`);
+    select.addEventListener("click", () => { text.focus(); text.select(); });
+    const field = document.createElement("label");
+    field.append(textNode("strong", label), text);
+    panel.append(field, select);
+    return panel;
+  });
+  items.replaceChildren(...panels);
+  $("chapter-drafts-title").textContent = `Unsaved edits in Chapter ${editor.chapter.chapter_index + 1}`;
+  try {
+    dialog.showModal();
+  } catch {
+    items.replaceChildren();
+    showNotice("Draft review could not open. Copy your edits directly from the chapter.", "warning");
+  }
+});
+
 function refreshChapterSaveControls() {
   const editor = state.chapterEditor;
   const disabled = !currentChapterEditor(editor) || state.chapterWritePending || state.editorTransferBusy
     || state.chapterNavigationPending;
   refreshChapterFind();
   refreshChapterNavigationControls();
+  refreshChapterDraftControl();
   $("save-chapter-revisions").disabled = disabled || !editor?.projectId || editor.batchStale;
   $("editor-chapter-title").disabled = !currentChapterEditor(editor);
   $("editor-chapter-title").readOnly = state.chapterNavigationPending;
@@ -979,6 +1047,7 @@ $("save-chapter-revisions").addEventListener("click", async () => {
 });
 
 function renderChapter(chapter, focusParagraphId, projectRoot) {
+  clearChapterDraftDialog();
   const savedTitle = chapter.translated_title ?? chapter.title;
   $("editor-chapter-index").value = String(chapter.chapter_index + 1);
   renderChapterMeta(chapter, savedTitle);
@@ -1021,15 +1090,20 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     editorState.rows.push(row);
     textarea.addEventListener("input", () => {
       refreshPreviousDraftControl(editorState, row);
+      refreshChapterDraftControl();
       if (currentChapterEditor(editorState) && $("chapter-find-text").value.trim()) refreshChapterFind();
     });
-    layoutCheckbox?.addEventListener("change", () => refreshPreviousDraftControl(editorState, row));
+    layoutCheckbox?.addEventListener("change", () => {
+      refreshPreviousDraftControl(editorState, row);
+      refreshChapterDraftControl();
+    });
     restore.addEventListener("click", () => {
       if (!block.isConnected || !canLoadPreviousDraft(editorState, row)) return;
       textarea.value = row.previousDraft.text;
       refreshChapterFind();
       if (row.layoutCheckbox) row.layoutCheckbox.checked = row.previousDraft.split;
       refreshPreviousDraftControl(editorState, row);
+      refreshChapterDraftControl();
       textarea.focus();
       visibleChapterSave(editorState, "Previous version loaded as a draft. Nothing was saved.", "info");
     });
