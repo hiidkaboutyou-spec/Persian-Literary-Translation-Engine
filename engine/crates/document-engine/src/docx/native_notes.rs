@@ -262,7 +262,9 @@ fn decimal_properties(nodes: &[Node], parent: &Node, document_wide: bool) -> Opt
             _ => return None,
         }
     }
-    decimal.then_some(start).flatten()
+    // WordprocessingML decimal starts at 1 when numStart is omitted.
+    // LibreOffice omits that explicit default when saving a Word copy.
+    decimal.then_some(start.unwrap_or(1))
 }
 
 fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str) -> Option<u32> {
@@ -782,6 +784,21 @@ mod tests {
             labels(map_note_xml(&resaved_document, NOTES, Some(&resaved_settings)).unwrap()),
             ["98", "99"]
         );
+
+        let implicit_start = |xml: &str| xml.replace(r#"<w:numStart w:val="98"/>"#, "");
+        let default_doc = implicit_start(&resaved_document);
+        let default_settings = implicit_start(&resaved_settings);
+        assert_eq!(
+            labels(map_note_xml(&default_doc, NOTES, Some(&default_settings)).unwrap()),
+            ["1", "2"]
+        );
+        assert!(map_note_xml(&doc, NOTES, Some(&default_settings)).is_none());
+        assert!(map_note_xml(
+            &default_doc,
+            NOTES,
+            Some(&default_settings.replace(r#"<w:numFmt w:val="decimal"/>"#, "")),
+        )
+        .is_none());
 
         assert!(map_note_xml(&doc, NOTES, None).is_none());
         for independent in [

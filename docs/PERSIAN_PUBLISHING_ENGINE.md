@@ -156,11 +156,13 @@ arbitrary floating or cropped drawings are outside this profile.
 For EPUB-origin books, when every typed footnote has one source-verified
 reference and a republishable body, both Word variants can emit editable
 OOXML footnotes with the exact source label instead of duplicate body text.
-Single Arabic-Indic, Persian or ASCII digits remain custom labels. A whole
-book with consecutive, unpadded ASCII decimal labels uses native automatic
-numbering when the sequence contains a multi-digit label (for example
-98, 99, 100). Other multi-character labels stay in text, because another
-office editor can duplicate them when re-saving a custom mark.
+A whole book with consecutive, unpadded positive ASCII decimal labels uses
+native automatic numbering, including a single label or a short sequence
+such as 1, 2. Persian/Arabic-Indic single digits and nonconsecutive supported
+single digits keep their exact custom labels. Other multi-character labels
+stay in text. LibreOffice can duplicate custom labels when saving a Word
+copy, even when the fresh export shows the correct label; the automatic path
+avoids that for exact ASCII sequences without rewriting their source labels.
 Re-importing the bounded generated package restores the reference number in
 the prose and the exact note text after its reference paragraph. Ordinary or
 ambiguous links do not acquire a note role. If any note is unresolved or
