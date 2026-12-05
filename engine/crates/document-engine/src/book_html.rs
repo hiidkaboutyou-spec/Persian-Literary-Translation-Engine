@@ -56,6 +56,20 @@ const PRINT_BOOK_STYLE: &str = r#"
 }
 "#;
 
+const OUTER_FOLIO_STYLE: &str = r#"
+@page { @bottom-center { content: none; } }
+@page :left {
+  @bottom-left { content: counter(page, persian); text-align: left; font-size: 9pt; font-family: serif; color: #333; }
+}
+@page :right {
+  @bottom-right { content: counter(page, persian); text-align: right; font-size: 9pt; font-family: serif; color: #333; }
+}
+@page :first {
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+"#;
+
 const FIRST_LINE_STYLE: &str = r#"
 @media print {
   main > p[data-block-id] { margin-block: 0; text-indent: 1.25em; }
@@ -168,6 +182,44 @@ const PRINT_SCENE_RULE_STYLE: &str = r#"
 }
 "#;
 
+/// Adjust the physical inner and outer margins on facing print pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintMargins {
+    #[default]
+    Balanced,
+    Binding,
+}
+
+impl BookPrintMargins {
+    fn css(self, profile: BookPrintProfile) -> &'static str {
+        // Keep the text area width unchanged. On the physical left page the
+        // spine is on the right, and vice versa, including RTL books.
+        match (self, profile) {
+            (Self::Balanced, _) => "",
+            (Self::Binding, BookPrintProfile::CompactPaperback) => {
+                r#"
+@page :left { margin-left: 14mm; margin-right: 20mm; }
+@page :right { margin-left: 20mm; margin-right: 14mm; }
+"#
+            }
+            (Self::Binding, BookPrintProfile::LargeReading) => {
+                r#"
+@page :left { margin-left: 17mm; margin-right: 23mm; }
+@page :right { margin-left: 23mm; margin-right: 17mm; }
+"#
+            }
+        }
+    }
+}
+
+/// Position Persian page numbers on the physical printed sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookPrintFolios {
+    #[default]
+    Centered,
+    Outer,
+}
+
 /// Bounded layout choices for the same read-only HTML manuscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BookHtmlOptions {
@@ -181,6 +233,8 @@ pub struct BookHtmlOptions {
     /// Optional larger prose and extra leading without changing the trim.
     pub print_text: BookPrintText,
     pub print_scene_break: BookPrintSceneBreak,
+    pub print_margins: BookPrintMargins,
+    pub print_folios: BookPrintFolios,
 }
 
 /// Render from the validated Book IR with explicit offline preview settings.
@@ -242,8 +296,14 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     if options.print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
         return Err(BookIrError::PrintSceneRuleRequiresPaper);
     }
+    if options.print_margins != BookPrintMargins::Balanced && profile.is_none() {
+        return Err(BookIrError::PrintBindingMarginsRequirePaper);
+    }
     if first_line && profile.is_none() {
         return Err(BookIrError::ParagraphStyleRequiresPaper);
+    }
+    if options.print_folios == BookPrintFolios::Outer && !print_book {
+        return Err(BookIrError::OuterFoliosRequirePrintBook);
     }
     if print_book && profile.is_none() {
         return Err(BookIrError::PrintBookRequiresPaper);
@@ -283,6 +343,7 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if let Some(profile) = profile {
         html.push_str(profile.css());
+        html.push_str(options.print_margins.css(profile));
         html.push_str(options.print_text.css(profile));
         if options.print_scene_break == BookPrintSceneBreak::ShortRule {
             html.push_str(PRINT_SCENE_RULE_STYLE);
@@ -290,6 +351,9 @@ fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIr
     }
     if print_book {
         html.push_str(PRINT_BOOK_STYLE);
+        if options.print_folios == BookPrintFolios::Outer {
+            html.push_str(OUTER_FOLIO_STYLE);
+        }
     }
     if first_line {
         html.push_str(FIRST_LINE_STYLE);
@@ -613,6 +677,78 @@ mod tests {
         assert!(!baseline.contains(scheme));
         assert!(!baseline.contains("font-src data:;"));
         assert!(!render_persian_book_html(&book).unwrap().contains(scheme));
+    }
+
+    #[test]
+    fn outer_folios_are_print_book_only_and_do_not_change_body_markup() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::ChapterHeading(HeadingBlock {
+            id: "opening".into(),
+            level: 1,
+            runs: vec![InlineRun::persian("فصل نخست")],
+        }));
+        let outer = BookHtmlOptions {
+            print_folios: BookPrintFolios::Outer,
+            print_profile: Some(BookPrintProfile::CompactPaperback),
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, outer),
+            Err(BookIrError::OuterFoliosRequirePrintBook)
+        );
+        let outer = BookHtmlOptions {
+            chapter_layout: BookChapterLayout::PrintBook,
+            print_margins: BookPrintMargins::Binding,
+            ..outer
+        };
+        let default = render_persian_book_html_with_options(
+            &book,
+            BookHtmlOptions {
+                print_folios: BookPrintFolios::Centered,
+                ..outer
+            },
+        )
+        .unwrap();
+        let preview = render_persian_book_html_with_options(&book, outer).unwrap();
+        assert_eq!(preview.replacen(OUTER_FOLIO_STYLE, "", 1), default);
+        assert!(OUTER_FOLIO_STYLE.contains("@page :left {"));
+        assert!(OUTER_FOLIO_STYLE.contains("@page :right {"));
+        assert!(OUTER_FOLIO_STYLE.contains("@page :first {"));
+    }
+
+    #[test]
+    fn binding_margins_only_add_mirrored_page_rules_for_supported_trim() {
+        let book = BookIr::new("novel", "شهر و باغ");
+        let options = BookHtmlOptions {
+            print_margins: BookPrintMargins::Binding,
+            ..BookHtmlOptions::default()
+        };
+        assert_eq!(
+            render_persian_book_html_with_options(&book, options),
+            Err(BookIrError::PrintBindingMarginsRequirePaper)
+        );
+        for (profile, inner, outer) in [
+            (BookPrintProfile::CompactPaperback, 20, 14),
+            (BookPrintProfile::LargeReading, 23, 17),
+        ] {
+            let baseline = render_persian_book_html_with_print_profile(&book, profile).unwrap();
+            let with_binding = render_persian_book_html_with_options(
+                &book,
+                BookHtmlOptions {
+                    print_profile: Some(profile),
+                    ..options
+                },
+            )
+            .unwrap();
+            let rules = BookPrintMargins::Binding.css(profile);
+            assert!(rules.contains(&format!(
+                "@page :left {{ margin-left: {outer}mm; margin-right: {inner}mm; }}"
+            )));
+            assert!(rules.contains(&format!(
+                "@page :right {{ margin-left: {inner}mm; margin-right: {outer}mm; }}"
+            )));
+            assert_eq!(with_binding.replacen(rules, "", 1), baseline);
+        }
     }
 
     #[test]

@@ -233,3 +233,60 @@ test("print scene rule can be combined with larger text and resets outside A5/B5
   await element("save-book-preview").events.click();
   assert.equal(Object.hasOwn(calls[1][1], "printAppearance"), false);
 });
+
+test("facing-page binding margins are only sent with a physical trim", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const gutter = element("preview-print-margins");
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(gutter.disabled, true);
+  assert.equal(gutter.value, "balanced");
+  paper.value = "compact-paperback";
+  paper.events.change();
+  assert.equal(gutter.disabled, false);
+  gutter.value = "binding";
+  element("preview-scene-break").value = "short-rule";
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls[0][1].printAppearance, {
+    sceneBreak: "short-rule", margins: "binding"
+  });
+  paper.value = "browser-default";
+  paper.events.change();
+  assert.equal(gutter.disabled, true);
+  assert.equal(gutter.value, "balanced");
+  await element("save-book-preview").events.click();
+  assert.equal(Object.hasOwn(calls[1][1], "printAppearance"), false);
+});
+
+test("outer page numbers are only offered and sent for physical Book layout", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const layout = element("preview-chapter-layout");
+  const folios = element("preview-print-folios");
+  paper.value = "compact-paperback";
+  layout.value = "continuous";
+  paper.events.change();
+  assert.equal(folios.disabled, true);
+  layout.value = "print-book";
+  layout.events.change();
+  assert.equal(folios.disabled, false);
+  folios.value = "outer";
+  element("preview-print-margins").value = "binding";
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls[0][1].printAppearance, { margins: "binding", folios: "outer" });
+  layout.value = "continuous";
+  layout.events.change();
+  assert.equal(folios.value, "centered");
+  assert.equal(folios.disabled, true);
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls[1][1].printAppearance, { margins: "binding" });
+});

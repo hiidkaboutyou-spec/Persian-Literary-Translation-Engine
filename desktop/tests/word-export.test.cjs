@@ -91,3 +91,57 @@ test("embedded-font EPUB is opt-in and reports its separate export file", async 
   assert.equal(element("export-result").textContent, "manuscript-vazirmatn.epub");
   assert.match(element("notice").textContent, /Vazirmatn/);
 });
+
+test("repeat export shows the new filename and confirms earlier files were kept", async () => {
+  const relative_path = "manuscript-with-contents-cafe.docx";
+  const { element } = harness(async (command) => {
+    if (command === "open_project") return { name: "Book", status: "exported", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
+    return { format: "docx", relative_path, default_path: "manuscript-with-contents.docx" };
+  });
+  element("export-format").value = "word-contents";
+  await element("export-project").events.click();
+  assert.equal(element("export-result").textContent, relative_path);
+  assert.match(element("notice").textContent, /Earlier files were kept/);
+});
+
+test("explicit check distinguishes externally changed Word from verified EPUB", async () => {
+  const calls = [];
+  const { ctx, element, markup } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return [
+      { relative_path: "manuscript.docx", state: "changed_outside_project" },
+      { relative_path: "manuscript.epub", state: "verified" },
+    ];
+  });
+  assert.match(markup, /id="verify-export-copies" disabled/);
+  const results = [];
+  element("export-copy-results").append = (p) => results.push(p.textContent);
+  vm.runInContext('state.snapshot = { exports: [{ relative_path: "manuscript.docx" }] };', ctx);
+  await element("verify-export-copies").events.click();
+  assert.deepEqual(calls, [["verify_export_copies", { projectRoot: "/project/book" }]]);
+  assert.deepEqual(results, [
+    "manuscript.docx · Changed outside the project", "manuscript.epub · Matches the generated file",
+  ]);
+  assert.equal(element("verify-export-copies").disabled, false);
+});
+
+test("in-flight copy check neither duplicates nor displays results after switching project", async () => {
+  let finish;
+  let calls = 0;
+  const { ctx, element } = harness(() => {
+    calls++;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  const result = element("export-copy-results");
+  result.append = () => assert.fail("stale result must not announce another project's files");
+  vm.runInContext('state.snapshot = { exports: [{ relative_path: "manuscript.docx" }] };', ctx);
+  const button = element("verify-export-copies");
+  const first = button.events.click();
+  assert.equal(button.disabled, true);
+  await button.events.click();
+  vm.runInContext('state.projectSelectionEpoch += 1; state.snapshot = null;', ctx);
+  finish([{ relative_path: "manuscript.docx", state: "verified" }]);
+  await first;
+  assert.equal(calls, 1);
+  assert.equal(button.disabled, true);
+});

@@ -495,9 +495,12 @@ pub(super) fn ensure_real_storage_directory(path: &Path) -> Result<(), Applicati
     }
 }
 
-/// A project import is serialized by its lock (or is creating a new project).
-/// Never replace an already present copy, even when the basename is reused.
-fn write_or_reuse_source(path: &Path, bytes: &[u8]) -> Result<bool, ApplicationError> {
+/// Called under the project lock, or when creating a brand-new project.
+/// Keep an existing immutable copy only when the exact bytes match.
+pub(super) fn write_or_reuse_immutable_file(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<bool, ApplicationError> {
     match fs::symlink_metadata(path) {
         Ok(entry) if entry.is_file() && entry.len() == bytes.len() as u64 => {
             Ok(fs::read(path)? == bytes)
@@ -517,7 +520,7 @@ fn save_immutable_source_copy(
     bytes: &[u8],
 ) -> Result<String, ApplicationError> {
     ensure_real_storage_directory(&layout.source_dir)?;
-    if write_or_reuse_source(&layout.source_dir.join(basename), bytes)? {
+    if write_or_reuse_immutable_file(&layout.source_dir.join(basename), bytes)? {
         return Ok(format!("source/{basename}"));
     }
 
@@ -529,7 +532,7 @@ fn save_immutable_source_copy(
     ensure_real_storage_directory(&revisions)?;
     let version = revisions.join(&digest);
     ensure_real_storage_directory(&version)?;
-    if write_or_reuse_source(&version.join(basename), bytes)? {
+    if write_or_reuse_immutable_file(&version.join(basename), bytes)? {
         return Ok(format!("source/.revisions/{digest}/{basename}"));
     }
     Err(ApplicationError::PersistenceFailure(

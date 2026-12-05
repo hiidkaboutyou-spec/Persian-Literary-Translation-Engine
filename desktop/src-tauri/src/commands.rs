@@ -3,13 +3,13 @@ use memory_engine::glossary::GlossaryEntry;
 use project_engine::application::{
     AdvancedAnalysisSettings, ApplicationCapabilities, ApplicationError, ApplicationErrorPayload,
     ApplicationService, ArtifactState, BookChapterLayout, BookFontProfile, BookHtmlOptions,
-    BookParagraphStyle, BookPilotAudit, BookPrintProfile, BookPrintSceneBreak, BookPrintText,
-    CheckedChapterRevision, CheckedChapterSave, CheckedChapterSaveCommit, CheckedChapterTitle,
-    CheckedManualEdit, DecisionAction, EditorChapterSnapshot, HistoryEvent,
-    LiteraryReviewArtifactView, LiteraryReviewRunSummary, LiteraryReviewSettings,
-    OfflineEditorImport, PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project,
-    ProjectSnapshot, ReviewItemSummary, TranslationConfig, TranslationProgress,
-    TranslationRevision, VecEventSink,
+    BookParagraphStyle, BookPilotAudit, BookPrintFolios, BookPrintMargins, BookPrintProfile,
+    BookPrintSceneBreak, BookPrintText, CheckedChapterRevision, CheckedChapterSave,
+    CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit, DecisionAction,
+    EditorChapterSnapshot, ExportCopyCheck, HistoryEvent, LiteraryReviewArtifactView,
+    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
+    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
+    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -185,10 +185,28 @@ enum LocalPreviewSceneBreak {
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum LocalPreviewPrintMargins {
+    #[default]
+    Balanced,
+    Binding,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum LocalPreviewFolios {
+    #[default]
+    Centered,
+    Outer,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalPrintAppearance {
     text_size: LocalPreviewPrintText,
     scene_break: LocalPreviewSceneBreak,
+    margins: LocalPreviewPrintMargins,
+    folios: LocalPreviewFolios,
 }
 
 fn local_book_preview_options(
@@ -240,6 +258,24 @@ fn local_book_preview_options(
             "Choose A5 or ISO B5 before using a short print scene rule.".into(),
         ));
     }
+    let print_margins = match appearance.margins {
+        LocalPreviewPrintMargins::Balanced => BookPrintMargins::Balanced,
+        LocalPreviewPrintMargins::Binding => BookPrintMargins::Binding,
+    };
+    if print_margins != BookPrintMargins::Balanced && print_profile.is_none() {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose A5 or ISO B5 before using binding margins.".into(),
+        ));
+    }
+    let print_folios = match appearance.folios {
+        LocalPreviewFolios::Centered => BookPrintFolios::Centered,
+        LocalPreviewFolios::Outer => BookPrintFolios::Outer,
+    };
+    if print_folios == BookPrintFolios::Outer && chapter_layout != BookChapterLayout::PrintBook {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose Book chapter layout before placing page numbers at the outside edges.".into(),
+        ));
+    }
     let font_profile = match font.unwrap_or_default() {
         LocalPreviewFont::System => BookFontProfile::System,
         LocalPreviewFont::Vazirmatn => BookFontProfile::Vazirmatn,
@@ -251,6 +287,8 @@ fn local_book_preview_options(
         paragraph_style,
         print_text,
         print_scene_break,
+        print_margins,
+        print_folios,
     })
 }
 
@@ -436,6 +474,11 @@ pub fn create_project(
 pub fn open_project(project_root: String) -> CommandResult<ProjectSnapshot> {
     let project = load_project(project_root).map_err(payload)?;
     ApplicationService.snapshot(&project).map_err(payload)
+}
+
+#[tauri::command]
+pub async fn verify_export_copies(project_root: String) -> CommandResult<Vec<ExportCopyCheck>> {
+    blocking(move || ApplicationService.verify_export_copies(&load_project(project_root)?)).await
 }
 
 #[tauri::command]
@@ -976,6 +1019,60 @@ mod tests {
             serde_json::from_str::<LocalPrintAppearance>(r#"{"sceneBreak":"arbitrary"}"#).is_err()
         );
         assert!(serde_json::from_str::<LocalPrintAppearance>(r#"{"unexpected":true}"#).is_err());
+    }
+
+    #[test]
+    fn binding_margins_use_the_typed_print_appearance() {
+        let appearance: LocalPrintAppearance =
+            serde_json::from_str(r#"{"margins":"binding","textSize":"larger"}"#).unwrap();
+        assert_eq!(
+            local_book_preview_options(
+                LocalPreviewProfile::LargeReading,
+                None,
+                None,
+                None,
+                Some(appearance)
+            )
+            .unwrap()
+            .print_margins,
+            BookPrintMargins::Binding,
+        );
+        assert!(local_book_preview_options(
+            LocalPreviewProfile::BrowserDefault,
+            None,
+            None,
+            None,
+            Some(appearance)
+        )
+        .is_err());
+        assert!(serde_json::from_str::<LocalPrintAppearance>(r#"{"margins":"unknown"}"#).is_err());
+    }
+
+    #[test]
+    fn physical_outer_folios_require_book_chapter_flow() {
+        let appearance: LocalPrintAppearance =
+            serde_json::from_str(r#"{"folios":"outer","margins":"binding"}"#).unwrap();
+        assert_eq!(
+            local_book_preview_options(
+                LocalPreviewProfile::CompactPaperback,
+                None,
+                Some(LocalPreviewChapterLayout::PrintBook),
+                None,
+                Some(appearance),
+            )
+            .unwrap()
+            .print_folios,
+            BookPrintFolios::Outer
+        );
+        for profile in [
+            LocalPreviewProfile::CompactPaperback,
+            LocalPreviewProfile::BrowserDefault,
+        ] {
+            assert!(
+                local_book_preview_options(profile, None, None, None, Some(appearance)).is_err()
+            );
+        }
+        assert!(serde_json::from_str::<LocalPrintAppearance>(r#"{"folios":"hidden"}"#).is_err());
     }
 
     #[test]

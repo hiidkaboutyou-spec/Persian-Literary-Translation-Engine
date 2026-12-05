@@ -13,6 +13,7 @@ pub fn run() {
             commands::test_provider_configuration,
             commands::create_project,
             commands::open_project,
+            commands::verify_export_copies,
             commands::import_book,
             commands::verify_source,
             commands::analyze_project,
