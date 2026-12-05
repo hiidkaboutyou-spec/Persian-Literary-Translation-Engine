@@ -235,10 +235,17 @@ function snapshotItem(label, value) {
   return item;
 }
 
+function omittedEpubImageCount(record) {
+  const count = record?.epub_figures_omitted;
+  return record?.format === "docx" && Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 function publicationSnapshotValue(record) {
   if (!record) return "Not created";
-  const limitation = record.epub_footnotes_as_text ? " · Footnotes are plain text" : "";
-  const label = record.format + " · " + record.relative_path + limitation;
+  const omitted = omittedEpubImageCount(record);
+  const footnotes = record.epub_footnotes_as_text ? " · Footnotes are plain text" : "";
+  const images = omitted ? " · " + omitted + (omitted === 1 ? " EPUB image omitted" : " EPUB images omitted") : "";
+  const label = record.format + " · " + record.relative_path + footnotes + images;
   if (record.copy_state === "unavailable") return label + " · Unavailable";
   if (record.exists === false) return label + " · Missing";
   if (record.copy_state === "changed_outside_project") {
@@ -2047,7 +2054,12 @@ $("export-project").addEventListener("click", async () => {
     if (record.epub_footnotes_as_text) {
       notice += " Footnotes are plain text in this Word file. Export EPUB to keep the notes and their links.";
     }
-    showNotice(notice, record.epub_footnotes_as_text ? "warning" : "success");
+    const omitted = omittedEpubImageCount(record);
+    if (omitted) {
+      notice += omitted === 1 ? " 1 EPUB image was not included in this Word file." : " " + omitted + " EPUB images were not included in this Word file.";
+      notice += " Export EPUB to retain the original artwork.";
+    }
+    showNotice(notice, record.epub_footnotes_as_text || omitted ? "warning" : "success");
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {
