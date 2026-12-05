@@ -241,7 +241,7 @@ fn write_docx_package(
         types = types
             .replacen(
                 "<Override ",
-                &format!("{}\n  <Override ", figures::EXTENSION),
+                &format!("{}\n  <Override ", figures.extensions()),
                 1,
             )
             .into();

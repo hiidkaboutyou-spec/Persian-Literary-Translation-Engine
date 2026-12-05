@@ -314,7 +314,7 @@ pub fn render_persian_book_html_with_chapter_layout(
     )
 }
 
-/// Render optional source-verified local PNG figures in reading previews.
+/// Render optional source-verified local raster figures in reading previews.
 pub fn render_persian_book_html_with_figures(
     book: &BookIr,
     options: BookHtmlOptions,
@@ -534,8 +534,10 @@ fn render_html_with_figures(
             attribute(&mut html, "alt", figure.alt());
             attribute(&mut html, "width", &width.to_string());
             attribute(&mut html, "height", &height.to_string());
-            html.push_str(" src=\"data:image/png;base64,");
-            STANDARD.encode_string(figure.png(), &mut html);
+            html.push_str(" src=\"data:");
+            html.push_str(figure.format().mime());
+            html.push_str(";base64,");
+            STANDARD.encode_string(figure.bytes(), &mut html);
             html.push_str("\">");
         }
         html.push('<');
