@@ -827,7 +827,7 @@ test("conflict review exposes only original and current saved values for overlap
   const area = ui.nodes.get("chapter-draft-conflicts");
   assert.deepEqual(area.children.slice(1).map(d => d.children[0].textContent),
     ["Compare saved versions: chapter title", "Compare saved versions: paragraph 1"]);
-  const values = area.children.slice(1).flatMap(d => d.children.at(-1).children
+  const values = area.children.slice(1).flatMap(d => d.children.find(child => child.className === "chapter-draft-comparison").children
     .map(p => p.children[0].children[1]).map(f => [f["aria-label"], f.value, f.readOnly]));
   assert.deepEqual(values, [
     ["chapter title originally opened", "Test", true],
@@ -844,4 +844,78 @@ test("conflict review exposes only original and current saved values for overlap
   assert.deepEqual(area.children, []);
   assert.equal(original.rows[0].textarea.value, prose);
   assert.deepEqual(calls, ["get_translated_chapter", "get_translated_chapter"]);
+});
+
+test("every conflicting field requires an explicit choice and re-reading before drafts move", async () => {
+  const calls = [];
+  let fresh;
+  const ui = draftRefreshHarness(async (name, args) => {
+    calls.push({name, args});
+    if (name === "get_translated_chapter") return JSON.parse(JSON.stringify(fresh));
+    return {saved_paragraphs:2, plain_text_refreshed:true};
+  });
+  const title = ui.nodes.get("editor-chapter-title");
+  const original = ui.editor();
+  title.value = "عنوانِ من";
+  original.rows[0].textarea.value = "می‌رود ISBN 978-1\n\nبند تازه";
+  original.rows[1].textarea.value = "پیش‌نویسِ دیگری";
+  fresh = ui.latest();
+  fresh.translated_title = "عنوانِ تازه";
+  fresh.title_revisions = [{}];
+  fresh.paragraphs[0].publication_split = true;
+  fresh.paragraphs[0].revisions.push({});
+  ui.reopen();
+  await ui.refresh.events.click();
+  const apply = ui.nodes.get("apply-chapter-draft-choices");
+  const choose = (index, value) => {
+    const select = ui.nodes.get("chapter-draft-conflicts").children[index + 1].children.at(-1).children[1];
+    select.value = value;
+    select.events.change();
+  };
+  assert.equal(apply.disabled, true);
+  choose(0, "saved");
+  assert.equal(apply.disabled, true);
+  await apply.events.click();
+  assert.equal(calls.length, 1);
+  choose(1, "draft");
+  assert.equal(apply.disabled, false);
+  await apply.events.click();
+  assert.equal(ui.dialog.open, false);
+  assert.equal(title.value, "عنوانِ تازه");
+  assert.equal(ui.editor().savedTitle, "عنوانِ تازه");
+  assert.equal(ui.editor().rows[0].textarea.value, "می‌رود ISBN 978-1\n\nبند تازه");
+  assert.equal(ui.editor().rows[0].layoutCheckbox.checked, false);
+  assert.equal(ui.editor().rows[0].paragraph.publication_split, true);
+  assert.equal(ui.editor().rows[1].textarea.value, "پیش‌نویسِ دیگری");
+  assert.deepEqual(calls.map(c => c.name), ["get_translated_chapter", "get_translated_chapter"]);
+  await ui.batch.events.click();
+  assert.equal(calls[2].name, "apply_chapter_revisions");
+  const p = calls[2].args.input.edits[0];
+  assert.equal(p.expected_revision_count, 1);
+  assert.equal(p.publication_split, false);
+  assert.match(p.new_text, /می‌رود/);
+});
+
+test("applying choices refuses a new saved revision even when its visible text did not change", async () => {
+  let fresh;
+  const ui = draftRefreshHarness(async () => JSON.parse(JSON.stringify(fresh)));
+  const old = ui.editor();
+  old.rows[0].textarea.value = "پیش‌نویس من";
+  fresh = ui.latest();
+  fresh.paragraphs[0].translated = "ویرایش بیرونی";
+  fresh.paragraphs[0].revisions.push({});
+  ui.reopen();
+  await ui.refresh.events.click();
+  const first = ui.nodes.get("chapter-draft-conflicts").children[1];
+  const select = first.children.at(-1).children[1];
+  select.value = "saved";
+  select.events.change();
+  fresh.paragraphs[0].revisions.push({});
+  await ui.nodes.get("apply-chapter-draft-choices").events.click();
+  assert.equal(ui.editor(), old);
+  assert.equal(old.rows[0].textarea.value, "پیش‌نویس من");
+  assert.equal(ui.dialog.open, true);
+  assert.deepEqual(ui.nodes.get("chapter-draft-conflicts").children, []);
+  assert.match(ui.status.textContent, /nothing was applied/);
+  assert.equal(ui.refresh.disabled, false);
 });

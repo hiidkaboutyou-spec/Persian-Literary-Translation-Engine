@@ -55,8 +55,11 @@ generation or read error, nothing moves. For overlapping edits in the same
 source/run, expand **Compare saved versions** to select the original and latest
 saved values for just the conflicting fields alongside your unsaved text.
 A revision can conflict even if it returned to the original wording.
-Compare or copy manually; comparison does not merge or save anything.
-The next explicit save still checks for further concurrent changes.
+Choose **Keep my version as a draft** or **Use latest saved version** for
+each overlap. **Apply choices to editor** re-reads the exact reviewed
+snapshot before carrying the selections and unrelated drafts to it. If
+anything changed meanwhile, the original editor is untouched. Applying
+choices never writes a revision; only the next explicit checked save does.
 
 ### Canonical editing
 
