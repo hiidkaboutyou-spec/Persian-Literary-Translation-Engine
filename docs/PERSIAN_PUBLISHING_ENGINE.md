@@ -108,6 +108,10 @@ split command, EPUB layout support for new breaks, or native Word approval.
 To include a navigable contents page in the editable Word file, use
 `literary-engine project export ./my-book --word-contents`. This creates
 `exports/manuscript-with-contents.docx` without replacing the plain DOCX.
+Repeating a project export never overwrites an existing file: an occupied
+name receives a fresh sibling edition, and status follows only the latest
+file for each variant. Previously exported copies are not re-imported or
+changed. The CLI prints the actual new path.
 The entries link to real chapter and section headings on open. The cached
 contents deliberately do not guess page numbers. In Word, choose
 [Update entire table](https://support.microsoft.com/en-us/word/update-a-table-of-contents)

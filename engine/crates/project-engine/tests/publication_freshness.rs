@@ -89,11 +89,13 @@ fn previous_word_output_survives_saved_prose_and_title_changes_but_is_not_curren
     assert_eq!(snapshot.next_action, NextAction::Export);
     assert_eq!(fs::read(&path).unwrap(), original);
 
-    service
+    let regenerated = service
         .export_project_with_word_contents(&project, &mut sink)
         .unwrap();
-    let second = fs::read(&path).unwrap();
+    let regenerated_path = project.layout.export_dir.join(regenerated.relative_path);
+    let second = fs::read(&regenerated_path).unwrap();
     assert_ne!(second, original);
+    assert_eq!(fs::read(&path).unwrap(), original);
     assert!(!service.snapshot(&project).unwrap().export.unwrap().stale);
     let title = CheckedChapterTitle {
         project_id: snapshot.project_id,
@@ -111,7 +113,8 @@ fn previous_word_output_survives_saved_prose_and_title_changes_but_is_not_curren
         .apply_checked_chapter_title(&project, &title, &mut sink)
         .unwrap();
     assert!(service.snapshot(&project).unwrap().export.unwrap().stale);
-    assert_eq!(fs::read(path).unwrap(), second);
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(fs::read(regenerated_path).unwrap(), second);
 }
 
 #[test]
@@ -192,18 +195,23 @@ fn regenerating_one_format_keeps_older_other_exports_visible_and_untouched() {
     assert_eq!(after_rows.len(), 4);
     assert_eq!(after_rows[0]["relative_path"], latest.relative_path);
     assert_eq!(after_rows[0]["stale"], false);
-    for (path, old_bytes) in &initial {
-        let state = after_rows
-            .iter()
-            .find(|row| row["relative_path"] == *path)
-            .unwrap();
-        let new_bytes = fs::read(project.layout.export_dir.join(path)).unwrap();
-        if path == &latest.relative_path {
-            assert_ne!(new_bytes, *old_bytes);
+    let regenerated = fs::read(project.layout.export_dir.join(&latest.relative_path)).unwrap();
+    assert_eq!(latest.default_path.as_deref(), Some(initial[0].0.as_str()));
+    assert_ne!(regenerated, initial[0].1);
+    for (index, (path, old_bytes)) in initial.iter().enumerate() {
+        let state = after_rows.iter().find(|row| row["relative_path"] == *path);
+        if index == 0 {
+            assert!(
+                state.is_none(),
+                "latest replaces the record, never the older file"
+            );
         } else {
-            assert_eq!(state["stale"], true);
-            assert_eq!(new_bytes, *old_bytes);
+            assert_eq!(state.unwrap()["stale"], true);
         }
+        assert_eq!(
+            fs::read(project.layout.export_dir.join(path)).unwrap(),
+            *old_bytes
+        );
     }
     fs::remove_file(project.layout.export_dir.join(&contents.relative_path)).unwrap();
     let rows_after_missing = rows(&service.snapshot(&reopen()).unwrap());
@@ -215,17 +223,88 @@ fn regenerating_one_format_keeps_older_other_exports_visible_and_untouched() {
         false
     );
 
-    let replacement = dir.path().join("replacement.txt");
-    fs::write(&replacement, "Chapter 1\n\nThen the lantern went dark.\n").unwrap();
-    service
-        .import_book(&project, &replacement, &mut sink)
-        .unwrap();
+    fs::write(&source, "Chapter 1\n\nThen the lantern went dark.\n").unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
     let new_source = service.snapshot(&reopen()).unwrap();
     assert!(new_source.export.is_none());
     assert!(rows(&new_source).is_empty());
-    assert!(project
-        .layout
-        .export_dir
-        .join(&latest.relative_path)
-        .is_file());
+    let first_edition = project.layout.export_dir.join(&latest.relative_path);
+    assert!(first_edition.is_file());
+    service.analyze_book(&project, &mut sink).unwrap();
+    service
+        .start_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+    let updated = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    assert_ne!(updated.relative_path, latest.relative_path);
+    assert_eq!(fs::read(first_edition).unwrap(), regenerated);
+    assert_eq!(
+        fs::read(project.layout.export_dir.join(&initial[0].0)).unwrap(),
+        initial[0].1
+    );
+    assert!(
+        document_engine::ingest_file(project.layout.export_dir.join(updated.relative_path))
+            .unwrap()
+            .translation_units()
+            .any(|p| p.original_text == "Then the lantern went dark.")
+    );
+    assert_eq!(service.snapshot(&reopen()).unwrap().exports.len(), 1);
+}
+
+#[test]
+fn regenerating_word_never_overwrites_a_copy_edited_outside_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("fixture.txt");
+    fs::write(&source, "Chapter 1\n\nآزمایش کتاب و ویرایش فارسی.\n").unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        dir.path().join("book"),
+        "Fixture",
+        Some(&source),
+        &mut sink,
+    )
+    .unwrap();
+    service.analyze_book(&project, &mut sink).unwrap();
+    service
+        .start_translation(
+            &project,
+            &TranslationConfig {
+                provider: "echo".into(),
+                ..TranslationConfig::default()
+            },
+            &mut sink,
+        )
+        .unwrap();
+
+    let first = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let first_path = project.layout.export_dir.join(&first.relative_path);
+    // Simulate the file being edited in another app. Even an unknown archive
+    // must not be overwritten when regenerating from this saved project.
+    let independent_bytes = b"independent book editor's copy";
+    fs::write(&first_path, independent_bytes).unwrap();
+    let next = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    assert_ne!(first.relative_path, next.relative_path);
+    assert_eq!(fs::read(first_path).unwrap(), independent_bytes);
+    let reopened = ApplicationService::open_project(&project.layout.root).unwrap();
+    let snapshot = service.snapshot(&reopened).unwrap();
+    assert_eq!(snapshot.exports.len(), 1);
+    assert_eq!(snapshot.export.unwrap().relative_path, next.relative_path);
+    let parsed =
+        document_engine::ingest_file(project.layout.export_dir.join(next.relative_path)).unwrap();
+    assert!(parsed
+        .translation_units()
+        .any(|p| p.original_text == "آزمایش کتاب و ویرایش فارسی."));
 }
