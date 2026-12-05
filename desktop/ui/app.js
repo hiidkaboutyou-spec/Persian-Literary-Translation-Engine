@@ -786,6 +786,7 @@ function clearChapterDraftDialog() {
   const dialog = $("chapter-drafts");
   if (dialog.open) dialog.close();
   $("chapter-draft-items").replaceChildren();
+  $("chapter-draft-conflicts").replaceChildren();
   $("chapter-drafts-refresh-status").textContent = "";
   $("refresh-keep-chapter-drafts").disabled = true;
 }
@@ -817,23 +818,7 @@ $("view-chapter-drafts").addEventListener("click", () => {
       value: row.textarea.value,
     });
   });
-  const panels = fields.map(({label, value}) => {
-    const panel = textNode("div", "", "chapter-draft-item");
-    const text = document.createElement("textarea");
-    text.dir = "auto";
-    text.readOnly = true;
-    text.value = value;
-    text.setAttribute("aria-label", label);
-    const select = textNode("button", "Select text");
-    select.type = "button";
-    select.setAttribute("aria-label", `Select text: ${label}`);
-    select.addEventListener("click", () => { text.focus(); text.select(); });
-    const field = document.createElement("label");
-    field.append(textNode("strong", label), text);
-    panel.append(field, select);
-    return panel;
-  });
-  items.replaceChildren(...panels);
+  items.replaceChildren(...fields.map(({label, value}) => chapterDraftField(label, value)));
   $("chapter-drafts-title").textContent = `Unsaved edits in Chapter ${editor.chapter.chapter_index + 1}`;
   try {
     dialog.showModal();
@@ -844,6 +829,46 @@ $("view-chapter-drafts").addEventListener("click", () => {
     showNotice("Draft review could not open. Copy your edits directly from the chapter.", "warning");
   }
 });
+
+function chapterDraftField(label, value) {
+  const panel = textNode("div", "", "chapter-draft-item");
+  const text = document.createElement("textarea");
+  text.dir = "auto";
+  text.readOnly = true;
+  text.value = value;
+  text.setAttribute("aria-label", label);
+  const select = textNode("button", "Select text");
+  select.type = "button";
+  select.setAttribute("aria-label", `Select text: ${label}`);
+  select.addEventListener("click", () => { text.focus(); text.select(); });
+  const field = document.createElement("label");
+  field.append(textNode("strong", label), text);
+  panel.append(field, select);
+  return panel;
+}
+
+function renderChapterDraftConflicts(overlaps) {
+  const comparison = overlaps.map(({label, old, latest, oldSplit, latestSplit}) => {
+    const details = textNode("details", "", "chapter-draft-conflict");
+    const identical = old === latest && oldSplit === latestSplit;
+    details.append(textNode("summary", `Compare saved versions: ${label}`));
+    if (identical) {
+      details.append(textNode("p",
+        "The revision history changed, even though the saved values match. Review before copying or reloading.",
+        "meta"));
+    }
+    const splitLabel = (label, state) => state == null ? label : `${label} · output split ${state ? "on" : "off"}`;
+    const fields = textNode("div", "", "chapter-draft-comparison");
+    fields.append(
+      chapterDraftField(splitLabel(`${label} originally opened`, oldSplit), old),
+      chapterDraftField(splitLabel(`${label} saved now`, latestSplit), latest)
+    );
+    details.append(fields);
+    return details;
+  });
+  const area = $("chapter-draft-conflicts");
+  area.replaceChildren(textNode("p", "Compare only the saved fields that overlap with your drafts.", "meta"), ...comparison);
+}
 
 function sameChapterDraftBasis(old, latest) {
   const keys = ["generation", "chapter_id", "source_fingerprint", "context_fingerprint",
@@ -870,6 +895,7 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
   const editor = review.editor;
   button.disabled = true;
   status.textContent = "Reading the saved local chapter…";
+  $("chapter-draft-conflicts").replaceChildren();
   try {
     const latest = await invoke("get_translated_chapter", {
       projectRoot: editor.projectRoot, chapterIndex: editor.chapter.chapter_index,
@@ -895,19 +921,31 @@ $("refresh-keep-chapter-drafts").addEventListener("click", async () => {
     const titleChanged = savedTitle !== editor.savedTitle || savedTitleCount !== editor.titleRevisionCount;
     const drafts = [];
     const overlaps = [];
-    if (titleDirty && titleChanged) overlaps.push("chapter title");
+    if (titleDirty && titleChanged) {
+      overlaps.push({label: "chapter title", old: editor.savedTitle, latest: savedTitle});
+    }
     let anySavedChange = titleChanged;
     editor.rows.forEach((row, index) => {
       const changed = !sameDraftParagraphBaseline(row, latest.paragraphs[index]);
       anySavedChange ||= changed;
       if (!isChapterRowDirty(row)) return;
-      if (changed) overlaps.push(`paragraph ${index + 1}`);
+      if (changed) {
+        const newest = latest.paragraphs[index];
+        const hasLayout = row.layoutCheckbox != null;
+        overlaps.push({
+          label: `paragraph ${index + 1}`,
+          old: row.paragraph.translated, latest: newest.translated,
+          oldSplit: hasLayout ? Boolean(row.paragraph.publication_split) : null,
+          latestSplit: hasLayout ? Boolean(newest.publication_split) : null,
+        });
+      }
       drafts.push({index, text: row.textarea.value, split: pendingPublicationSplit(row)});
     });
     if (overlaps.length) {
-      const first = overlaps.slice(0, 5).join(", ");
+      const first = overlaps.slice(0, 5).map(({label}) => label).join(", ");
       const more = overlaps.length > 5 ? ` and ${overlaps.length - 5} more` : "";
-      status.textContent = `The saved version also changed: ${first}${more}. Nothing was reloaded or saved. Copy your drafts before reloading.`;
+      status.textContent = `The saved version also changed: ${first}${more}. Nothing was reloaded or saved. Compare or copy the text before reloading.`;
+      renderChapterDraftConflicts(overlaps);
       return;
     }
     if (!titleDirty && !drafts.length) return;

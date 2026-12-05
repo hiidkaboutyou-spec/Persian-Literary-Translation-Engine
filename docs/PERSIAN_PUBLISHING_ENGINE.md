@@ -51,7 +51,11 @@ proposed paragraph split, and does not save or copy anything automatically.
 source/run identity. If the saved title or paragraphs you changed still match
 their original text, split state and revision counters, unrelated saved
 changes appear while your changes remain unsaved. On any overlap, changed
-generation or read error, nothing moves; copy the drafts and resolve manually.
+generation or read error, nothing moves. For overlapping edits in the same
+source/run, expand **Compare saved versions** to select the original and latest
+saved values for just the conflicting fields alongside your unsaved text.
+A revision can conflict even if it returned to the original wording.
+Compare or copy manually; comparison does not merge or save anything.
 The next explicit save still checks for further concurrent changes.
 
 ### Canonical editing
