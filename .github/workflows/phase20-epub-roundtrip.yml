@@ -208,6 +208,10 @@ jobs:
 
       - name: Compile and test EPUB publication surfaces
         working-directory: engine
+        env:
+          # Use runner Git for the pinned upstream revision on macOS, where
+          # Cargo's built-in HTTPS transport can fail on early HTTP responses.
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: |
           cargo check --locked -p document-engine -p project-engine -p literary-engine
           cargo test --locked -p document-engine -p project-engine
