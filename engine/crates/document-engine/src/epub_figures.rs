@@ -51,6 +51,17 @@ pub fn read_preview_figures(
 }
 
 #[cfg(feature = "bookforge-epub")]
+pub(crate) fn validated_publication_png(png: Vec<u8>, alt: String) -> Option<PublicationFigure> {
+    let (width, height) = verified::verified_png(&png)?;
+    Some(PublicationFigure {
+        alt,
+        png,
+        width,
+        height,
+    })
+}
+
+#[cfg(feature = "bookforge-epub")]
 mod verified {
     use super::*;
     use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
@@ -383,7 +394,7 @@ mod verified {
         ))
     }
 
-    fn verified_png(data: &[u8]) -> Option<(u32, u32)> {
+    pub(super) fn verified_png(data: &[u8]) -> Option<(u32, u32)> {
         let mut decoder = png::Decoder::new_with_limits(
             Cursor::new(data),
             png::Limits {

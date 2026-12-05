@@ -145,6 +145,14 @@ source-aware EPUB keeps its original heading and anchor. The saved title's
 identity and marker tree do not change; an edit that drops or invents a marker
 is rejected instead of flattening the heading.
 
+Both Word variants embed a source-verified local PNG figure with the
+translated caption in an editable native paragraph. The package keeps the
+exact PNG data and alternate text; display bounds preserve the aspect ratio
+and keep the caption next to the figure. Re-importing the bounded generated
+inline shape recovers its figure and caption for local reading and future
+Word output. Ordinary unmarked Word images, links to external images, and
+arbitrary floating or cropped drawings are outside this profile.
+
 For EPUB-origin books, when every typed footnote has one source-verified
 reference, a single numeric label, and a republishable note body, both Word
 variants emit editable
@@ -231,7 +239,8 @@ dimensions and alternate text travel inside the saved local HTML, and the
 caption uses the saved translation and formatting at the same paragraph.
 The file does not request external images. Unverified figures keep their text
 caption without guessing an asset. This reading feature does not change A5/B5
-print proofs, Word output, or source-aware EPUB export.
+print proofs or source-aware EPUB export. The bounded Word figure uses the
+same verified local asset.
 Move an independent marker pair with its words when Persian syntax requires
 it, but do not delete, duplicate, or re-nest source link, formatting, and note
 markers. The application rejects such edits before writing a revision or
