@@ -633,6 +633,11 @@ embed remote media or macros, add an automatic TOC, or change the legacy
 flattened DOCX path. Imported display text remains editable and
 re-importable.
 
+Legacy and canonical Word styles declare spacing, indentation,
+justification and heading priority in the order required by Transitional
+WordprocessingML. This is a package compatibility check, not a substitute
+for opening and verifying the document in Microsoft Word.
+
 ## EPUB requirements
 
 Build on the existing Phase 20 round-trip implementation:

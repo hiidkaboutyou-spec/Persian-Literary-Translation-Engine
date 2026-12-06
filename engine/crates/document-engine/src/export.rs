@@ -532,21 +532,21 @@ fn styles_xml() -> &'static str {
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:docDefaults>
     <w:rPrDefault><w:rPr><w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:cs="Tahoma"/><w:lang w:val="fa-IR" w:bidi="fa-IR"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:rtl/></w:rPr></w:rPrDefault>
-    <w:pPrDefault><w:pPr><w:bidi/><w:jc w:val="both"/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="567"/></w:pPr></w:pPrDefault>
+    <w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="567"/><w:jc w:val="both"/></w:pPr></w:pPrDefault>
   </w:docDefaults>
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
     <w:name w:val="Normal"/><w:qFormat/>
-    <w:pPr><w:bidi/><w:jc w:val="both"/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="567"/></w:pPr>
+    <w:pPr><w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="567"/><w:jc w:val="both"/></w:pPr>
     <w:rPr><w:rFonts w:ascii="Tahoma" w:hAnsi="Tahoma" w:cs="Tahoma"/><w:lang w:val="fa-IR" w:bidi="fa-IR"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:rtl/></w:rPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="Title">
     <w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:qFormat/>
-    <w:pPr><w:bidi/><w:jc w:val="center"/><w:spacing w:before="1200" w:after="480"/><w:ind w:firstLine="0"/></w:pPr>
+    <w:pPr><w:bidi/><w:spacing w:before="1200" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>
     <w:rPr><w:b/><w:bCs/><w:sz w:val="44"/><w:szCs w:val="44"/><w:rtl/></w:rPr>
   </w:style>
   <w:style w:type="paragraph" w:styleId="Heading1">
-    <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:qFormat/><w:uiPriority w:val="9"/>
-    <w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>
+    <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>
+    <w:pPr><w:keepNext/><w:pageBreakBefore/><w:bidi/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr>
     <w:rPr><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/><w:rtl/></w:rPr>
   </w:style>
 </w:styles>"#
@@ -632,7 +632,7 @@ fn book_styles_xml(
     }
     styles_xml()
         .replace(
-            r#"<w:pPr><w:bidi/><w:jc w:val="right"/><w:pageBreakBefore/><w:keepNext/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/></w:pPr>"#,
+            r#"<w:pPr><w:keepNext/><w:pageBreakBefore/><w:bidi/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr>"#,
             r#"<w:pPr><w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:bidi/><w:spacing w:before="360" w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="start"/><w:outlineLvl w:val="0"/></w:pPr>"#,
         )
         .replace("</w:styles>", &additional)
@@ -1101,6 +1101,29 @@ mod tests {
         assert!(loaded.text.contains("فصل ۱"));
         assert!(loaded.text.contains("این پاراگراف دوم است"));
         assert!(loaded.text.contains("پایان داستان"));
+    }
+
+    #[test]
+    fn word_style_properties_follow_transitional_schema_order() {
+        let expected = [
+            r#"<w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="567"/><w:jc w:val="both"/>"#,
+            r#"<w:bidi/><w:spacing w:before="1200" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>"#,
+            r#"<w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>"#,
+        ];
+        let legacy = styles_xml();
+        let canonical = book_styles_xml(true, true, true, true);
+        for fragment in expected {
+            assert!(legacy.contains(fragment));
+            assert!(canonical.contains(fragment));
+        }
+        assert!(legacy.contains(r#"<w:keepNext/><w:pageBreakBefore/><w:bidi/><w:spacing"#));
+        assert!(canonical
+            .contains(r#"<w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:bidi/><w:spacing"#));
+        assert!(canonical.matches(r#"<w:outlineLvl w:val="0"/>"#).count() >= 1);
+        assert!(figures::STYLES.contains(r#"<w:spacing w:before="120" w:after="60"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>"#));
+        assert!(figures::STYLES.contains(
+            r#"<w:spacing w:after="140"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>"#
+        ));
     }
 
     #[test]
