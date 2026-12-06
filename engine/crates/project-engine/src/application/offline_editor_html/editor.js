@@ -67,21 +67,39 @@ function updateLabel(index) {
   choices[index].textContent = `بند ${format.format(index + 1)}${marked ? " (ویرایش‌شده)" : ""}`;
 }
 
+function packetEdit(entry, text, split) {
+  const edit = {paragraph_id: entry.paragraph_id, basis: entry.basis, new_text: text};
+  if (split !== Boolean(entry.publication_split)) edit.publication_split = split;
+  return edit;
+}
+
+function prepareDraft(entry, text, bytes, split) {
+  const edit = packetEdit(entry, text, split);
+  return {text, bytes, split, edit, packetBytes: encoder.encode(JSON.stringify(edit)).length};
+}
+
+function packetHeader(pending, title) {
+  const version = title !== null ? 4 :
+    [...pending.values()].some(next => Object.hasOwn(next.edit, "publication_split")) ? 3 : 2;
+  const header = {version, project_id: snapshot.project_id, chapter_index: snapshot.chapter_index};
+  if (title !== null) header.title = {basis: snapshot.title_edit_basis, new_title: title};
+  return header;
+}
+
 function bundle(pending = drafts, title = pendingTitle) {
-  let version = 2;
-  const edits = snapshot.paragraphs.filter(entry => pending.has(entry.paragraph_id)).map(entry => {
-    const next = pending.get(entry.paragraph_id);
-    const edit = {paragraph_id: entry.paragraph_id, basis: entry.basis, new_text: next.text};
-    if (next.split !== Boolean(entry.publication_split)) {
-      edit.publication_split = next.split;
-      version = 3;
-    }
-    return edit;
-  });
-  const header = {version:title === null ? version : 4, project_id:snapshot.project_id,
-    chapter_index:snapshot.chapter_index};
-  if (title !== null) header.title = {basis:snapshot.title_edit_basis, new_title:title};
-  return {...header, edits};
+  return {...packetHeader(pending, title), edits: snapshot.paragraphs
+    .filter(entry => pending.has(entry.paragraph_id))
+    .map(entry => pending.get(entry.paragraph_id).edit)};
+}
+
+function packetFits(pending, title) {
+  if (pending.size > maxEdits) return false;
+  // Count the UTF-8 JSON header, cached per-edit JSON, and array commas.
+  // Only the changed paragraph needs to be encoded again while typing.
+  const shell = encoder.encode(JSON.stringify({...packetHeader(pending, title), edits: []})).length;
+  let size = shell + Math.max(0, pending.size - 1);
+  for (const edit of pending.values()) size += edit.packetBytes;
+  return size <= packetLimit;
 }
 
 // Only accept packets produced by this editor. Requiring the canonical JSON
@@ -175,7 +193,7 @@ function restorePacket(raw) {
     if (existing && (existing.text !== edit.new_text || existing.split !== split)) {
       firstConflict ??= index;
     } else if (!existing) {
-      combined.set(edit.paragraph_id, {text:edit.new_text, bytes, split});
+      combined.set(edit.paragraph_id, prepareDraft(paragraph, edit.new_text, bytes, split));
       added.push(index);
     }
   }
@@ -184,7 +202,7 @@ function restorePacket(raw) {
     showConflictTarget(firstConflict);
     return conflict;
   }
-  if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined, combinedTitle))).length > packetLimit) {
+  if (!packetFits(combined, combinedTitle)) {
     return overLimit;
   }
   for (const index of added) {
@@ -247,8 +265,7 @@ function refreshControls() {
   const pending = Array.from(drafts.values());
   const invalid = pending.some(x => !validText(x.text, x.bytes));
   const invalidSplit = pending.some(x => x.split && !validSplit(x.text));
-  const tooLarge = drafts.size > maxEdits ||
-    pending.reduce((total,x) => total + x.bytes, 0) > packetLimit;
+  const tooLarge = !packetFits(drafts, pendingTitle);
   const titleChanged = pendingTitle !== null;
   const invalidTitle = titleChanged && !validTitle(pendingTitle);
   const changed = [
@@ -329,7 +346,7 @@ function updateDraft() {
       redrawPicker(index);
     }
   } else {
-    drafts.set(paragraph.paragraph_id, {text:draft.value, bytes:encoder.encode(draft.value).length, split});
+    drafts.set(paragraph.paragraph_id, prepareDraft(paragraph, draft.value, encoder.encode(draft.value).length, split));
   }
   if (wasDirty !== drafts.has(paragraph.paragraph_id)) updateLabel(index);
   refreshControls();

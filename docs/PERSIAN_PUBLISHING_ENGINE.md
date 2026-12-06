@@ -76,8 +76,12 @@ paragraph changed or a pending local draft disagrees, the whole file is
 rejected without overwriting any draft. For a conflicting local draft,
 the browser offers to focus the first affected title or paragraph without
 switching focus automatically or importing part of the file.
-Nonoverlapping local drafts are kept. Reopening does not use browser storage or perform any saves; the
-existing checked `project editor-apply` command still owns CLI persistence.
+Nonoverlapping local drafts are kept. The browser checks the exact encoded
+size of the chapter packet before enabling Download, including escaped
+characters and the heading and paragraph metadata. An oversized draft
+stays in the editor so you can shorten it or download fewer changes.
+Reopening does not use browser storage or perform any saves; the existing
+checked `project editor-apply` command still owns CLI persistence.
 Run `project editor-review <dir> <edit.json>` to check the whole packet
 without saving. It lists only the chapter number and edit counts, not text.
 The desktop **Review offline edit** uses that same check before showing the
