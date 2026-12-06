@@ -4818,6 +4818,13 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
         .find(|p| p.original_text.contains("در همان سطر"))
         .unwrap();
     assert!(prose.original_text.contains("1 در همان سطر 98"));
+    let [mark] = prose.source.docx_native_footnote_marks.as_slice() else {
+        panic!("one checked native citation expected");
+    };
+    assert_eq!(prose.original_text.get(mark.start..mark.end), Some("1"));
+    assert!(prose.original_text[mark.end..]
+        .trim_start()
+        .starts_with("در همان سطر"));
     assert_eq!(
         parsed
             .translation_units()
@@ -4855,19 +4862,36 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
             .translated,
         edited
     );
+    let first = service.get_translated_chapter(&reopened, 0).unwrap();
+    let footnote = first
+        .paragraphs
+        .iter()
+        .find(|p| p.translated.contains("توضیحِ ثبت‌شده"))
+        .unwrap();
+    let edited_footnote = "پاورقیِ ویرایش‌شده، «نیم‌فاصله» و یادداشت.";
+    service
+        .apply_manual_translation_edit(
+            &reopened,
+            0,
+            &footnote.paragraph_id,
+            edited_footnote,
+            None,
+            &mut sink,
+        )
+        .unwrap();
     let copy = service
         .export_project_with_word_contents(&reopened, &mut sink)
         .unwrap();
     assert!(copy.docx_endnotes_as_text);
-    assert!(copy.docx_footnotes_as_text);
+    assert!(!copy.docx_footnotes_as_text);
     let waited = ApplicationService::open_project(&root).unwrap();
     let snapshot = service.snapshot(&waited).unwrap();
     assert!(snapshot
         .exports
         .iter()
-        .any(|e| e.format == "docx" && e.docx_endnotes_as_text && e.docx_footnotes_as_text));
+        .any(|e| e.format == "docx" && e.docx_endnotes_as_text && !e.docx_footnotes_as_text));
     let export =
-        document_engine::ingest_file(reopened.layout.export_dir.join(copy.relative_path)).unwrap();
+        document_engine::ingest_file(reopened.layout.export_dir.join(&copy.relative_path)).unwrap();
     let after = export
         .translation_units()
         .find(|p| p.original_text == edited)
@@ -4875,8 +4899,42 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
     assert!(!after.source.docx_endnote); // Regenerated Word keeps the endnote as visible text.
     let footnote = export
         .translation_units()
-        .find(|p| p.original_text == "توضیحِ ثبت‌شده. بازگشت")
+        .find(|p| p.original_text == edited_footnote)
         .unwrap();
-    assert!(!footnote.source.docx_footnote);
+    assert!(footnote.source.docx_footnote);
+    let native_path = reopened.layout.export_dir.join(&copy.relative_path);
+    let native_bytes = std::fs::read(&native_path).unwrap();
+
+    // A plausible repeated number after editing is not source authority.
+    let citation = first
+        .paragraphs
+        .iter()
+        .find(|p| p.translated.contains("در همان سطر"))
+        .unwrap();
+    let revised_citation = format!("1 {} و دوباره 1", citation.translated);
+    service
+        .apply_manual_translation_edit(
+            &reopened,
+            0,
+            &citation.paragraph_id,
+            &revised_citation,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let fallback = service
+        .export_project_with_word_contents(&reopened, &mut sink)
+        .unwrap();
+    assert!(fallback.docx_endnotes_as_text && fallback.docx_footnotes_as_text);
+    let next =
+        document_engine::ingest_file(reopened.layout.export_dir.join(fallback.relative_path))
+            .unwrap();
+    assert!(next
+        .translation_units()
+        .any(|u| u.original_text == revised_citation));
+    assert!(next
+        .translation_units()
+        .any(|u| u.original_text == edited_footnote && !u.source.docx_footnote));
+    assert_eq!(std::fs::read(&native_path).unwrap(), native_bytes);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }

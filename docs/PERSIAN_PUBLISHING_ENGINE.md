@@ -185,10 +185,12 @@ footnotes. More complex or unverified endnote stories in that profile stop the
 import rather than silently dropping note text. Regenerated Word keeps the
 recovered text visible without writing a native endnote story. The Word
 export notice and its saved status disclose this; keep your original Word
-file for native endnotes. If the imported Word file has recovered native
-footnotes, the regenerated Word keeps their wording as visible paragraphs,
-not native footnotes. Its export notice and saved status also say so. Keep the
-original Word file when native notes matter.
+file for native endnotes. Regenerated Word can retain recovered native
+footnotes when their original citation paragraphs are unchanged and a
+complete consecutive ASCII numbering sequence still verifies. The footnote text itself can be edited. If a
+citation paragraph changes or the complete exact story cannot be bound,
+the footnote words stay in visible text instead. The export notice and saved
+status disclose this fallback. Keep the original file when native notes matter.
 For a separate, explicitly typed EPUB endnotes section containing a simple
 ordered list, a verified
 numeric citation and return link protect the original reference number from

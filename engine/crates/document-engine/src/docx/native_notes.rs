@@ -79,6 +79,7 @@ pub(crate) struct Note {
     pub id: u32,
     pub text: String,
     pub automatic_label: Option<(usize, String)>,
+    pub custom_label_slot: Option<(usize, String)>,
 }
 
 pub(super) fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
@@ -688,6 +689,14 @@ fn map_story_xml(
             id,
             text,
             automatic_label,
+            // The checked literal starts after the exact opening w:t.
+            custom_label_slot: if let Some(label) = custom_label {
+                let tag_start = children.get(1)?.offset;
+                let start = tag_start.checked_add(document.get(tag_start..)?.find('>')? + 1)?;
+                Some((start, label.to_owned()))
+            } else {
+                None
+            },
         });
     }
     (!result.is_empty() && bodies.is_empty()).then_some(result)

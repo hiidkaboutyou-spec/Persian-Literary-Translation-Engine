@@ -591,6 +591,21 @@ fn translated_manuscript_for_book_ir(
         backlink: Option<(String, InlineSpan, bool)>,
     }
     let mut word_pairs = BTreeMap::<u16, WordPair>::new();
+    let mut native_word_notes = Vec::new();
+    let mut native_word_targets = BTreeMap::<&str, Option<&str>>::new();
+    let mut word_note_bodies_split = BTreeSet::new();
+    for unit in manuscript.translation_units().filter(|u| {
+        u.source.format == DocumentFormat::Docx
+            && u.source.docx_footnote
+            && u.source.resource.as_deref() == Some("word/footnotes.xml")
+    }) {
+        if let Some(id) = unit.source.block_id.as_deref() {
+            native_word_targets
+                .entry(id)
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(unit.id.as_str()));
+        }
+    }
     let mut note_targets = BTreeMap::new();
     let mut duplicate_notes = BTreeSet::new();
     let backlinks = manuscript
@@ -699,6 +714,9 @@ fn translated_manuscript_for_book_ir(
                     let record = by_id[paragraph.id.as_str()];
                     let saved = &record.translated;
                     if record.publication_split {
+                        if paragraph.source.docx_footnote {
+                            word_note_bodies_split.insert(paragraph.id.clone());
+                        }
                         if !matches!(
                             paragraph.source.format,
                             DocumentFormat::Txt | DocumentFormat::Markdown | DocumentFormat::Docx
@@ -752,6 +770,34 @@ fn translated_manuscript_for_book_ir(
                         }
                         paragraph.original_text = text;
                         continue;
+                    }
+                    // No inference from numerals or nearby text. Only the exact
+                    // unchanged citation can carry its checked original span.
+                    if paragraph.source.format == DocumentFormat::Docx
+                        && paragraph.source.resource.as_deref() == Some("word/document.xml")
+                        && saved == &paragraph.original_text
+                        && record.source == paragraph.original_text
+                    {
+                        for mark in &paragraph.source.docx_native_footnote_marks {
+                            if saved.get(mark.start..mark.end) != Some(mark.label.as_str()) {
+                                continue;
+                            }
+                            let key = format!("word-footnote-{}", mark.id);
+                            if let Some(Some(target)) = native_word_targets.get(key.as_str()) {
+                                native_word_notes.push(document_engine::BookNoteReference {
+                                    source_block_id: paragraph.id.clone(),
+                                    target_block_id: (*target).to_owned(),
+                                    span: InlineSpan {
+                                        start: mark.start,
+                                        end: mark.end,
+                                    },
+                                    label: mark.label.clone(),
+                                    endnote: false,
+                                    separate_resource: false,
+                                    return_span: None,
+                                });
+                            }
+                        }
                     }
                     let (text, roles) = epub_book_ir_roles(
                         &paragraph.source,
@@ -938,6 +984,33 @@ fn translated_manuscript_for_book_ir(
         .filter(|r| r.endnote || r.separate_resource)
     {
         note.return_span = reverse_spans.remove(&note.target_block_id);
+    }
+    // Only assemble a native story when every original body is uniquely
+    // supported. A split or edited citation falls back to visible text.
+    let native_targets = native_word_notes
+        .iter()
+        .map(|r| r.target_block_id.as_str())
+        .collect::<BTreeSet<_>>();
+    // Recovered custom labels can double when another editor paints them.
+    // Re-emit only a complete exact sequence the modeled Word writer will
+    // represent automatically, never relabel custom or discontinuous marks.
+    let native_count_matches = native_word_notes
+        .first()
+        .and_then(|r| r.label.parse::<u32>().ok())
+        .filter(|start| (1..=9999).contains(start))
+        .is_some_and(|start| {
+            native_word_notes
+                .iter()
+                .zip(start..)
+                .all(|(note, count)| count <= 9999 && note.label == count.to_string())
+        });
+    if word_pairs.is_empty()
+        && native_count_matches
+        && native_word_notes.len() == native_word_targets.len()
+        && native_targets.len() == native_word_targets.len()
+        && word_note_bodies_split.is_empty()
+    {
+        note_references.extend(native_word_notes);
     }
     for (_, pair) in word_pairs {
         let ((origin, span, label, endnote), (target, return_span, back_endnote)) = pair
@@ -2342,6 +2415,7 @@ fn export_publication(
         stale: false,
         epub_figures_omitted,
         docx_footnotes_as_text: normalized == "docx"
+            && !native_word_notes
             && manuscript
                 .translation_units()
                 .any(|unit| unit.source.docx_footnote),
@@ -2465,13 +2539,22 @@ fn load_translated_book_ir_for_publication(
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
     })
     .and_then(|mut book| {
-        let expected = translated.note_references.len();
+        let expected = translated
+            .note_references
+            .iter()
+            .filter(|r| r.separate_resource)
+            .count();
         book.set_verified_note_references(translated.note_references)
             .map_err(|error| {
                 ApplicationError::ExportUnavailable(format!("could not bind book notes: {error:?}"))
             })?;
         if manuscript.source.format == DocumentFormat::Docx
-            && book.note_references.len() != expected
+            && book
+                .note_references
+                .iter()
+                .filter(|r| r.separate_resource)
+                .count()
+                != expected
         {
             return Err(unverified_word_note_links());
         }
@@ -2489,7 +2572,7 @@ fn export_docx(
     let book = load_translated_book_ir(layout, manuscript, manifest)?;
     let total = manuscript
         .translation_units()
-        .filter(|p| p.source.epub_footnote)
+        .filter(|p| p.source.epub_footnote || p.source.docx_footnote)
         .count();
     // A verified separate Notes chapter stays intact. Only omit its exact
     // resolved note bodies from the native candidate count. An unverified
@@ -2509,7 +2592,12 @@ fn export_docx(
         &images.figures,
     )
     .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))?;
-    if manuscript.source.format == DocumentFormat::Docx && !book.note_references.is_empty() {
+    let in_flow_count = book
+        .note_references
+        .iter()
+        .filter(|r| r.separate_resource)
+        .count();
+    if manuscript.source.format == DocumentFormat::Docx && in_flow_count > 0 {
         // Output is a private staged file. Refuse rather than publish an
         // edition that cannot reopen with every promised reciprocal link.
         let reopened =
@@ -2518,7 +2606,7 @@ fn export_docx(
             .translation_units()
             .flat_map(|p| &p.source.docx_local_note_anchors)
             .count();
-        if verified != book.note_references.len() * 2 {
+        if verified != in_flow_count * 2 {
             return Err(unverified_word_note_links());
         }
     }
