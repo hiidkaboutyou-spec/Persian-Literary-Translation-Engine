@@ -132,6 +132,17 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
     let mut supplemental = None;
     let mut note_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
     let mut title_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
+    let mut authored_title_budget = 64 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
+    let opf_xml = read_epub_package_xml(path).ok();
+    let authored = opf_xml
+        .as_deref()
+        .and_then(|xml| extract_element_text(xml, "dc:identifier"))
+        .is_some_and(|id| {
+            id.strip_prefix("urn:literary-engine:book-prose-v1:b-")
+                .is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        });
     let repeated_hrefs = book.spine.iter().filter_map(|s| s.href.as_deref()).fold(
         std::collections::BTreeMap::new(),
         |mut counts, href| {
@@ -165,6 +176,39 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         } else {
             Default::default()
         };
+        // A newly authored prose EPUB explicitly marks its hidden title.
+        // Leave older imports and their stable editor addresses unchanged.
+        let skip_authored_title = match source_blocks.as_slice() {
+            [first, second, ..]
+                if authored
+                    && book.spine.len() <= 64
+                    && repeated_hrefs.get(section.href.as_str()) == Some(&1)
+                    && first.kind == BookForgeBlockKind::Paragraph
+                    && first.inline_marks.is_empty()
+                    && second.kind == BookForgeBlockKind::Heading(1) =>
+            {
+                let text = bookforge_block_text(first);
+                let heading = bookforge_block_text(second);
+                if !text.is_empty()
+                    && crate::visible_epub_publication_text(&heading, &heading)
+                        .is_some_and(|value| value == text)
+                {
+                    read_bounded_note_resource(
+                        path,
+                        &section.href,
+                        &mut supplemental,
+                        &mut authored_title_budget,
+                    )
+                    .and_then(|xml| {
+                        crate::epub_note_pairs::authored_prose_head_title(&xml, first, second)
+                    })
+                    .is_some()
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
         let shadow_title = match source_blocks.as_slice() {
             [first, second, ..]
                 if repeated_hrefs.get(section.href.as_str()) == Some(&1)
@@ -196,6 +240,13 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
         };
         let mut section_blocks = Vec::new();
         for block_id in &section.block_ids {
+            if skip_authored_title
+                && source_blocks
+                    .first()
+                    .is_some_and(|first| first.id == *block_id)
+            {
+                continue;
+            }
             let Some(block) = block_by_id.get(block_id.0.as_str()) else {
                 continue;
             };
@@ -324,18 +375,20 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
     metadata.insert("spine_count".into(), book.spine.len().to_string());
     metadata.insert("section_count".into(), book.sections.len().to_string());
     metadata.insert("block_count".into(), book.blocks.len().to_string());
-    if let Ok(opf_xml) = read_epub_package_xml(path) {
+    if let Some(opf_xml) = opf_xml {
         merge_package_metadata(&mut metadata, &opf_xml);
         // The pinned BookForge reader keeps only the first XML text event in
         // a metadata value. Only our authored profile recomposes the complete
         // title and author across escaped XML entities. Existing source
         // packages keep their historical title, author and source identity.
-        if metadata.get("epub_identifier").is_some_and(|id| {
-            id.strip_prefix("urn:literary-engine:book:b-")
-                .is_some_and(|rest| {
-                    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
-        }) {
+        if authored
+            || metadata.get("epub_identifier").is_some_and(|id| {
+                id.strip_prefix("urn:literary-engine:book:b-")
+                    .is_some_and(|rest| {
+                        !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+            })
+        {
             if let Some(value) =
                 extract_element_text(&opf_xml, "dc:title").filter(|value| !value.is_empty())
             {

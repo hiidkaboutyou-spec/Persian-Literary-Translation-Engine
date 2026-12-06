@@ -246,7 +246,7 @@ requires application-level verification.
 
 EPUB remains structurally editable and re-importable. The existing Phase 20 EPUB round-trip path is the canonical foundation. Persian output must use EPUB 3 semantics, `lang="fa"`, `dir="rtl"`, RTL spine progression, preserved links/assets, valid navigation, and deterministic EPUBCheck validation.
 
-A project imported from plain UTF-8 TXT can also author a new reflowable
+A project imported from plain UTF-8 TXT or verified prose Markdown can author a new reflowable
 Persian EPUB 3 from the same saved Book IR as Word and HTML. It includes a
 right-to-left spine, a linked chapter contents, stable target paragraph
 anchors, protected left-to-right text, and saved paragraph and scene breaks.
@@ -254,11 +254,11 @@ Desktop Publication enables only the EPUB editions supported by the selected
 source and translation language. If a previously selected edition is not
 available for the next project, choose another rather than silently exporting
 a different format. Choose EPUB in desktop Publication or use `project export --export-format
-epub`. This is not a layout reconstruction for Markdown, DOCX or PDF, and
+epub`. This is not a general layout reconstruction for Markdown, DOCX or PDF, and
 does not replace the original-package EPUB round trip. Plain TXT URLs are
 rendered as literal text, not newly invented links. The acceptance fixture
 runs EPUBCheck and independently re-imports the saved Persian text.
-For TXT projects only, the separate **EPUB with Vazirmatn font** edition
+For TXT and supported prose Markdown projects, the separate **EPUB with Vazirmatn font** edition
 (`--export-format epub-vazirmatn`) writes `manuscript-vazirmatn.epub`
 without replacing the default file. The edition bundles local, pinned
 Vazirmatn Non-Latin regular and bold WOFF2 faces with the original OFL
@@ -269,6 +269,19 @@ Authored prose uses actual XHTML line breaks within the same stable paragraph.
 A saved Windows-style CRLF, standalone CR, or LF renders as one soft break;
 consecutive breaks remain consecutive. This does not rewrite the saved draft
 or the imported manuscript.
+
+The narrow Markdown profile requires an LF UTF-8 `.md` or `.markdown` file
+with a `---` header, one unquoted `title: …` line and an optional unquoted
+`author: …` line, and closing `---`. Use a blank line between each `# Chapter title`,
+each single-line prose paragraph and each optional `***` between scenes.
+The source is compared to the exact imported headings, scenes and paragraphs
+before exporting. It supports up to 8 MiB of source and 64 chapters, each with
+at most 512 KiB of generated XHTML. Lists, inline Markdown marks, images, links,
+code, HTML, and ambiguous formatting are rejected at the source line without
+writing an EPUB or changing its saved edition. The rule does not change Markdown
+import or Word output. Existing EPUB projects and previous EPUB addresses do not
+acquire this profile when just reopened. Set the edition title and credit in
+Publication, as with TXT.
 
 Manual prose edits to an imported EPUB keep the source inline structure. A
 source-confirmed XHTML line break also becomes a soft break in the local

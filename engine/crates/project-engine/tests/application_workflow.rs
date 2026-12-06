@@ -3037,19 +3037,112 @@ fn authored_txt_epub_contains_saved_farsi_and_structural_breaks_in_chapter_order
 }
 
 #[test]
-fn authored_epub_refuses_markdown_instead_of_silently_flattening_assets() {
-    let (project, _root) = fresh_project("no-lossy-authored-epub");
-    import_manuscript(&project, 1);
+fn authored_prose_markdown_epub_retains_exact_saved_text_and_chapter_scenes() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("synthetic.markdown");
+    let source = b"---\ntitle: The Lantern\nauthor: A. Writer\n---\n\n# First chapter\n\nThe light fell.\n\n***\n\n\"The bell rang.\"\n\n# Second chapter\n\nThe wind returned.\n";
+    std::fs::write(&src, source).unwrap();
+    let root = dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "چراغِ روشن", Some(&src), &mut sink).unwrap();
     run_analysis(&project);
     start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(chapter.paragraphs.len(), 2);
+    let revised = "چراغ روشن می‌مانْد. Ali گفت: «امشب.»";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &chapter.paragraphs[0].paragraph_id,
+            revised,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let revised_title = "ایوانِ خانه و ISBN 978-0-306-40615-7";
+    service
+        .apply_checked_chapter_title(
+            &project,
+            &checked_title(&service, &project, revised_title),
+            &mut sink,
+        )
+        .unwrap();
+    let project = ApplicationService::open_project(&root).unwrap();
+    for format in ["epub", "epub-vazirmatn"] {
+        let record = service
+            .export_project_as(&project, format, &mut sink)
+            .unwrap();
+        let exported = project.layout.export_dir.join(record.relative_path);
+        let before = std::fs::read(&exported).unwrap();
+        let restored = document_engine::ingest_file(&exported).unwrap();
+        assert_eq!(restored.book.title, "چراغِ روشن");
+        assert_eq!(restored.book.author.as_deref(), Some("A. Writer"));
+        assert_eq!(restored.chapters.len(), 2);
+        assert_eq!(
+            document_engine::visible_epub_publication_text(
+                &restored.chapters[0].title,
+                &restored.chapters[0].title
+            )
+            .unwrap(),
+            revised_title
+        );
+        assert_eq!(restored.chapters[0].scenes.len(), 2);
+        assert_eq!(restored.chapters[1].scenes.len(), 1);
+        assert!(restored.translation_units().any(|p| {
+            document_engine::visible_epub_publication_text(&p.original_text, &p.original_text)
+                .unwrap()
+                == revised
+        }));
+        let repeated = service
+            .export_project_as(&project, format, &mut sink)
+            .unwrap();
+        let repeated_path = project.layout.export_dir.join(repeated.relative_path);
+        assert_ne!(repeated_path, exported);
+        assert_eq!(std::fs::read(repeated_path).unwrap(), before);
+        assert_eq!(std::fs::read(exported).unwrap(), before);
+    }
+    assert_eq!(std::fs::read(src).unwrap(), source);
+}
+
+#[test]
+fn authored_epub_refuses_markdown_instead_of_silently_flattening_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("synthetic.md");
+    let source = b"---\ntitle: The Lantern\n---\n\n# First chapter\n\nThe light fell.\n\n![Fixture](synthetic-local.png)\n";
+    std::fs::write(&src, source).unwrap();
     let mut sink = silent_sink();
-    let error = ApplicationService
-        .export_project_as(&project, "epub", &mut sink)
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("plain TXT source for authored Persian prose"));
+    let project = ApplicationService::create_project(
+        dir.path().join("project"),
+        "Synthetic book",
+        Some(&src),
+        &mut sink,
+    )
+    .unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let manifest = std::fs::read(project.layout.root.join("project.json")).unwrap();
+    for format in ["epub", "epub-vazirmatn"] {
+        let error = ApplicationService
+            .export_project_as(&project, format, &mut sink)
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("Markdown prose line 9"), "{message}");
+        assert!(message.contains("not flattened"), "{message}");
+    }
     assert!(!project.layout.export_dir.join("manuscript.epub").exists());
+    assert!(!project
+        .layout
+        .export_dir
+        .join("manuscript-vazirmatn.epub")
+        .exists());
+    assert_eq!(
+        std::fs::read(project.layout.root.join("project.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(std::fs::read(src).unwrap(), source);
     assert!(ApplicationService
         .snapshot(&project)
         .unwrap()

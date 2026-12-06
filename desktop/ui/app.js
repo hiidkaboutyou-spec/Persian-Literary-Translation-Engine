@@ -120,15 +120,18 @@ function setProjectEnabled(enabled) {
 function exportFormatAvailability(snapshot) {
   const format = snapshot?.source?.format?.toLowerCase();
   const target = snapshot?.translation?.target_language ?? snapshot?.target_language ?? "";
-  const authorsPersianEpub = format === "txt" && target.split("-")[0].toLowerCase() === "fa";
+  const proseMarkdown = format === "md" || format === "markdown";
+  const authorsPersianEpub = (format === "txt" || proseMarkdown) && target.split("-")[0].toLowerCase() === "fa";
   const preservesEpub = format === "epub";
   const options = new Set(["docx", "word-contents"]);
   if (preservesEpub || authorsPersianEpub) options.add("epub");
   if (authorsPersianEpub) options.add("epub-vazirmatn");
-  let hint = "EPUB requires an EPUB source or a plain TXT source translated into Persian.";
+  let hint = "EPUB requires an EPUB source or a TXT or supported prose Markdown source translated into Persian.";
   if (!format) hint = "Import a source to see its EPUB options.";
-  if (preservesEpub) hint = "Use plain EPUB to preserve the imported ebook. The embedded-font edition is only for plain TXT.";
-  if (authorsPersianEpub) hint = "Choose plain EPUB for reader fonts, or the Vazirmatn edition to include that font.";
+  if (preservesEpub) hint = "Use plain EPUB to preserve the imported ebook. The embedded-font edition is for authored TXT or prose Markdown books.";
+  if (authorsPersianEpub) hint = proseMarkdown
+    ? "Markdown export verifies title, chapters and plain prose first. Links, images and other markup are not flattened."
+    : "Choose plain EPUB for reader fonts, or the Vazirmatn edition to include that font.";
   return { options, hint };
 }
 

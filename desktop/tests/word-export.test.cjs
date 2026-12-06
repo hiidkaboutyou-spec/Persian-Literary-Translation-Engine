@@ -84,13 +84,25 @@ test("embedded-font EPUB is opt-in and reports its separate export file", async 
     if (command === "open_project") return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
     return { format: "epub", relative_path: "manuscript-vazirmatn.epub" };
   });
-  assert.match(markup, /<option [^>]*value="epub"[^>]*>[^<]+<\/option>\s*<option [^>]*value="epub-vazirmatn"[^>]*>[^<]+plain TXT source only/);
+  assert.match(markup, /<option [^>]*value="epub"[^>]*>[^<]+<\/option>\s*<option [^>]*value="epub-vazirmatn"[^>]*>[^<]+TXT or prose Markdown/);
   vm.runInContext('state.snapshot = { source: { format: "txt" }, translation: { target_language: "fa-IR" } };', ctx);
   element("export-format").value = "epub-vazirmatn";
   await element("export-project").events.click();
   assert.deepEqual(calls[0], ["export_project", { projectRoot: "/project/book", format: "epub-vazirmatn" }]);
   assert.equal(element("export-result").textContent, "manuscript-vazirmatn.epub");
   assert.match(element("notice").textContent, /Vazirmatn/);
+});
+
+test("authored Markdown EPUB is offered for Persian with an explicit verification warning", () => {
+  const { ctx } = harness();
+  for (const format of ["md", "markdown"]) {
+    const snapshot = (target_language) => JSON.stringify({source:{format}, translation:{target_language}});
+    const enabled = vm.runInContext(`exportFormatAvailability(${snapshot("fa-IR")})`, ctx);
+    assert.deepEqual([...enabled.options], ["docx", "word-contents", "epub", "epub-vazirmatn"]);
+    assert.match(enabled.hint, /not flattened/);
+    const unavailable = vm.runInContext(`exportFormatAvailability(${snapshot("en")})`, ctx);
+    assert.deepEqual([...unavailable.options], ["docx", "word-contents"]);
+  }
 });
 
 test("repeat export shows the new filename and confirms earlier files were kept", async () => {
@@ -160,7 +172,8 @@ test("source and saved translation constrain the offered EPUB editions", () => {
   assert.deepEqual(set("txt", "en"), [true, true]);
   assert.deepEqual(set("epub", "en"), [false, true]);
   assert.match(element("export-format-hint").textContent, /preserve the imported ebook/i);
-  for (const format of ["docx", "md", "pdf"]) assert.deepEqual(set(format, "fa"), [true, true]);
+  assert.deepEqual(set("md", "fa"), [false, false]);
+  for (const format of ["docx", "pdf"]) assert.deepEqual(set(format, "fa"), [true, true]);
 });
 
 test("incompatible selection after changing sources never dispatches a substitute export", async () => {

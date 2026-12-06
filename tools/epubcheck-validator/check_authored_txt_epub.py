@@ -49,13 +49,16 @@ def verify_fonts(z, package, embedded):
                 "default layout no longer uses reader fonts")
 
 
-def exercise(binary, tmp, embedded=False):
+def exercise(binary, tmp, embedded=False, markdown=False):
     def cli(*args):
         return subprocess.run([str(binary), "project", *map(str, args)], check=True,
                               text=True, capture_output=True).stdout
 
-    src = tmp / "novel.txt"
-    src.write_text(SOURCE, encoding="utf-8")
+    src = tmp / ("novel.md" if markdown else "novel.txt")
+    source = ("---\ntitle: The Lantern\nauthor: A. Writer\n---\n\n# First light\n\n"
+              "The wind came down the ravine.\n\n# Beyond the hills\n\n"
+              "The lamp stayed lit by the wall.\n" if markdown else SOURCE)
+    src.write_text(source, encoding="utf-8")
     project = tmp / "project"
     cli("create", project, "--name", TITLE)
     cli("import", project, src)
@@ -87,7 +90,11 @@ def exercise(binary, tmp, embedded=False):
         cli("export", project, "--export-format", export_format)
     authored = project / "exports" / ("manuscript-vazirmatn.epub" if embedded else "manuscript.epub")
     data = authored.read_bytes()
+    known = set((project / "exports").glob("*.epub"))
     cli("export", project, "--export-format", export_format)
+    new = set((project / "exports").glob("*.epub")) - known
+    require(len(new) == 1 and next(iter(new)).read_bytes() == data,
+            "a newly generated edition does not match the saved edition")
     require(plain.read_bytes() == plain_data, "the font edition replaced the default EPUB")
     require(authored.read_bytes() == data, "authored EPUB regeneration changed unchanged content")
     assert_valid(authored)
@@ -107,6 +114,8 @@ def exercise(binary, tmp, embedded=False):
                                 "the font option edited the chapter document")
         require(package.findtext(f".//{DC}title") == TITLE, "escaped authoring title changed")
         require(package.findtext(f".//{DC}language") == "fa", "missing Persian OPF language")
+        if markdown:
+            require(package.findtext(f".//{DC}creator") == "A. Writer", "lost imported Markdown credit")
         spine = package.find(f"{OPF}spine")
         require(spine is not None and spine.get("page-progression-direction") == "rtl",
                 "missing RTL spine")
@@ -123,6 +132,10 @@ def exercise(binary, tmp, embedded=False):
             chapter = ET.fromstring(z.read(f"EPUB/{href}"))
             require(chapter.get("dir") == "rtl" and chapter.get("lang") == "fa"
                     and chapter.get(f"{XML}lang") == "fa", "missing Persian chapter root")
+            if markdown:
+                document_title = chapter.find(f"{XHTML}head/{XHTML}title")
+                require(document_title.get("data-literary-engine-title") == "markdown-prose-v1",
+                        "authoring profile no longer distinguishes the hidden title on reimport")
             heading = chapter.find(f".//{XHTML}h1")
             require(heading.get("id") == fragment
                     and "".join(link.itertext()) == "".join(heading.itertext()),
@@ -170,9 +183,9 @@ def exercise(binary, tmp, embedded=False):
                 before = ET.canonicalize(before)
                 after = ET.canonicalize(after)
             require(before == after, f"source-aware re-export changed {name}")
-    require(src.read_text(encoding="utf-8") == SOURCE and authored.read_bytes() == data,
+    require(src.read_text(encoding="utf-8") == source and authored.read_bytes() == data,
             "an imported source was modified")
-    print(f"Authored TXT EPUB ({export_format}): exact saved chapters, valid RTL TOC, stable IDs and re-import/re-export.")
+    print(f"Authored {src.suffix} ({export_format}): exact saved chapters, valid RTL TOC, stable IDs and re-import/re-export.")
     print("Synthetic EPUB SHA-256:", hashlib.sha256(data).hexdigest())
 
 
@@ -258,6 +271,10 @@ def main():
             tmp = base / name
             tmp.mkdir()
             exercise(args.literary_engine.resolve(strict=True), tmp, embedded)
+        for name, embedded in (("md-reader", False), ("md-embedded", True)):
+            tmp = base / name
+            tmp.mkdir()
+            exercise(args.literary_engine.resolve(strict=True), tmp, embedded, markdown=True)
         verify_soft_line_endings(args.literary_engine.resolve(strict=True), base)
 
 

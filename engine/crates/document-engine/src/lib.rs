@@ -17,6 +17,7 @@ mod epub_nav_labels;
 #[cfg(feature = "bookforge-epub")]
 mod epub_note_pairs;
 pub mod export;
+mod markdown_publication;
 pub mod models;
 pub mod parser;
 pub mod pdf;
@@ -27,7 +28,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use book_epub::{render_persian_book_epub, render_persian_book_epub_with_font};
+pub use book_epub::{
+    render_persian_book_epub, render_persian_book_epub_with_font,
+    render_persian_prose_markdown_epub,
+};
 pub use book_html::{
     render_persian_book_html, render_persian_book_html_with_chapter_layout,
     render_persian_book_html_with_options, render_persian_book_html_with_print_profile,
@@ -64,6 +68,7 @@ pub use export::{
     export_book_ir_persian_docx_with_verified_assets,
     export_book_ir_persian_docx_with_verified_notes, export_persian_docx,
 };
+pub use markdown_publication::verify_markdown_prose_for_epub;
 pub use models::{
     Book, Chapter, DocumentFormat, ImportanceMetadata, Manuscript, Paragraph, Scene, SourceLocation,
 };
