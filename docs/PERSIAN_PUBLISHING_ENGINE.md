@@ -178,8 +178,10 @@ package and its note links.
 Re-import has been exercised after a LibreOffice save; neither this nor the
 OOXML structural tests substitute for native Microsoft Word verification.
 This does not add general Word note import or native endnote export. When a
-generated Word copy is reopened after editing, a verified single-section,
-continuous decimal endnote story is recovered into a visible endnotes chapter.
+generated Word copy is reopened after editing, a verified single-section
+endnote story with continuous explicit decimal or Roman numbering is recovered
+into a visible endnotes chapter. The section and document settings must
+agree; the importer never infers an omitted numbering style.
 Its original number is also recovered at the citation, independently of any
 footnotes. More complex or unverified endnote stories in that profile stop the
 import rather than silently dropping note text. Regenerated Word keeps the

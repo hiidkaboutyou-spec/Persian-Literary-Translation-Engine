@@ -295,12 +295,65 @@ fn child_only<'a>(nodes: &'a [Node], parent: &Node, name: &str) -> Option<&'a No
     matching.next().is_none().then_some(node)
 }
 
-fn decimal_properties(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutomaticFormat {
+    Decimal,
+    LowerRoman,
+    UpperRoman,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AutomaticSequence {
+    format: AutomaticFormat,
+    start: u32,
+}
+
+impl AutomaticSequence {
+    fn label(self, ordinal: usize) -> Option<String> {
+        let n = self.start.checked_add(u32::try_from(ordinal).ok()?)?;
+        if self.format == AutomaticFormat::Decimal {
+            return (1..=9999).contains(&n).then(|| n.to_string());
+        }
+        // Classic subtractive Roman notation only, no vendor-specific
+        // overline or extended thousands representations.
+        if !(1..=3999).contains(&n) {
+            return None;
+        }
+        let mut rest = n;
+        let mut roman = String::new();
+        for (value, token) in [
+            (1000, "M"),
+            (900, "CM"),
+            (500, "D"),
+            (400, "CD"),
+            (100, "C"),
+            (90, "XC"),
+            (50, "L"),
+            (40, "XL"),
+            (10, "X"),
+            (9, "IX"),
+            (5, "V"),
+            (4, "IV"),
+            (1, "I"),
+        ] {
+            while rest >= value {
+                roman.push_str(token);
+                rest -= value;
+            }
+        }
+        if self.format == AutomaticFormat::LowerRoman {
+            roman.make_ascii_lowercase();
+        }
+        Some(roman)
+    }
+}
+
+fn automatic_properties(
     nodes: &[Node],
     parent: &Node,
     document_wide: bool,
     story: Story,
-) -> Option<u32> {
+) -> Option<AutomaticSequence> {
     let StoryNames {
         item, properties, ..
     } = story.names();
@@ -309,7 +362,7 @@ fn decimal_properties(
         return None;
     }
     let mut start = None;
-    let mut decimal = false;
+    let mut format = None;
     let mut restart = false;
     let mut document_end = false;
     let mut specials = BTreeSet::new();
@@ -319,7 +372,14 @@ fn decimal_properties(
             return None;
         }
         match c.name.as_str() {
-            "numFmt" if !decimal && attr(c, "val") == Some("decimal") => decimal = true,
+            "numFmt" if format.is_none() => {
+                format = Some(match attr(c, "val")? {
+                    "decimal" => AutomaticFormat::Decimal,
+                    "lowerRoman" if story == Story::Endnote => AutomaticFormat::LowerRoman,
+                    "upperRoman" if story == Story::Endnote => AutomaticFormat::UpperRoman,
+                    _ => return None,
+                });
+            }
             "numStart" if start.is_none() => start = Some(automatic_label(attr(c, "val")?)?),
             "numRestart" if !restart && attr(c, "val") == Some("continuous") => restart = true,
             "pos"
@@ -336,12 +396,20 @@ fn decimal_properties(
             _ => return None,
         }
     }
-    // WordprocessingML decimal starts at 1 when numStart is omitted.
-    // LibreOffice omits that explicit default when saving a Word copy.
-    decimal.then_some(start.unwrap_or(1))
+    // The start defaults to 1; still require an explicit format because
+    // implementation defaults can differ for native Word endnotes.
+    Some(AutomaticSequence {
+        format: format?,
+        start: start.unwrap_or(1),
+    })
 }
 
-fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str, story: Story) -> Option<u32> {
+fn automatic_sequence(
+    nodes: &[Node],
+    body: &Node,
+    settings_xml: &str,
+    story: Story,
+) -> Option<AutomaticSequence> {
     // Default continuous is equivalent only for this single-section profile.
     if nodes.iter().filter(|n| n.name == "sectPr").count() != 1 {
         return None;
@@ -362,9 +430,9 @@ fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str, story: Story
     {
         return None;
     }
-    let local = decimal_properties(nodes, section, false, story)?;
+    let local = automatic_properties(nodes, section, false, story)?;
     let settings = parse_xml(settings_xml, WORD, MAX_PART)?;
-    let global = decimal_properties(&settings, root(&settings, "settings")?, true, story)?;
+    let global = automatic_properties(&settings, root(&settings, "settings")?, true, story)?;
     (local == global).then_some(local)
 }
 
@@ -628,7 +696,7 @@ fn map_story_xml(
     }
     let refs = || nodes.iter().filter(|n| n.name == source_ref);
     let start = match attr(refs().next()?, "customMarkFollows") {
-        None => Some(automatic_start(&nodes, &nodes[*body], settings?, story)?),
+        None => Some(automatic_sequence(&nodes, &nodes[*body], settings?, story)?),
         Some("1") if story == Story::Footnote => None,
         _ => return None,
     };
@@ -654,11 +722,10 @@ fn map_story_xml(
             let [reference] = children.as_slice() else {
                 return None;
             };
-            let label = start.checked_add(u32::try_from(ordinal).ok()?)?.to_string();
+            let label = start.label(ordinal)?;
             if !std::ptr::eq(n, *reference) || !n.empty_element || n.attrs.len() != 1 {
                 return None;
             }
-            self::automatic_label(&label)?;
             (None, Some((n.end, label)))
         } else {
             let [reference, label] = children.as_slice() else {
@@ -822,6 +889,46 @@ mod tests {
         assert!(end.source.docx_endnote && !end.source.docx_footnote);
         assert_eq!(end.source.block_id.as_deref(), Some("word-endnote-7"));
         assert_eq!(end.original_text, "98. یادداشتِ پایان کتاب");
+        for (format, label) in [("lowerRoman", "xcviii"), ("upperRoman", "XCVIII")] {
+            let roman = props.replace("decimal", format);
+            write(
+                &inner.replace(props, &roman),
+                &story,
+                &settings.replace(props, &roman),
+                &rels,
+            );
+            let reopened = crate::ingest_file(&file).unwrap();
+            let paragraphs = reopened.translation_units().collect::<Vec<_>>();
+            assert_eq!(paragraphs[0].original_text, format!("واژه {label}7."));
+            assert_eq!(
+                paragraphs.last().unwrap().original_text,
+                format!("{label}. یادداشتِ پایان کتاب")
+            );
+            assert_eq!(
+                paragraphs.iter().filter(|x| x.source.docx_footnote).count(),
+                2
+            );
+        }
+        let roman = props.replace("decimal", "lowerRoman");
+        let misplaced = props.replace("decimal", "upperRoman");
+        let too_large = roman.replace("98", "4000");
+        for (local, global) in [
+            (roman.clone(), misplaced),
+            (roman.clone(), props.to_owned()),
+            (too_large.clone(), too_large),
+            (
+                roman.replace(r#"<w:numFmt w:val="lowerRoman"/>"#, ""),
+                roman,
+            ),
+        ] {
+            write(
+                &inner.replace(props, &local),
+                &story,
+                &settings.replace(props, &global),
+                &rels,
+            );
+            assert!(crate::ingest_file(&file).is_err());
+        }
         for (document, endnotes, conf, relationships) in [
             (
                 inner.replace("docEnd", "sectEnd"),
@@ -1033,6 +1140,28 @@ mod tests {
             assert!(crate::load_docx_file(&file).is_err(), "{name}");
         }
     }
+    #[test]
+    fn bounded_roman_endnote_labels_cover_subtraction_and_overflow() {
+        let lower = AutomaticSequence {
+            start: 4,
+            format: AutomaticFormat::LowerRoman,
+        };
+        assert_eq!(lower.label(0).as_deref(), Some("iv"));
+        assert_eq!(lower.label(5).as_deref(), Some("ix"));
+        let upper = AutomaticSequence {
+            start: 3999,
+            format: AutomaticFormat::UpperRoman,
+        };
+        assert_eq!(upper.label(0).as_deref(), Some("MMMCMXCIX"));
+        assert_eq!(upper.label(1), None);
+        let decimal = AutomaticSequence {
+            start: 9999,
+            format: AutomaticFormat::Decimal,
+        };
+        assert_eq!(decimal.label(0).as_deref(), Some("9999"));
+        assert_eq!(decimal.label(1), None);
+    }
+
     #[test]
     fn automatic_note_labels_require_one_consistent_continuous_decimal_scope() {
         let props = r#"<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="98"/><w:numRestart w:val="continuous"/></w:footnotePr>"#;
