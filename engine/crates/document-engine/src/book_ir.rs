@@ -433,6 +433,33 @@ pub enum BookIrError {
     PrintBookRequiresTitleAndOpeningChapter,
 }
 
+/// One auto-direction isolate already resolves on its own. For a fragmented
+/// paragraph, admit only ASCII Latin prose and a fixed set of neutral
+/// typography; other scripts, explicit RTL, and bidi controls stay as authored.
+pub(crate) fn bounded_latin_prose_group(runs: &[InlineRun]) -> bool {
+    if runs.len() < 2 {
+        return false;
+    }
+    let mut has_prose = false;
+    for run in runs {
+        if run.direction == TextDirection::Rtl {
+            return false;
+        }
+        for ch in run.text.chars() {
+            if ch.is_ascii_alphabetic() && matches!(run.protection, RunProtection::Editable) {
+                has_prose = true;
+            }
+            if !(ch.is_ascii_graphic()
+                || matches!(ch, ' ' | '\n' | '\t' | '\u{a0}' | '\u{2010}'..='\u{2015}'
+                    | '\u{2018}'..='\u{201f}' | '\u{2026}'))
+            {
+                return false;
+            }
+        }
+    }
+    has_prose
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

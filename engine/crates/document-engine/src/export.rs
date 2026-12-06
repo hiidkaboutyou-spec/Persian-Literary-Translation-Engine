@@ -850,8 +850,18 @@ fn navigation_paragraph_xml(
     navigation: Option<&DocxNavigation<'_>>,
     marks: WordMarks<'_>,
 ) -> String {
+    // Keep the Normal style (including its justification) and only
+    // change the direction of unambiguous split Latin paragraphs.
+    let latin_prose = style == "Normal"
+        && navigation.is_some()
+        && crate::book_ir::bounded_latin_prose_group(runs);
+    let direction = if latin_prose {
+        r#"<w:bidi w:val="0"/>"#
+    } else {
+        "<w:bidi/>"
+    };
     let mut xml = format!(
-        "<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:bidi/></w:pPr>",
+        r#"<w:p><w:pPr><w:pStyle w:val="{}"/>{direction}</w:pPr>"#,
         escape_xml(style)
     );
     if let Some(mark) = bookmark {
@@ -874,6 +884,7 @@ fn navigation_paragraph_xml(
             &mut previous_cr,
             marks,
             offset,
+            latin_prose,
         ));
         offset += run.text.len();
         if relationship.is_some() {
@@ -888,7 +899,7 @@ fn navigation_paragraph_xml(
 }
 
 fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -> String {
-    directional_run_xml_with_marks(run, as_link, previous_cr, WordMarks::default(), 0)
+    directional_run_xml_with_marks(run, as_link, previous_cr, WordMarks::default(), 0, false)
 }
 
 fn directional_run_xml_with_marks(
@@ -897,8 +908,10 @@ fn directional_run_xml_with_marks(
     previous_cr: &mut bool,
     marks: WordMarks<'_>,
     mut offset: usize,
+    latin_prose: bool,
 ) -> String {
-    let ltr = run.direction == TextDirection::Ltr
+    let ltr = latin_prose
+        || run.direction == TextDirection::Ltr
         || matches!(&run.protection, RunProtection::Protected(_));
     let language = run
         .lang
@@ -1088,6 +1101,56 @@ mod tests {
         assert!(loaded.text.contains("فصل ۱"));
         assert!(loaded.text.contains("این پاراگراف دوم است"));
         assert!(loaded.text.contains("پایان داستان"));
+    }
+
+    #[test]
+    fn canonical_word_changes_direction_for_verified_latin_prose_only() {
+        let path = temp_docx();
+        let mut book = BookIr::new("latin-layout", "کتاب");
+        let auto = |text| {
+            let mut r = InlineRun::persian(text);
+            r.direction = TextDirection::Auto;
+            r
+        };
+        let link = InlineRun::protected_ltr("https://e.invalid/a", crate::ProtectedKind::Url);
+        for (id, lead) in [
+            ("latin", auto("First ")),
+            ("persian", auto("آغازِ می‌رود ")),
+            ("explicit-rtl", InlineRun::persian("First ")),
+        ] {
+            book.blocks
+                .push(BookBlock::Paragraph(crate::ParagraphBlock {
+                    id: id.into(),
+                    runs: vec![lead, link.clone(), auto(" Last.")],
+                    quote: false,
+                }));
+        }
+        export_book_ir_persian_docx(&path, &book).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut document = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        drop(archive);
+        let tag = r#"<w:p><w:pPr><w:pStyle w:val="Normal"/><w:bidi w:val="0"/></w:pPr>"#;
+        assert_eq!(document.matches(tag).count(), 1);
+        let en = document
+            .split_once(tag)
+            .unwrap()
+            .1
+            .split("</w:p>")
+            .next()
+            .unwrap();
+        assert_eq!(en.matches(r#"<w:rtl w:val="0"/>"#).count(), 3);
+        assert!(en.contains("<w:hyperlink r:id=") && !en.contains("<w:rtl/>"));
+        assert!(document.contains("می‌رود"));
+        let reopened = crate::ingest_file(&path).unwrap();
+        assert!(reopened
+            .translation_units()
+            .any(|p| p.original_text == "First https://e.invalid/a Last."));
+        fs::remove_file(path).ok();
     }
 
     #[test]
