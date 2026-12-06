@@ -154,6 +154,36 @@ fn print_options_preview_persisted_edits_without_changing_project_state() {
             baseline.split_once("</head>").unwrap().1
         );
     }
+    let b5 = [
+        "--print-profile",
+        "large-reading",
+        "--chapter-layout",
+        "print-book",
+    ];
+    let ordinary = as_html(preview(&root, &b5));
+    let tighter = [b5.as_slice(), &["--print-text", "tighter-b5"]].concat();
+    let tighter = as_html(preview(&root, &tighter));
+    assert_eq!(
+        tighter.replacen("\n@media print { body { line-height: 1.76; } }\n", "", 1),
+        ordinary
+    );
+    let invalid_path = fixture.path().join("invalid-spacing.html");
+    for mut args in [
+        vec!["--print-text", "tighter-b5"],
+        vec![
+            "--print-profile",
+            "compact-paperback",
+            "--print-text",
+            "tighter-b5",
+        ],
+    ] {
+        args.extend(["--output", invalid_path.to_str().unwrap()]);
+        let wrong = preview(&root, &args);
+        assert!(!wrong.status.success() && wrong.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&wrong.stderr)
+            .contains("requires --print-profile large-reading"));
+        assert!(!invalid_path.exists());
+    }
     let destination = fixture.path().join("private book.HTML");
     let file_options = [
         "--output",

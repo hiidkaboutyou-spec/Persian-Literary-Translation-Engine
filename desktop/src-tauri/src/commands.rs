@@ -174,6 +174,7 @@ pub enum LocalPreviewPrintText {
     #[default]
     ProfileDefault,
     Larger,
+    TighterB5,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -243,7 +244,15 @@ fn local_book_preview_options(
     let print_text = match appearance.text_size {
         LocalPreviewPrintText::ProfileDefault => BookPrintText::ProfileDefault,
         LocalPreviewPrintText::Larger => BookPrintText::Larger,
+        LocalPreviewPrintText::TighterB5 => BookPrintText::TighterB5,
     };
+    if print_text == BookPrintText::TighterB5
+        && print_profile != Some(BookPrintProfile::LargeReading)
+    {
+        return Err(ApplicationError::ExportUnavailable(
+            "Choose ISO B5 before using tighter print line spacing.".into(),
+        ));
+    }
     if print_text != BookPrintText::ProfileDefault && print_profile.is_none() {
         return Err(ApplicationError::ExportUnavailable(
             "Choose A5 or ISO B5 before using larger print text.".into(),
@@ -1009,6 +1018,30 @@ mod tests {
             }),
         )
         .is_err());
+    }
+
+    #[test]
+    fn desktop_tighter_print_lines_require_b5() {
+        let appearance: LocalPrintAppearance =
+            serde_json::from_str(r#"{"textSize":"tighter-b5"}"#).unwrap();
+        assert_eq!(
+            local_book_preview_options(
+                LocalPreviewProfile::LargeReading,
+                None,
+                None,
+                None,
+                Some(appearance)
+            )
+            .unwrap()
+            .print_text,
+            BookPrintText::TighterB5
+        );
+        for paper in [
+            LocalPreviewProfile::BrowserDefault,
+            LocalPreviewProfile::CompactPaperback,
+        ] {
+            assert!(local_book_preview_options(paper, None, None, None, Some(appearance)).is_err());
+        }
     }
 
     #[test]

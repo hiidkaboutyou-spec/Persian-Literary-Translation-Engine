@@ -81,7 +81,7 @@ fn project_help() -> &'static str {
        resume <dir> [--style-profile literary|adult-intimacy] [--confirm-adult-characters]  resume an existing translation run\n\
        progress <dir>                                   current translation progress\n\
        export <dir> [--export-format docx|epub|epub-vazirmatn] [--word-contents]\n\
-       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--print-folios centered|outer] [--output <new .html>]\n\
+       preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger|tighter-b5] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--print-folios centered|outer] [--output <new .html>]\n\
        history <dir>                                    bounded project audit history\n\
      \n\
        The project command is a thin adapter over the same ApplicationService\n\
@@ -737,7 +737,7 @@ fn preview_html(
     format: &OutputFormat,
 ) -> Result<()> {
     const USAGE: &str =
-        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--print-folios centered|outer] [--output <new .html>]";
+        "usage: literary-engine project preview-html <dir> [--print-profile compact-paperback|large-reading] [--chapter-layout continuous|print-book] [--font-profile system|vazirmatn] [--paragraph-style spaced|first-line] [--print-text profile-default|larger|tighter-b5] [--print-scene-break as-authored|short-rule] [--print-margins balanced|binding] [--print-folios centered|outer] [--output <new .html>]";
     if !matches!(format, OutputFormat::Text) {
         return Err(USAGE.to_string());
     }
@@ -790,6 +790,7 @@ fn preview_html(
                 print_text = Some(match value.as_str() {
                     "profile-default" => BookPrintText::ProfileDefault,
                     "larger" => BookPrintText::Larger,
+                    "tighter-b5" => BookPrintText::TighterB5,
                     _ => return Err(format!("unknown print text size; {USAGE}")),
                 });
             }
@@ -845,6 +846,11 @@ fn preview_html(
     if print_scene_break != BookPrintSceneBreak::AsAuthored && profile.is_none() {
         return Err(format!(
             "short print scene rule requires --print-profile; {USAGE}"
+        ));
+    }
+    if print_text == BookPrintText::TighterB5 && profile != Some(BookPrintProfile::LargeReading) {
+        return Err(format!(
+            "tighter print spacing requires --print-profile large-reading; {USAGE}"
         ));
     }
     if print_text != BookPrintText::ProfileDefault && profile.is_none() {

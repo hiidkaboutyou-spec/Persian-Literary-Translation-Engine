@@ -198,7 +198,8 @@ function previewHasPaper(profile) {
 function updateBookPreviewControls(enabled) {
   const disabled = !enabled || state.previewSaving || state.publicationMetadataBusy;
   updatePublicationMetadataControls();
-  const hasPaper = previewHasPaper($("preview-print-profile").value);
+  const paper = $("preview-print-profile").value;
+  const hasPaper = previewHasPaper(paper);
   $("save-book-preview").disabled = disabled;
   $("preview-print-profile").disabled = disabled;
   $("preview-font").disabled = disabled;
@@ -208,6 +209,10 @@ function updateBookPreviewControls(enabled) {
   paragraphs.disabled = disabled || !hasPaper;
   const printText = $("preview-print-text");
   printText.disabled = disabled || !hasPaper;
+  $("preview-tighter-b5").disabled = paper !== "large-reading";
+  if (paper !== "large-reading" && printText.value === "tighter-b5") {
+    printText.value = "profile-default";
+  }
   const sceneBreak = $("preview-scene-break");
   sceneBreak.disabled = disabled || !hasPaper;
   const margins = $("preview-print-margins");
@@ -1934,7 +1939,10 @@ $("save-book-preview").addEventListener("click", async () => {
   }
   if (previewHasPaper(profile)) {
     const appearance = {};
-    if ($("preview-print-text").value === "larger") appearance.textSize = "larger";
+    const textSize = $("preview-print-text").value;
+    if (textSize === "larger" || (textSize === "tighter-b5" && profile === "large-reading")) {
+      appearance.textSize = textSize;
+    }
     if ($("preview-scene-break").value === "short-rule") appearance.sceneBreak = "short-rule";
     if ($("preview-print-margins").value === "binding") appearance.margins = "binding";
     if (chapterLayout === "print-book" && $("preview-print-folios").value === "outer") {
