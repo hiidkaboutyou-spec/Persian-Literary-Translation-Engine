@@ -613,3 +613,80 @@ fn print_book_preview_is_opt_in_and_keeps_saved_project_unchanged() {
         );
     }
 }
+
+#[test]
+fn offline_editor_review_proves_structure_and_reports_counts_without_any_write() {
+    use serde_json::json;
+    let d = tempfile::tempdir().unwrap();
+    let source = d.path().join("fixture.epub");
+    std::fs::write(
+        &source,
+        include_bytes!("../../crates/project-engine/tests/fixtures/cycle14-inline-edit.epub"),
+    )
+    .unwrap();
+    let project = d.path().join("project");
+    let p = project.to_str().unwrap();
+    for argv in [
+        vec!["project", "create", p],
+        vec!["project", "import", p, source.to_str().unwrap()],
+        vec!["project", "analyze", p],
+        vec!["project", "translate", p, "--provider", "echo"],
+        vec!["project", "export", p, "--export-format", "epub"],
+    ] {
+        let (ok, text) = run(&argv);
+        assert!(ok, "{argv:?}\n{text}");
+    }
+    let snapshot = d.path().join("snapshot.html");
+    assert!(run(&["project", "editor-html", p, "1", snapshot.to_str().unwrap()]).0);
+    let original = editor_snapshot(&std::fs::read_to_string(&snapshot).unwrap());
+    let entry = &original["paragraphs"][0];
+    let packet = d.path().join("draft.json");
+    let e = packet.to_str().unwrap();
+    let mut data = json!({
+        "version":1,"project_id":original["project_id"],"chapter_index":0,
+        "paragraph_id":entry["paragraph_id"],"basis":entry["basis"],
+        "new_text":"محتوای ساختگی بدون نشان‌های منبع",
+    });
+    let history = std::fs::read(project.join("history/history.json")).unwrap();
+    let manifest = std::fs::read(project.join("project.json")).unwrap();
+    let exported = std::fs::read(project.join("exports/manuscript.epub")).unwrap();
+    let assert_unchanged = || {
+        assert_eq!(
+            std::fs::read(project.join("history/history.json")).unwrap(),
+            history
+        );
+        assert_eq!(
+            std::fs::read(project.join("project.json")).unwrap(),
+            manifest
+        );
+        assert_eq!(
+            std::fs::read(project.join("exports/manuscript.epub")).unwrap(),
+            exported
+        );
+    };
+    std::fs::write(&packet, serde_json::to_vec(&data).unwrap()).unwrap();
+    let (ok, message) = run(&["project", "editor-review", p, e]);
+    assert!(!ok && !message.contains("محتوای ساختگی"));
+    assert_unchanged();
+    let valid = "شیرین به <m2>یادداشت</m2> و <m1>قول قدیمی</m1> فکر می‌کند.";
+    data["new_text"] = json!(valid);
+    std::fs::write(&packet, serde_json::to_vec(&data).unwrap()).unwrap();
+    let (ok, message) = run(&["project", "editor-review", p, e]);
+    assert!(ok, "{message}");
+    assert!(
+        message.contains("Chapter: 1")
+            && message.contains("Chapter-title revisions: 0")
+            && message.contains("Paragraph revisions: 1")
+            && message.contains("Paragraph layout changes: 0")
+            && message.contains("nothing saved")
+    );
+    assert!(!message.contains(valid));
+    assert_unchanged();
+    assert!(run(&["project", "editor-apply", p, e]).0);
+    assert_ne!(
+        std::fs::read(project.join("history/history.json")).unwrap(),
+        history
+    );
+    let (ok, message) = run(&["project", "editor-review", p, e]);
+    assert!(!ok && !message.contains(valid));
+}

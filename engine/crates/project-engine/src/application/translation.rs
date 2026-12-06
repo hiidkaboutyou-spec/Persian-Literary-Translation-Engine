@@ -1884,7 +1884,7 @@ pub(super) fn apply_chapter_title(
     Ok(artifact.title_revisions.len())
 }
 
-pub(super) fn validate_chapter_title(
+fn validate_chapter_title(
     chapter: &ManuscriptChapter,
     artifact: &TranslatedChapter,
     input: &super::service::CheckedChapterTitle,
@@ -1976,6 +1976,24 @@ pub(super) fn apply_manual_translation_edits_with_expected(
     Ok(apply_manual_chapter_edits(layout, chapter_index, None, drafts, sink)?.1)
 }
 
+/// Build the exact in-memory chapter revision plan. Neither this helper nor
+/// its title/prose preparers write files or emit events.
+pub(super) fn rehearse_manual_chapter_edits(
+    chapter: &ManuscriptChapter,
+    artifact: &mut TranslatedChapter,
+    title: Option<&super::service::CheckedChapterTitle>,
+    drafts: &[ManualTranslationDraft<'_>],
+) -> Result<(Option<String>, Vec<TranslationRevision>), ApplicationError> {
+    let title_revision = title
+        .map(|input| prepare_chapter_title(chapter, artifact, input))
+        .transpose()?;
+    let revisions = drafts
+        .iter()
+        .map(|draft| prepare_manual_revision(chapter, artifact, chapter.index, draft))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((title_revision, revisions))
+}
+
 /// Apply a checked title and checked prose to the same in-memory artifact,
 /// then commit once. The caller has already checked the payload pairing and
 /// holds the project lock. Any rejection precedes all writes and events.
@@ -2009,18 +2027,8 @@ pub(super) fn apply_manual_chapter_edits(
 
     validate_editor_save_basis(layout, &manifest, &manuscript, chapter, &artifact)?;
 
-    let title_revision = title
-        .map(|input| prepare_chapter_title(chapter, &mut artifact, input))
-        .transpose()?;
-    let mut revisions = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        revisions.push(prepare_manual_revision(
-            chapter,
-            &mut artifact,
-            chapter_index,
-            draft,
-        )?);
-    }
+    let (title_revision, revisions) =
+        rehearse_manual_chapter_edits(chapter, &mut artifact, title, drafts)?;
     artifact.quality_stale = true;
     write_chapter_artifact(layout, &artifact, &stem)?;
     let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));

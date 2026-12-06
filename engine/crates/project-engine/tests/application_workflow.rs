@@ -5672,6 +5672,10 @@ fn offline_v4_title_and_paragraphs_use_one_checked_revision_without_touching_sou
     let n = service.history(&project).unwrap().len();
     let mut invalid = both.clone();
     invalid["edits"][0]["new_text"] = json!("بدون سطر خالی");
+    std::fs::write(&packet, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(service
+        .prepare_offline_book_edit_file(&project, &packet)
+        .is_err());
     assert!(apply(&invalid, &mut sink).is_err());
     assert_eq!(
         service.get_translated_chapter(&project, 0).unwrap(),

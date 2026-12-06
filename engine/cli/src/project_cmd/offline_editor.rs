@@ -24,6 +24,25 @@ pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Resul
     Ok(())
 }
 
+pub(super) fn review(service: &ApplicationService, args: &[String]) -> Result<()> {
+    let [_, path] = args else {
+        return Err("Usage: project editor-review <dir> <edit.json>".into());
+    };
+    let project = open(service, &project_path(args, true)?)?;
+    let reviewed = service
+        .prepare_offline_book_edit_file(&project, Path::new(path))
+        .map_err(|error| error.to_string())?;
+    println!("Chapter: {}", reviewed.chapter_index() + 1);
+    println!(
+        "Chapter-title revisions: {}",
+        usize::from(reviewed.changes_title())
+    );
+    println!("Paragraph revisions: {}", reviewed.paragraphs());
+    println!("Paragraph layout changes: {}", reviewed.layout_changes());
+    println!("Review passed; nothing saved. Apply the local packet explicitly to save.");
+    Ok(())
+}
+
 pub(super) fn apply(service: &ApplicationService, args: &[String]) -> Result<()> {
     let [_, path] = args else {
         return Err("Usage: project editor-apply <dir> <edit.json>".into());
