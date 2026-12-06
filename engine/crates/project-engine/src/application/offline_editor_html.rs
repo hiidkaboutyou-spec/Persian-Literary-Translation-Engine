@@ -1,5 +1,5 @@
 //! A private standalone chapter editor shared by native and CLI entry points.
-use super::book_editor::OfflineLayoutEditBundle;
+use super::book_editor::{BookEditDraft, OfflineLayoutEditBundle};
 use super::{ApplicationError, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle};
 use std::fs::File;
 use std::io::Read;
@@ -42,6 +42,55 @@ pub(super) enum EditPacket {
     Paragraph(OfflineBookEdit),
     Chapter(OfflineBookEditBundle),
     Layout(OfflineLayoutEditBundle),
+}
+
+impl EditPacket {
+    pub(super) fn target(&self) -> (&str, usize) {
+        match self {
+            Self::Paragraph(edit) => (&edit.project_id, edit.chapter_index),
+            Self::Chapter(bundle) => (&bundle.project_id, bundle.chapter_index),
+            Self::Layout(bundle) => (&bundle.project_id, bundle.chapter_index),
+        }
+    }
+
+    pub(super) fn validated_edits(&self) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
+        match self {
+            Self::Paragraph(edit) => {
+                edit.validate()?;
+                Ok(vec![BookEditDraft {
+                    paragraph_id: &edit.paragraph_id,
+                    basis: &edit.basis,
+                    new_text: &edit.new_text,
+                    publication_split: None,
+                }])
+            }
+            Self::Chapter(bundle) => bundle.validated_edits(),
+            Self::Layout(bundle) => bundle.validated_edits(),
+        }
+    }
+}
+
+/// A selected packet verified against the project before preview. The exact
+/// draft stays in process memory; only the numeric summary leaves this type.
+pub struct PreparedOfflineEditorImport {
+    pub(super) packet: EditPacket,
+    pub(super) paragraphs: usize,
+    pub(super) layout_changes: usize,
+}
+
+impl PreparedOfflineEditorImport {
+    /// Zero-based index in the saved project.
+    pub fn chapter_index(&self) -> usize {
+        self.packet.target().1
+    }
+
+    pub fn paragraphs(&self) -> usize {
+        self.paragraphs
+    }
+
+    pub fn layout_changes(&self) -> usize {
+        self.layout_changes
+    }
 }
 
 #[derive(Debug, serde::Serialize)]

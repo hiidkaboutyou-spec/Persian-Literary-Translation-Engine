@@ -1024,41 +1024,60 @@ impl ApplicationService {
         path: &std::path::Path,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<super::OfflineEditorImport, ApplicationError> {
-        use super::offline_editor_html::{read_edit_packet, EditPacket};
-        let (chapter_index, saved) = match read_edit_packet(path)? {
-            EditPacket::Paragraph(edit) => {
-                edit.validate()?;
-                let bundle = OfflineBookEditBundle {
-                    version: 2,
-                    project_id: edit.project_id,
-                    chapter_index: edit.chapter_index,
-                    edits: vec![super::OfflineParagraphEdit {
-                        paragraph_id: edit.paragraph_id,
-                        basis: edit.basis,
-                        new_text: edit.new_text,
-                    }],
-                };
-                (
-                    bundle.chapter_index,
-                    self.apply_offline_book_edit_bundle(project, &bundle, sink)?,
-                )
-            }
-            EditPacket::Chapter(bundle) => (
-                bundle.chapter_index,
-                self.apply_offline_book_edit_bundle(project, &bundle, sink)?,
-            ),
-            EditPacket::Layout(bundle) => {
-                let draft_edits = bundle.validated_edits()?;
-                let saved = Self::apply_book_drafts(
-                    project,
-                    &bundle.project_id,
-                    bundle.chapter_index,
-                    &draft_edits,
-                    sink,
-                )?;
-                (bundle.chapter_index, saved)
-            }
-        };
+        let packet = super::offline_editor_html::read_edit_packet(path)?;
+        Self::apply_book_packet(project, &packet, sink)
+    }
+
+    /// Check the exact file and current saved bases without writing a
+    /// translation. The project lock is released before returning the
+    /// numeric summary for display or waiting for the editor's decision.
+    pub fn prepare_offline_book_edit_file(
+        &self,
+        project: &Project,
+        path: &Path,
+    ) -> Result<super::PreparedOfflineEditorImport, ApplicationError> {
+        let packet = super::offline_editor_html::read_edit_packet(path)?;
+        let edits = packet.validated_edits()?;
+        let (project_id, chapter_index) = packet.target();
+        let _lock = ProjectLock::acquire(&project.layout, "review-offline-editor-edit")?;
+        let manifest = load_manifest(&project.layout)?;
+        if manifest.project_id != project_id {
+            return Err(ApplicationError::EditConflict);
+        }
+        let (source, chapter) =
+            book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+        Self::verified_book_drafts(&manifest, &source.chapters[chapter_index], &chapter, &edits)?;
+        let paragraphs = edits.len();
+        let layout_changes = edits
+            .iter()
+            .filter(|edit| edit.publication_split.is_some())
+            .count();
+        Ok(super::PreparedOfflineEditorImport {
+            packet,
+            paragraphs,
+            layout_changes,
+        })
+    }
+
+    /// Apply only the draft already reviewed. Do not reopen the file: another
+    /// process may have replaced it while the user was reading the review.
+    pub fn apply_prepared_offline_book_edit(
+        &self,
+        project: &Project,
+        prepared: super::PreparedOfflineEditorImport,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::OfflineEditorImport, ApplicationError> {
+        Self::apply_book_packet(project, &prepared.packet, sink)
+    }
+
+    fn apply_book_packet(
+        project: &Project,
+        packet: &super::offline_editor_html::EditPacket,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<super::OfflineEditorImport, ApplicationError> {
+        let edits = packet.validated_edits()?;
+        let (project_id, chapter_index) = packet.target();
+        let saved = Self::apply_book_drafts(project, project_id, chapter_index, &edits, sink)?;
         Ok(super::OfflineEditorImport {
             chapter_index,
             saved_paragraphs: saved.revisions.len(),
@@ -1132,34 +1151,12 @@ impl ApplicationService {
             }
             let (source, chapter) =
                 book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
-            let eligible = if edits.iter().any(|edit| edit.publication_split.is_some()) {
-                book_editor::split_eligible(&source.chapters[chapter_index], &chapter)
-            } else {
-                Default::default()
-            };
-            let mut drafts = Vec::with_capacity(edits.len());
-            for edit in edits {
-                let paragraph = chapter
-                    .paragraphs
-                    .iter()
-                    .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
-                    .ok_or(ApplicationError::EditConflict)?;
-                if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
-                    return Err(ApplicationError::EditConflict);
-                }
-                if edit.publication_split.is_some_and(|split| {
-                    split == paragraph.publication_split || !eligible.contains(edit.paragraph_id)
-                }) {
-                    return Err(ApplicationError::EditStructureConflict);
-                }
-                drafts.push(translation_ops::ManualTranslationDraft {
-                    paragraph_id: edit.paragraph_id,
-                    new_text: edit.new_text,
-                    publication_split: edit.publication_split,
-                    reviewer: None,
-                    expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
-                });
-            }
+            let drafts = Self::verified_book_drafts(
+                &manifest,
+                &source.chapters[chapter_index],
+                &chapter,
+                edits,
+            )?;
             translation_ops::apply_manual_translation_edits_with_expected(
                 &project.layout,
                 chapter_index,
@@ -1167,6 +1164,43 @@ impl ApplicationService {
                 sink,
             )
         })
+    }
+
+    fn verified_book_drafts<'a>(
+        manifest: &super::models::ProjectFile,
+        source: &document_engine::Chapter,
+        chapter: &'a TranslatedChapter,
+        edits: &'a [BookEditDraft<'a>],
+    ) -> Result<Vec<translation_ops::ManualTranslationDraft<'a>>, ApplicationError> {
+        let eligible = if edits.iter().any(|edit| edit.publication_split.is_some()) {
+            book_editor::split_eligible(source, chapter)
+        } else {
+            Default::default()
+        };
+        let mut drafts = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let paragraph = chapter
+                .paragraphs
+                .iter()
+                .find(|paragraph| paragraph.paragraph_id == edit.paragraph_id)
+                .ok_or(ApplicationError::EditConflict)?;
+            if book_editor::basis(manifest, chapter, paragraph)? != edit.basis {
+                return Err(ApplicationError::EditConflict);
+            }
+            if edit.publication_split.is_some_and(|split| {
+                split == paragraph.publication_split || !eligible.contains(edit.paragraph_id)
+            }) {
+                return Err(ApplicationError::EditStructureConflict);
+            }
+            drafts.push(translation_ops::ManualTranslationDraft {
+                paragraph_id: edit.paragraph_id,
+                new_text: edit.new_text,
+                publication_split: edit.publication_split,
+                reviewer: None,
+                expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
+            });
+        }
+        Ok(drafts)
     }
 
     fn with_manual_edit_lock<T>(

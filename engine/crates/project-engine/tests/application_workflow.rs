@@ -5479,3 +5479,127 @@ fn offline_layout_packets_cannot_split_source_aware_epub_prose() {
     );
     assert_eq!(service.history(&project).unwrap().len(), history);
 }
+
+#[test]
+fn offline_file_review_keeps_the_exact_selected_bytes_and_rechecks_after_user_wait() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.txt");
+    std::fs::write(
+        &source,
+        "The fictional garden opened.\n\nThe imagined birds sang.\n",
+    )
+    .unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Layout", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let initial = service.get_translated_chapter(&project, 0).unwrap();
+    let snapshot = service.offline_book_editor_chapter(&project, 0).unwrap();
+    let history = service.history(&project).unwrap().len();
+    let selected = dir.path().join("selected.json");
+    let draft = "گفت می‌روم.\n\nاو را دید.";
+    let original_packet = json!({
+        "version":3,"project_id":snapshot.project_id,"chapter_index":0,"edits":[
+            {"paragraph_id":snapshot.paragraphs[0].paragraph_id,"basis":snapshot.paragraphs[0].basis,
+                "new_text":draft,"publication_split":true},
+            {"paragraph_id":snapshot.paragraphs[1].paragraph_id,"basis":snapshot.paragraphs[1].basis,
+                "new_text":"پرندهٔ خیالی."},
+        ],
+    });
+    let write = |packet: &serde_json::Value| {
+        std::fs::write(&selected, serde_json::to_vec(packet).unwrap()).unwrap();
+    };
+    write(&original_packet);
+    let canceled = service
+        .prepare_offline_book_edit_file(&project, &selected)
+        .unwrap();
+    assert_eq!(
+        (
+            canceled.chapter_index(),
+            canceled.paragraphs(),
+            canceled.layout_changes()
+        ),
+        (0, 2, 1)
+    );
+    drop(canceled);
+    assert_eq!(service.history(&project).unwrap().len(), history);
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        initial
+    );
+
+    let reviewed = service
+        .prepare_offline_book_edit_file(&project, &selected)
+        .unwrap();
+    let mut substituted = original_packet.clone();
+    substituted["edits"][0]["new_text"] = json!("نسخهٔ دیگری است.\n\nنباید ذخیره شود.");
+    substituted["edits"][1]["new_text"] = json!("نباید جایگزین شود.");
+    write(&substituted);
+    let receipt = service
+        .apply_prepared_offline_book_edit(&project, reviewed, &mut sink)
+        .unwrap();
+    assert_eq!(receipt.saved_paragraphs, 2);
+    let saved = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(saved.paragraphs[0].translated, draft);
+    assert!(saved.paragraphs[0].publication_split);
+    assert_eq!(saved.paragraphs[1].translated, "پرندهٔ خیالی.");
+    assert!(matches!(
+        service.prepare_offline_book_edit_file(&project, &selected),
+        Err(project_engine::application::ApplicationError::EditConflict)
+    ));
+
+    let fresh = service.offline_book_editor_chapter(&project, 0).unwrap();
+    let selected_packet = json!({
+        "version":2,"project_id":fresh.project_id,"chapter_index":0,"edits":[
+            {"paragraph_id":fresh.paragraphs[0].paragraph_id,"basis":fresh.paragraphs[0].basis,
+                "new_text":"تغییر تأییدشدهٔ اول.\n\nتغییر تأییدشدهٔ دوم."},
+            {"paragraph_id":fresh.paragraphs[1].paragraph_id,"basis":fresh.paragraphs[1].basis,
+                "new_text":"ویرایش بعدی"},
+        ],
+    });
+    write(&selected_packet);
+    let reviewed = service
+        .prepare_offline_book_edit_file(&project, &selected)
+        .unwrap();
+    assert_eq!((reviewed.paragraphs(), reviewed.layout_changes()), (2, 0));
+    // Both writes succeed while the reviewed packet exists: no project lock is
+    // held across the editor's decision. A change-and-revert still conflicts.
+    let second = &fresh.paragraphs[1];
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &second.paragraph_id,
+            "در جای دیگر",
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &second.paragraph_id,
+            &second.translated,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let current = service.get_translated_chapter(&project, 0).unwrap();
+    let before = service.history(&project).unwrap().len();
+    assert!(matches!(
+        service.apply_prepared_offline_book_edit(&project, reviewed, &mut sink),
+        Err(project_engine::application::ApplicationError::EditConflict)
+    ));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        current
+    );
+    assert_eq!(service.history(&project).unwrap().len(), before);
+}
