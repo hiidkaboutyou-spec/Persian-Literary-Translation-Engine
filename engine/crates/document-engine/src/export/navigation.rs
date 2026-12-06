@@ -54,6 +54,10 @@ impl<'a> DocxNavigation<'a> {
         Ok(navigation)
     }
 
+    pub fn heading_count(&self) -> usize {
+        self.bookmarks.len()
+    }
+
     pub fn bookmark(&self, block_id: &str) -> Option<&Bookmark> {
         self.bookmarks.get(block_id)
     }
