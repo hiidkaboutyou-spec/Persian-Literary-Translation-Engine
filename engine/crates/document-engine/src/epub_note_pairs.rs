@@ -491,6 +491,57 @@ fn from_dom_path(nodes: &[Node], path: &[usize]) -> Option<usize> {
         .try_fold(0, |parent, &i| nodes.get(parent)?.children.get(i).copied())
 }
 
+/// Bind only the unique flat head title and the following real h1 from
+/// the same XHTML member. The caller also checks exact pinned IR text.
+pub(crate) fn repeated_head_title(xhtml: &str, title: &Block, heading: &Block) -> Option<()> {
+    let nodes = xml_nodes(xhtml)?;
+    let html = nodes.first()?.children.first().copied()?;
+    if nodes[html].name != "html"
+        || nodes
+            .iter()
+            .any(|n| n.name == "a" && n.id.is_some() && n.href.is_none())
+    {
+        return None;
+    }
+    let h = from_dom_path(&nodes, &title.dom_path.0)?;
+    let body_heading = from_dom_path(&nodes, &heading.dom_path.0)?;
+    let head = nodes[h].parent;
+    if nodes[h].name != "title"
+        || !nodes[h].children.is_empty()
+        || nodes[head].name != "head"
+        || nodes[head].parent != html
+        || nodes[h].hidden
+        || nodes[head]
+            .children
+            .iter()
+            .filter(|&&ix| nodes[ix].name == "title")
+            .count()
+            != 1
+        || nodes[body_heading].name != "h1"
+        || nodes[body_heading].hidden
+        || !nodes[body_heading].children.is_empty()
+    {
+        return None;
+    }
+    let mut branch = body_heading;
+    while nodes[branch].parent != html {
+        branch = nodes[branch].parent;
+        if branch == 0 {
+            return None;
+        }
+    }
+    (nodes[branch].name == "body"
+        && ["head", "body"].iter().all(|name| {
+            nodes[html]
+                .children
+                .iter()
+                .filter(|&&ix| nodes[ix].name == *name)
+                .count()
+                == 1
+        }))
+    .then_some(())
+}
+
 fn marks_match(nodes: &[Node], root: usize, ir: &Block) -> Option<Vec<usize>> {
     let mut actual = Vec::new();
     let mut queue = nodes[root]
@@ -745,6 +796,32 @@ mod tests {
             ),
             block("note-body", BlockKind::Footnote, 1, &["Note."], &[]),
         ]
+    }
+
+    #[test]
+    fn duplicate_head_title_requires_real_unique_head_and_visible_body_heading() {
+        let [mut title, mut heading] = blocks();
+        title.dom_path = DomPath(vec![0, 0, 0]);
+        heading.dom_path = DomPath(vec![0, 1, 0]);
+        let xml = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Notes</title></head><body><h1>Notes</h1></body></html>"#;
+        assert!(repeated_head_title(xml, &title, &heading).is_some());
+        for cases in [
+            xml.replace("http://www.w3.org/1999/xhtml", "urn:other"),
+            xml.replace(
+                "<title>Notes</title>",
+                "<title>Notes</title><title>Notes</title>",
+            ),
+            xml.replace("</html>", "<head/></html>"),
+            xml.replace("</html>", "<body/></html>"),
+            xml.replace("<head>", "<head><meta/>"),
+            xml.replace("<title>Notes</title>", "<title><span>Notes</span></title>"),
+            xml.replace("<h1>Notes</h1>", "<p>Notes</p>"),
+            xml.replace("<h1>Notes</h1>", "<h1><em>Notes</em></h1>"),
+            xml.replace("<h1>", r#"<h1 aria-hidden="true">"#),
+            xml.replace("</body>", r#"<a id="packed"/></body>"#),
+        ] {
+            assert!(repeated_head_title(&cases, &title, &heading).is_none());
+        }
     }
 
     #[test]

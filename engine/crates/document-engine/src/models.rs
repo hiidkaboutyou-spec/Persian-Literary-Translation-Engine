@@ -73,6 +73,10 @@ pub struct SourceLocation {
     /// Pinned parser DOM path for a source-typed EPUB caption. Presentation only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub epub_caption_dom_path: Vec<usize>,
+    /// An actual XHTML head title with the same simple text as the next
+    /// authoritative body heading. This does not change import identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epub_head_title_duplicates: Option<String>,
     /// Explicit, source-confirmed EPUB footnote body, not typography.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnote: bool,
@@ -118,6 +122,7 @@ impl SourceLocation {
             docx_footnote: false,
             docx_figure_caption: false,
             epub_caption_dom_path: Vec::new(),
+            epub_head_title_duplicates: None,
             epub_footnote: false,
             epub_note_references: Vec::new(),
             scene_break_marker: None,

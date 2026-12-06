@@ -4316,3 +4316,91 @@ fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its
         && !u.source.docx_footnote));
     assert_eq!(std::fs::read(source).unwrap(), fixture);
 }
+
+#[test]
+fn matching_epub_head_title_does_not_create_a_phantom_print_or_word_chapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("endnotes.epub");
+    let fixture = include_bytes!("fixtures/cycle14-ordered-epub-endnote.epub");
+    std::fs::write(&source, fixture).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Head and body", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let ebook = document_engine::ingest_file(&source).unwrap();
+    assert_eq!(ebook.chapters.len(), 3); // Existing editor IDs/indices are intentionally retained.
+    let [metadata_title] = ebook.chapters[1].scenes[0].paragraphs.as_slice() else {
+        panic!("one existing head-only editor entry expected");
+    };
+    assert_eq!(
+        metadata_title.source.epub_head_title_duplicates,
+        ebook.chapters[2].source.block_id
+    );
+    let baseline = service.get_translated_chapter(&project, 1).unwrap();
+    let real = service.get_translated_chapter(&project, 2).unwrap();
+    let assert_previews = |project: &project_engine::application::Project, total: usize| {
+        let local = service.render_book_preview_html(project).unwrap();
+        let paper = service
+            .render_book_preview_html_with_profile(
+                project,
+                Some(document_engine::BookPrintProfile::CompactPaperback),
+            )
+            .unwrap();
+        for html in [&local, &paper] {
+            assert_eq!(
+                html.matches("><bdi dir=\"auto\" lang=\"fa-IR\">Notes</bdi></h2>")
+                    .count(),
+                total
+            );
+        }
+        assert_eq!(local.matches(r#"role="doc-noteref""#).count(), 1);
+    };
+    assert_previews(&project, 1);
+    let output = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let regenerated =
+        document_engine::ingest_file(project.layout.export_dir.join(output.relative_path)).unwrap();
+    assert_eq!(
+        regenerated
+            .chapters
+            .iter()
+            .filter(|c| c.title == "Notes")
+            .count(),
+        1
+    );
+
+    // Explicit editor intent wins, even on a later change back to the original text.
+    for text in ["این عنوان مرورگر را عمداً ویرایش کردم.", "Notes"] {
+        service
+            .apply_manual_translation_edit(
+                &project,
+                1,
+                &baseline.paragraphs[0].paragraph_id,
+                text,
+                None,
+                &mut sink,
+            )
+            .unwrap();
+        let reopened = ApplicationService::open_project(&root).unwrap();
+        assert_previews(&reopened, 2);
+        let saved = service.get_translated_chapter(&reopened, 1).unwrap();
+        assert_eq!(saved.chapter_id, baseline.chapter_id);
+        assert_eq!(saved.paragraphs[0].translated, text);
+        assert_eq!(service.get_translated_chapter(&reopened, 2).unwrap(), real);
+        let revised_ed = service
+            .export_project_as(&reopened, "epub", &mut sink)
+            .unwrap();
+        let reloaded_epub =
+            document_engine::ingest_file(reopened.layout.export_dir.join(revised_ed.relative_path))
+                .unwrap();
+        assert!(reloaded_epub
+            .translation_units()
+            .any(|u| u.original_text == text));
+    }
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}

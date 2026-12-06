@@ -131,6 +131,7 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
     let mut cross_pairs = read_cross_note_pairs(path, &book, &block_by_id).unwrap_or_default();
     let mut supplemental = None;
     let mut note_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
+    let mut title_budget = 8 * crate::epub_note_pairs::MAX_NOTE_RESOURCE;
     let repeated_hrefs = book.spine.iter().filter_map(|s| s.href.as_deref()).fold(
         std::collections::BTreeMap::new(),
         |mut counts, href| {
@@ -163,6 +164,35 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
                 .unwrap_or_default()
         } else {
             Default::default()
+        };
+        let shadow_title = match source_blocks.as_slice() {
+            [first, second, ..]
+                if repeated_hrefs.get(section.href.as_str()) == Some(&1)
+                    && first.kind == BookForgeBlockKind::Paragraph
+                    && second.kind == BookForgeBlockKind::Heading(1)
+                    && first.inline_marks.is_empty()
+                    && second.inline_marks.is_empty() =>
+            {
+                let text = bookforge_block_text(first);
+                if !text.is_empty()
+                    && text == bookforge_block_text(second)
+                    && section.title.as_deref() == Some(&text)
+                {
+                    read_bounded_note_resource(
+                        path,
+                        &section.href,
+                        &mut supplemental,
+                        &mut title_budget,
+                    )
+                    .and_then(|xml| {
+                        crate::epub_note_pairs::repeated_head_title(&xml, first, second)
+                    })
+                    .map(|()| (first.id.0.as_str(), second.id.0.as_str()))
+                } else {
+                    None
+                }
+            }
+            _ => None,
         };
         let mut section_blocks = Vec::new();
         for block_id in &section.block_ids {
@@ -261,6 +291,9 @@ fn parse_epub_bookforge(path: &Path) -> Result<ParsedDocument, DocumentError> {
             if let Some(additional) = cross_pairs.remove(&block_id) {
                 source.epub_note_references.extend(additional);
             }
+            source.epub_head_title_duplicates = shadow_title
+                .filter(|(hidden, _)| *hidden == block_id)
+                .map(|(_, visible)| visible.to_owned());
             source.block_id = Some(block_id);
             source.epub_strong_marker_ids = strong_ids;
             source.epub_em_marker_ids = em_ids;

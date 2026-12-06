@@ -797,6 +797,61 @@ fn translated_manuscript_for_book_ir(
         }
     }
 
+    // Do not change the opened project's chapters, IDs, artifacts or EPUB
+    // package. Only omit an independently verified redundant head title from
+    // this derivative. Authored prose, divergent translations and all manual
+    // title/paragraph revisions still publish in their original place.
+    let mut omit = BTreeSet::new();
+    for (chapters, saved) in manuscript.chapters.windows(2).zip(artifacts.windows(2)) {
+        let [head, body] = chapters else { continue };
+        let [head_saved, body_saved] = saved else {
+            continue;
+        };
+        let mut paragraphs = head.scenes.iter().flat_map(|scene| &scene.paragraphs);
+        let Some(p) = paragraphs.next().filter(|_| paragraphs.next().is_none()) else {
+            continue;
+        };
+        let [record] = head_saved.paragraphs.as_slice() else {
+            continue;
+        };
+        let Some(verified) = p.source.epub_head_title_duplicates.as_deref() else {
+            continue;
+        };
+        let visible = body_saved
+            .translated_title
+            .as_deref()
+            .unwrap_or(&body.title);
+        if head.source.block_id.is_none()
+            && head.scenes.len() == 1
+            && head.content == p.original_text
+            && body.source.block_id.as_deref() == Some(verified)
+            && head.source.resource.is_some()
+            && head.source.resource == p.source.resource
+            && head.source.resource == body.source.resource
+            && head.title == p.original_text
+            && head.title == body.title
+            && record.paragraph_id == p.id
+            && record.source_block_id == p.source.block_id
+            && record.source == p.original_text
+            && record.origin == "provider"
+            && record.revisions.is_empty()
+            && !record.publication_split
+            && head_saved.title_source_block_id.is_none()
+            && head_saved.title_revisions.is_empty()
+            && head_saved
+                .translated_title
+                .as_deref()
+                .is_none_or(|t| t == head.title || t == visible)
+            && (record.translated == p.original_text || record.translated == visible)
+            && !visible.trim().is_empty()
+            && !visible.contains(['<', '>', '\n', '\r'])
+        {
+            omit.insert(head.id.as_str());
+        }
+    }
+    translated
+        .chapters
+        .retain(|chapter| !omit.contains(chapter.id.as_str()));
     Ok(TranslatedPublication {
         manuscript: translated,
         strong_spans,
