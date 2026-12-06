@@ -185,7 +185,13 @@ agree; the importer never infers an omitted numbering style. An exact native
 custom endnote label of up to four digits in one numeral system (including
 Persian digits) is kept as written and does not advance the automatic
 sequence. A possible duplicated first number in the note body is rejected
-instead of deleting what might be authored text.
+instead of deleting what might be authored text. A checked endnote can
+contain up to eight simple text paragraphs. Visible paragraph breaks are
+retained in the reading preview and regenerated Word; rich structures like
+lists, links or tables inside the note still require a separately prepared copy.
+When translating a recovered endnotes chapter with internal paragraph breaks,
+each note body is sent separately to the configured provider and must return
+its existing break pattern. One editor record remains tied to each note.
 Its original number is also recovered at the citation, independently of any
 footnotes. More complex or unverified endnote stories in that profile stop the
 import rather than silently dropping note text. Regenerated Word keeps the
