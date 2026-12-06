@@ -14,6 +14,8 @@ const discard = byId("discard");
 const status = byId("status");
 const restore = byId("restore-file");
 const restoreStatus = byId("restore-status");
+const conflictTarget = byId("restore-conflict-target");
+let conflictLocation = null;
 const find = byId("find-text");
 const findNext = byId("find-next");
 const findPrevious = byId("find-previous");
@@ -89,6 +91,27 @@ function hasKeys(record, keys) {
     Object.keys(record).join(" ") === keys;
 }
 
+function showConflictTarget(location) {
+  conflictLocation = location;
+  conflictTarget.hidden = location === null;
+  conflictTarget.textContent = location === null ? "" : location === "title"
+    ? "رفتن به پیش‌نویس عنوان فصل"
+    : `رفتن به پیش‌نویس بند ${format.format(location + 1)}`;
+}
+
+conflictTarget.addEventListener("click", () => {
+  if (conflictLocation === "title") {
+    titleInput.focus();
+  } else if (conflictLocation !== null) {
+    const index = conflictLocation;
+    // The target is an existing local draft. The filtered view may select it
+    // directly; no draft is imported, discarded or silently switched on error.
+    picker.value = String(index);
+    show();
+    draft.focus();
+  }
+});
+
 function restorePacket(raw) {
   const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
   const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
@@ -111,6 +134,7 @@ function restorePacket(raw) {
     return outdated;
   }
   let combinedTitle = pendingTitle;
+  let firstConflict = null;
   let titleAdded = false;
   if (hasTitle) {
     const heading = packet.title;
@@ -118,9 +142,12 @@ function restorePacket(raw) {
         typeof heading.new_title !== "string" || !validTitle(heading.new_title)) return malformed;
     if (!canEditTitle || heading.basis !== snapshot.title_edit_basis) return outdated;
     if (heading.new_title === snapshot.title) return malformed;
-    if (pendingTitle !== null && pendingTitle !== heading.new_title) return conflict;
-    titleAdded = pendingTitle === null;
-    combinedTitle = heading.new_title;
+    if (pendingTitle !== null && pendingTitle !== heading.new_title) {
+      firstConflict = "title";
+    } else {
+      titleAdded = pendingTitle === null;
+      combinedTitle = heading.new_title;
+    }
   }
   const combined = new Map(drafts);
   const added = [];
@@ -145,13 +172,18 @@ function restorePacket(raw) {
         (edit.new_text === normalizeNewlines(paragraph.translated) && split === savedSplit)) return malformed;
     previousIndex = index;
     const existing = drafts.get(edit.paragraph_id);
-    if (existing && (existing.text !== edit.new_text || existing.split !== split)) return conflict;
-    if (!existing) {
+    if (existing && (existing.text !== edit.new_text || existing.split !== split)) {
+      firstConflict ??= index;
+    } else if (!existing) {
       combined.set(edit.paragraph_id, {text:edit.new_text, bytes, split});
       added.push(index);
     }
   }
   if (packet.version === 3 && !hasLayout) return malformed;
+  if (firstConflict !== null) {
+    showConflictTarget(firstConflict);
+    return conflict;
+  }
   if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined, combinedTitle))).length > packetLimit) {
     return overLimit;
   }
@@ -250,6 +282,7 @@ byId("title-draft-panel").hidden = titleInput.disabled = !canEditTitle;
 if (canEditTitle) {
   titleInput.value = snapshot.title;
   titleInput.addEventListener("input", () => {
+    showConflictTarget(null);
     pendingTitle = titleInput.value === snapshot.title ? null : titleInput.value;
     refreshControls();
   });
@@ -281,6 +314,7 @@ filter.addEventListener("change", () => {
   show();
 });
 function updateDraft() {
+  showConflictTarget(null);
   const index = currentIndex();
   const paragraph = current();
   const wasDirty = drafts.has(paragraph.paragraph_id);
@@ -303,6 +337,7 @@ function updateDraft() {
 draft.addEventListener("input", updateDraft);
 splitOutput.addEventListener("change", updateDraft);
 discard.addEventListener("click", () => {
+  showConflictTarget(null);
   const index = currentIndex();
   drafts.delete(current().paragraph_id);
   updateLabel(index);
@@ -334,6 +369,7 @@ restore.addEventListener("change", async () => {
   const file = restore.files[0];
   restore.value = "";
   if (!file || restore.disabled) return;
+  showConflictTarget(null);
   if (file.size === 0 || file.size > packetLimit) {
     restoreStatus.textContent = "فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.";
     return;

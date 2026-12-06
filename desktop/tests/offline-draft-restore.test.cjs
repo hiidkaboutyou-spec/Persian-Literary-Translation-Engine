@@ -37,7 +37,7 @@ function stage(count = 4, models = {}, heading = null) {
     }
     addEventListener(event, callback) { this.events[event] = callback; }
     replaceChildren() { this.children = []; }
-    focus() {}
+    focus() { this.focused = true; }
   }
   const elements = new Map();
   const byId = id => {
@@ -293,4 +293,54 @@ test("a single title or paragraph clash blocks mixed restoration with no partial
   assert.match(await clash.load(JSON.stringify(incoming.captured())),/فرق دارد/);
   assert.equal(clash.byId("title-draft").value,"فصل");
   assert.deepEqual(clash.pending(),clash.edits([[0,"متن من"]]));
+});
+
+test("overlap exposes a deliberate focus jump without changing the selected draft or importing any edits", async () => {
+  const s = stage();
+  s.edit(1,"بند در حال نگارش");
+  s.edit(2,"بند در تعارض");
+  s.byId("dirty-only").checked = true;
+  s.byId("dirty-only").events.change();
+  s.byId("paragraph").value = "1";
+  s.byId("paragraph").events.change();
+  assert.match(await s.load(s.raw([[0,"تغییر دیگر"],[2,"متن مغایر"]])),/فرق دارد/);
+  const jump = s.byId("restore-conflict-target");
+  assert.equal(jump.hidden,false);
+  assert.match(jump.textContent,/۳/);
+  assert.equal(s.byId("draft").value,"بند در حال نگارش");
+  jump.events.click();
+  assert.equal(s.byId("paragraph").value,"2");
+  assert.equal(s.byId("draft").value,"بند در تعارض");
+  assert.equal(s.byId("draft").focused,true);
+  assert.deepEqual(s.pending(),s.edits([[1,"بند در حال نگارش"],[2,"بند در تعارض"]]));
+  s.edit(2,"دوباره تایپ شد");
+  assert.equal(jump.hidden,true);
+});
+
+test("a bad or stale entry later in a packet takes precedence over an apparent conflict", async () => {
+  const s = stage();
+  s.edit(0,"تعارض محلی");
+  const packet = s.packet([[0,"متن فایل"],[1,"بند بعد"]]);
+  packet.edits[1].basis = "different";
+  assert.match(await s.load(JSON.stringify(packet)),/هم‌خوان نیست/);
+  const jump = s.byId("restore-conflict-target");
+  assert.equal(jump.hidden,true);
+  assert.equal(jump.textContent,"");
+  assert.deepEqual(s.pending(),s.edits([[0,"تعارض محلی"]]));
+});
+
+test("a title clash makes the local title focusable without silently discarding prose", async () => {
+  const s = stage(3,{},"a".repeat(64));
+  const field = s.byId("title-draft");
+  field.value = "عنوانِ من";
+  field.events.input();
+  s.edit(1,"بند من");
+  const original = s.captured();
+  const heading = {...original,title:{...original.title,new_title:"عنوانِ فایل"}};
+  assert.match(await s.load(JSON.stringify(heading)),/فرق دارد/);
+  const jump = s.byId("restore-conflict-target");
+  assert.match(jump.textContent,/عنوان فصل/);
+  jump.events.click();
+  assert.equal(field.focused,true);
+  assert.deepEqual(s.captured(),original);
 });
