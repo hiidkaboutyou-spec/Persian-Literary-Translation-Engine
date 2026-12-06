@@ -359,8 +359,7 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                 continue;
             };
             let return_id =
-                (endnote_label.is_some() && backlink.start && backlink.children.is_empty())
-                    .then(|| mark.id.clone());
+                (backlink.start && backlink.children.is_empty()).then(|| mark.id.clone());
             if targets
                 .insert(
                     (doc.document.member.to_owned(), id.to_owned()),

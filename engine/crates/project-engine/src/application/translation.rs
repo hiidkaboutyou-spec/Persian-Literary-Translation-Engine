@@ -586,7 +586,6 @@ fn translated_manuscript_for_book_ir(
     let backlinks = manuscript
         .translation_units()
         .flat_map(|u| &u.source.epub_note_references)
-        .filter(|r| r.endnote)
         .filter_map(|r| {
             Some((
                 (r.target_resource.as_deref(), r.target_block_id.as_str()),
@@ -756,6 +755,16 @@ fn translated_manuscript_for_book_ir(
                                     span,
                                     label: reference.label.clone(),
                                     endnote: reference.endnote,
+                                    separate_resource: reference
+                                        .target_resource
+                                        .as_deref()
+                                        .is_some_and(|target| {
+                                            paragraph
+                                                .source
+                                                .resource
+                                                .as_deref()
+                                                .is_some_and(|source| source != target)
+                                        }),
                                     return_span: None,
                                 });
                             }
@@ -880,7 +889,10 @@ fn translated_manuscript_for_book_ir(
     translated
         .chapters
         .retain(|chapter| !omit.contains(chapter.id.as_str()));
-    for note in note_references.iter_mut().filter(|r| r.endnote) {
+    for note in note_references
+        .iter_mut()
+        .filter(|r| r.endnote || r.separate_resource)
+    {
         note.return_span = reverse_spans.remove(&note.target_block_id);
     }
     Ok(TranslatedPublication {
@@ -2385,9 +2397,9 @@ fn export_docx(
 ) -> Result<(bool, usize), ApplicationError> {
     let mut book = load_translated_book_ir(layout, manuscript, manifest)?;
     if manuscript.source.format == DocumentFormat::Epub {
-        // A separate notes section is real book content. The local reading
-        // preview can navigate it, but a Word conversion must not move its
-        // bodies to another chapter and leave their chapter behind empty.
+        // Preserve the separate notes section and its verified navigation,
+        // never move the bodies to a native footnote story. Keep the existing
+        // conservative fallback for any other EPUB footnotes in this edition.
         let has_cross_document_note = manuscript.translation_units().any(|u| {
             u.source.epub_note_references.iter().any(|pair| {
                 !pair.endnote
@@ -2398,7 +2410,8 @@ fn export_docx(
             })
         });
         if has_cross_document_note {
-            book.note_references.retain(|pair| pair.endnote);
+            book.note_references
+                .retain(|pair| pair.endnote || pair.separate_resource);
         }
     }
     let expected = manuscript

@@ -26,7 +26,7 @@ enum WordLayout<'a> {
         with_contents: bool,
         with_cover_credit: bool,
         has_quotes: bool,
-        has_endnote_links: bool,
+        has_in_flow_note_links: bool,
         native_notes: Option<&'a str>,
         note_settings: Option<&'a str>,
         figures: &'a figures::WordFigures<'a>,
@@ -182,7 +182,10 @@ fn export_canonical_book_with_assets(
             with_contents,
             with_cover_credit: cover_credit.is_some(),
             has_quotes: book.has_quotes(),
-            has_endnote_links: book.note_references.iter().any(|r| r.endnote),
+            has_in_flow_note_links: book
+                .note_references
+                .iter()
+                .any(|r| r.endnote || r.separate_resource),
             native_notes: notes.as_ref().map(|n| n.xml.as_str()),
             note_settings: proposed_settings.as_deref().filter(|_| notes.is_some()),
             figures: &figures,
@@ -214,14 +217,14 @@ fn write_docx_package(
             with_contents,
             with_cover_credit,
             has_quotes,
-            has_endnote_links,
+            has_in_flow_note_links,
             ..
         } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links() || has_endnote_links, with_contents, with_cover_credit, has_quotes)),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links() || has_in_flow_note_links, with_contents, with_cover_credit, has_quotes)),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
                 &format!(
@@ -1233,7 +1236,7 @@ mod tests {
                     with_contents: false,
                     with_cover_credit: verified_profile,
                     has_quotes: false,
-                    has_endnote_links: false,
+                    has_in_flow_note_links: false,
                     native_notes: None,
                     note_settings: None,
                     figures: &Default::default(),
