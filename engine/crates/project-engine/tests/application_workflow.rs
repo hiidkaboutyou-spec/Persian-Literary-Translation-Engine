@@ -4649,16 +4649,22 @@ fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its
             .unwrap()
             .protected_word_note_paragraph_ids
             .contains(&to_id));
+        let history_path = second_root.join("history/history.json");
+        let history_before = std::fs::read(&history_path).unwrap();
         for bad in [
             "کنارِ بندر <m1>2</m1>، هوا آرام شد.",
             "کنارِ بندر 1، هوا آرام شد.",
         ] {
+            let error = service
+                .apply_manual_translation_edit(&second, from_index, &from_id, bad, None, &mut sink)
+                .unwrap_err();
             assert!(matches!(
-                service.apply_manual_translation_edit(
-                    &second, from_index, &from_id, bad, None, &mut sink
-                ),
-                Err(project_engine::application::ApplicationError::EditStructureConflict)
+                error,
+                project_engine::application::ApplicationError::WordNoteStructureConflict
             ));
+            assert_eq!(error.code(), "edit_structure_conflict");
+            assert!(error.to_string().contains("protected Word note"));
+            assert_eq!(std::fs::read(&history_path).unwrap(), history_before);
         }
         let cite_edit = "در مقدمه 1 آمده بود. کنارِ بندر <m1>1</m1> را دیدم و دوباره 1 آمد.";
         let note_edit = "این متنِ تازه و دقیقِ یادداشت پایان کتاب است. <m1>بازگشت به بخش اول</m1>";

@@ -1942,7 +1942,7 @@ fn prepare_manual_revision(
                 )
                 .is_none()
             {
-                return Err(ApplicationError::EditStructureConflict);
+                return Err(ApplicationError::WordNoteStructureConflict);
             }
         }
     }
