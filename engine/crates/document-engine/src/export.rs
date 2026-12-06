@@ -9,6 +9,7 @@ use zip::{CompressionMethod, ZipWriter};
 use crate::{BookBlock, BookIr, Chapter, DocumentError, InlineRun, RunProtection, TextDirection};
 
 mod contents;
+mod endnote_links;
 mod figures;
 mod navigation;
 mod notes;
@@ -25,6 +26,7 @@ enum WordLayout<'a> {
         with_contents: bool,
         with_cover_credit: bool,
         has_quotes: bool,
+        has_endnote_links: bool,
         native_notes: Option<&'a str>,
         note_settings: Option<&'a str>,
         figures: &'a figures::WordFigures<'a>,
@@ -180,6 +182,7 @@ fn export_canonical_book_with_assets(
             with_contents,
             with_cover_credit: cover_credit.is_some(),
             has_quotes: book.has_quotes(),
+            has_endnote_links: book.note_references.iter().any(|r| r.endnote),
             native_notes: notes.as_ref().map(|n| n.xml.as_str()),
             note_settings: proposed_settings.as_deref().filter(|_| notes.is_some()),
             figures: &figures,
@@ -211,13 +214,14 @@ fn write_docx_package(
             with_contents,
             with_cover_credit,
             has_quotes,
+            has_endnote_links,
             ..
         } => (
             std::borrow::Cow::Owned(content_types().replace(
                 "</Types>",
                 "  <Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>\n</Types>",
             )),
-            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links(), with_contents, with_cover_credit, has_quotes)),
+            std::borrow::Cow::Owned(book_styles_xml(navigation.has_links() || has_endnote_links, with_contents, with_cover_credit, has_quotes)),
             std::borrow::Cow::Owned(document_relationships().replace(
                 "</Relationships>",
                 &format!(
@@ -579,6 +583,7 @@ fn book_ir_document_xml_with_figures(
     figures: &figures::WordFigures<'_>,
 ) -> String {
     let mut body = String::new();
+    let endnotes = endnote_links::EndnoteLinks::from_book(book, navigation, notes);
     if let Some(author) = cover_credit {
         body.push_str(&paragraph_xml(
             &book.title,
@@ -604,7 +609,7 @@ fn book_ir_document_xml_with_figures(
                     &style,
                     navigation.bookmark(&heading.id),
                     Some(navigation),
-                    &[],
+                    WordMarks::default(),
                 ));
             }
             BookBlock::Paragraph(paragraph) => {
@@ -627,9 +632,12 @@ fn book_ir_document_xml_with_figures(
                     } else {
                         "Normal"
                     },
-                    None,
+                    endnotes.bookmark(&paragraph.id),
                     Some(navigation),
-                    marks,
+                    WordMarks {
+                        native: marks,
+                        links: &endnotes.links(&paragraph.id),
+                    },
                 ));
             }
             BookBlock::SceneBreak(scene_break) => {
@@ -702,7 +710,30 @@ fn legacy_directional_run(text: &str, ascii_graphic: bool) -> InlineRun {
 }
 
 fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
-    navigation_paragraph_xml(runs, style, None, None, &[])
+    navigation_paragraph_xml(runs, style, None, None, WordMarks::default())
+}
+
+#[derive(Clone, Copy, Default)]
+struct WordMarks<'a> {
+    native: &'a [notes::Mark<'a>],
+    links: &'a [endnote_links::Link<'a>],
+}
+
+enum WordMark<'a> {
+    Footnote(&'a notes::Mark<'a>),
+    EndnoteLink(&'a endnote_links::Link<'a>),
+}
+
+impl WordMark<'_> {
+    fn span(&self) -> crate::InlineSpan {
+        match self {
+            Self::Footnote(mark) => crate::InlineSpan {
+                start: mark.start,
+                end: mark.end,
+            },
+            Self::EndnoteLink(link) => link.span,
+        }
+    }
 }
 
 fn navigation_paragraph_xml(
@@ -710,7 +741,7 @@ fn navigation_paragraph_xml(
     style: &str,
     bookmark: Option<&Bookmark>,
     navigation: Option<&DocxNavigation<'_>>,
-    marks: &[notes::Mark<'_>],
+    marks: WordMarks<'_>,
 ) -> String {
     let mut xml = format!(
         "<w:p><w:pPr><w:pStyle w:val=\"{}\"/><w:bidi/></w:pPr>",
@@ -750,14 +781,14 @@ fn navigation_paragraph_xml(
 }
 
 fn directional_run_xml(run: &InlineRun, as_link: bool, previous_cr: &mut bool) -> String {
-    directional_run_xml_with_marks(run, as_link, previous_cr, &[], 0)
+    directional_run_xml_with_marks(run, as_link, previous_cr, WordMarks::default(), 0)
 }
 
 fn directional_run_xml_with_marks(
     run: &InlineRun,
     as_link: bool,
     previous_cr: &mut bool,
-    marks: &[notes::Mark<'_>],
+    marks: WordMarks<'_>,
     mut offset: usize,
 ) -> String {
     let ltr = run.direction == TextDirection::Ltr
@@ -791,26 +822,47 @@ fn directional_run_xml_with_marks(
             Some(crate::book_ir::InlineScript::Sub) => "<w:vertAlign w:val=\"subscript\"/>",
             None => "",
         };
-        let emit = |xml: &mut String, text: &str, previous_cr: &mut bool| {
-            let _ = write!(xml, "<w:r><w:rPr>{link_style}{bold}{italic}{baseline}{properties}</w:rPr>");
+        let emit = |xml: &mut String, text: &str, style: &str, previous_cr: &mut bool| {
+            let _ = write!(xml, "<w:r><w:rPr>{style}{bold}{italic}{baseline}{properties}</w:rPr>");
             word_text_elements(xml, text, previous_cr);
             xml.push_str("</w:r>");
         };
         let mut last = 0;
-        for mark in marks.iter().filter(|m| offset <= m.start && m.end <= offset + text.len()) {
-            let (start, end) = (mark.start - offset, mark.end - offset);
-            if start > last { emit(&mut xml, &text[last..start], previous_cr); }
-            let id = mark.id;
-            let label = escape_xml(mark.label);
-            if mark.automatic {
-                let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}"/></w:r>"#);
-            } else {
-                let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
+        let mut native = marks.native.iter().map(WordMark::Footnote).peekable();
+        let mut links = marks.links.iter().map(WordMark::EndnoteLink).peekable();
+        while let Some(mark) = match (native.peek(), links.peek()) {
+            (Some(a), Some(b)) if a.span().start <= b.span().start => native.next(),
+            (_, Some(_)) => links.next(),
+            _ => native.next(),
+        } {
+            let span = mark.span();
+            if span.start < offset || span.end > offset + text.len() {
+                continue;
             }
-            *previous_cr = false;
+            let (start, end) = (span.start - offset, span.end - offset);
+            if start > last { emit(&mut xml, &text[last..start], link_style, previous_cr); }
+            match mark {
+                WordMark::Footnote(mark) => {
+                    let id = mark.id;
+                    let label = escape_xml(mark.label);
+                    if mark.automatic {
+                        let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}"/></w:r>"#);
+                    } else {
+                        let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
+                    }
+                    *previous_cr = false;
+                }
+                WordMark::EndnoteLink(link) => {
+                    let _ = write!(xml, r#"<w:hyperlink w:anchor="{}" w:history="1">"#, link.target);
+                    emit(&mut xml, &text[start..end], "<w:rStyle w:val=\"BookLink\"/>", previous_cr);
+                    xml.push_str("</w:hyperlink>");
+                }
+            }
             last = end;
         }
-        if marks.is_empty() || last < text.len() { emit(&mut xml, &text[last..], previous_cr); }
+        if (marks.native.is_empty() && marks.links.is_empty()) || last < text.len() {
+            emit(&mut xml, &text[last..], link_style, previous_cr);
+        }
         offset += text.len();
     });
     xml
@@ -1175,6 +1227,7 @@ mod tests {
                     with_contents: false,
                     with_cover_credit: verified_profile,
                     has_quotes: false,
+                    has_endnote_links: false,
                     native_notes: None,
                     note_settings: None,
                     figures: &Default::default(),
