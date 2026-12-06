@@ -4268,6 +4268,98 @@ fn cross_document_epub_note_protects_the_marker_and_keeps_its_notes_section() {
 }
 
 #[test]
+fn mixed_epub_preserves_native_local_and_separate_in_flow_footnotes() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    for (name, fixture, native) in [
+        (
+            "mixed",
+            include_bytes!("fixtures/cycle14-mixed-separate-footnotes.epub").as_slice(),
+            true,
+        ),
+        (
+            "unverified",
+            include_bytes!("fixtures/cycle14-mixed-unverified-footnotes.epub").as_slice(),
+            false,
+        ),
+    ] {
+        let source = dir.path().join(format!("{name}.epub"));
+        let root = dir.path().join(name);
+        std::fs::write(&source, fixture).unwrap();
+        let project =
+            ApplicationService::create_project(&root, "Mixed EPUB notes", None, &mut sink).unwrap();
+        service.import_book(&project, &source, &mut sink).unwrap();
+        run_analysis(&project);
+        start_echo_translation(&project, None);
+        let reopened = ApplicationService::open_project(&root).unwrap();
+
+        let plain = service
+            .export_project_as(&reopened, "docx", &mut sink)
+            .unwrap();
+        let contents = service
+            .export_project_with_word_contents(&reopened, &mut sink)
+            .unwrap();
+        for word in [plain, contents] {
+            assert!(word.epub_footnotes_as_text);
+            let d =
+                document_engine::ingest_file(reopened.layout.export_dir.join(word.relative_path))
+                    .unwrap();
+            let paragraphs = d.translation_units().collect::<Vec<_>>();
+            let local = paragraphs
+                .iter()
+                .find(|p| p.original_text.contains("A local recorded note."))
+                .unwrap();
+            let cross = paragraphs
+                .iter()
+                .find(|p| p.original_text.contains("A mapped clarification."))
+                .unwrap();
+            assert_eq!(local.source.docx_footnote, native);
+            assert!(!cross.source.docx_footnote && !cross.source.docx_endnote);
+            assert_eq!(
+                paragraphs.iter().filter(|p| p.source.docx_footnote).count(),
+                usize::from(native)
+            );
+            assert!(paragraphs
+                .iter()
+                .any(|p| p.original_text.contains("Under the wooden steps98")));
+            assert!(paragraphs
+                .iter()
+                .any(|p| p.original_text.contains("Near the old pier1")));
+        }
+        let status = service.snapshot(&reopened).unwrap();
+        assert_eq!(
+            status
+                .exports
+                .iter()
+                .filter(|r| r.format == "docx" && r.epub_footnotes_as_text)
+                .count(),
+            2
+        );
+
+        let edition = service
+            .export_project_as(&reopened, "epub", &mut sink)
+            .unwrap();
+        let rebuilt =
+            document_engine::ingest_file(reopened.layout.export_dir.join(edition.relative_path))
+                .unwrap();
+        assert_eq!(
+            rebuilt
+                .translation_units()
+                .filter(|p| p.source.epub_footnote)
+                .count(),
+            2
+        );
+        assert!(rebuilt.translation_units().any(|p| p
+            .source
+            .epub_note_references
+            .iter()
+            .any(|r| r.target_resource.as_deref() == Some("EPUB/Supplement/notes.xhtml"))));
+        assert_eq!(std::fs::read(&source).unwrap(), fixture);
+    }
+}
+
+#[test]
 fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its_text() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("endnotes.epub");

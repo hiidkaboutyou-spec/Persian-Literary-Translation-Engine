@@ -153,9 +153,12 @@ inline shape recovers its figure and caption for local reading and future
 Word output. Ordinary unmarked Word images, links to external images, and
 arbitrary floating or cropped drawings are outside this profile.
 
-For EPUB-origin books, when every typed footnote has one source-verified
-reference and a republishable body, both Word variants can emit editable
-OOXML footnotes with the exact source label instead of duplicate body text.
+For EPUB-origin books, both Word variants can emit editable native
+footnotes for verified in-chapter notes, even in editions that also have a
+separate verified Notes chapter. Separate notes retain their original
+chapter and internal links in Word. They are never relocated to a native
+footnote story. All other footnotes need source-verified references and
+republishable bodies before a native story is emitted.
 A whole book with consecutive, unpadded positive ASCII decimal labels uses
 native automatic numbering, including a single label or a short sequence
 such as 1, 2. Persian/Arabic-Indic single digits and nonconsecutive supported
@@ -166,8 +169,8 @@ avoids that for exact ASCII sequences without rewriting their source labels.
 Re-importing the bounded generated package restores the reference number in
 the prose and the exact note text after its reference paragraph. Ordinary or
 ambiguous links do not acquire a note role. If any note is unresolved or
-outside this profile, the entire Word copy keeps its note text in the
-manuscript and reports that fallback. If a separate EPUB note already has a
+outside this profile, the Word copy keeps its note text in the manuscript
+and reports that fallback, including editions with both kinds of note. If a separate EPUB note already has a
 verified citation and return, Word keeps it in its existing chapter and
 creates internal links between them, without manufacturing a native
 footnote or adding words. Use source-aware EPUB to retain the original

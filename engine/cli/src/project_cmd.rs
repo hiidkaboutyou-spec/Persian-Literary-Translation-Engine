@@ -293,7 +293,7 @@ fn status(service: &ApplicationService, args: &[String], format: &OutputFormat) 
                     }
                 );
                 if export.epub_footnotes_as_text {
-                    println!("  warning: EPUB footnotes are plain text in this Word copy");
+                    println!("  warning: one or more EPUB footnotes stay in the document text");
                 }
                 if export.docx_endnotes_as_text {
                     println!("  warning: endnotes are plain text in this Word copy");
@@ -991,7 +991,7 @@ fn export(service: &ApplicationService, args: &[String]) -> Result<()> {
             .display()
     );
     if record.epub_footnotes_as_text {
-        eprintln!("warning: footnotes are plain text in this Word copy; export EPUB to keep notes and their links");
+        eprintln!("warning: one or more EPUB footnotes stay in the document text; export EPUB to keep the original note structure and links");
     }
     if record.docx_endnotes_as_text {
         eprintln!("warning: endnotes are plain text in this Word copy; keep the original Word file for native endnotes");

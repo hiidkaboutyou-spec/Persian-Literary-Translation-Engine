@@ -199,8 +199,8 @@ test("Word reports flattened EPUB footnotes immediately and on reopened export s
   element("export-format").value = "docx";
   await element("export-project").events.click();
   assert.equal(element("export-result").textContent, "manuscript.docx");
-  assert.match(element("notice").textContent, /Footnotes are plain text.*Export EPUB to keep the notes and their links/);
-  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Footnotes are plain text/);
+  assert.match(element("notice").textContent, /EPUB footnotes stay in the document text.*Export EPUB to keep the original note structure and links/);
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /EPUB footnotes stay in (?:the document )?text/);
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx", relative_path:"old.docx"})', ctx), /footnotes/i);
 });
 
@@ -212,7 +212,7 @@ test("Word reports confirmed missing images immediately and in its saved status"
   element("export-format").value = "word-contents";
   await element("export-project").events.click();
   const notice = element("notice");
-  assert.match(notice.textContent, /Footnotes are plain text/);
+  assert.match(notice.textContent, /EPUB footnotes stay in (?:the document )?text/);
   assert.match(notice.textContent, /2 EPUB images were not included/);
   assert.match(notice.textContent, /Export EPUB to retain the original artwork/);
   assert.match(notice.className, /warning/);
