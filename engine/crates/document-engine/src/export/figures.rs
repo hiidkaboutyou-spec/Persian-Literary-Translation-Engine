@@ -14,8 +14,8 @@ const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
 const PNG_EXTENSION: &str = r#"<Default Extension="png" ContentType="image/png"/>"#;
 const JPEG_EXTENSION: &str = r#"<Default Extension="jpg" ContentType="image/jpeg"/>"#;
-pub(super) const STYLES: &str = r#"<w:style w:type="paragraph" w:styleId="PLTEBookFigureImageV1"><w:name w:val="PLTE Book Figure Image"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:spacing w:before="120" w:after="60"/><w:ind w:firstLine="0"/></w:pPr></w:style>
-<w:style w:type="paragraph" w:styleId="PLTEBookFigureCaptionV1"><w:name w:val="PLTE Book Figure Caption"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:jc w:val="center"/><w:spacing w:after="140"/><w:ind w:firstLine="0"/></w:pPr></w:style>"#;
+pub(super) const STYLES: &str = r#"<w:style w:type="paragraph" w:styleId="PLTEBookFigureImageV1"><w:name w:val="PLTE Book Figure Image"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="60"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="PLTEBookFigureCaptionV1"><w:name w:val="PLTE Book Figure Caption"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:spacing w:after="140"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>"#;
 
 #[derive(Default)]
 pub(super) struct WordFigures<'a> {
