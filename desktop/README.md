@@ -210,7 +210,7 @@ uncheck it to rejoin. EPUB source structure is not modified by this option.
 
 ### Export an EPUB with the optional Persian font
 
-For plain TXT projects, choose **EPUB with Vazirmatn font** in Publication
+For plain TXT and the [verified prose Markdown profile](../docs/PERSIAN_PUBLISHING_ENGINE.md#epub), choose **EPUB with Vazirmatn font** in Publication
 to save `exports/manuscript-vazirmatn.epub`. Both font weights and their
 license travel with the file, with no network fetch. Existing EPUB projects
 keep their original typography and assets with the plain **EPUB** option.

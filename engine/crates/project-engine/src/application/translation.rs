@@ -2435,15 +2435,38 @@ fn export_epub(
     {
         return export_authored_text_epub(layout, manifest, manuscript, font_profile, output);
     }
+    if (source.format.eq_ignore_ascii_case("md") || source.format.eq_ignore_ascii_case("markdown"))
+        && manuscript.source.format == DocumentFormat::Markdown
+    {
+        use std::io::Read as _;
+        const MAX_MARKDOWN_BYTES: u64 = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        fs::File::open(&manuscript.source.path)?
+            .take(MAX_MARKDOWN_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_MARKDOWN_BYTES {
+            return Err(ApplicationError::ExportUnavailable(
+                "the Markdown prose edition supports sources up to 8 MiB".into(),
+            ));
+        }
+        if content_fingerprint(&bytes) != source.fingerprint {
+            return Err(ApplicationError::ExportUnavailable(
+                "the stored Markdown no longer matches the imported copy; restore it or reimport before publishing".into(),
+            ));
+        }
+        document_engine::verify_markdown_prose_for_epub(&bytes, manuscript)
+            .map_err(|error| ApplicationError::ExportUnavailable(error.to_string()))?;
+        return export_authored_text_epub(layout, manifest, manuscript, font_profile, output);
+    }
     if font_profile != document_engine::BookFontProfile::System {
         return Err(ApplicationError::ExportUnavailable(
-            "the Vazirmatn EPUB edition requires a plain TXT source; use plain EPUB export to preserve an imported package"
+            "the Vazirmatn EPUB edition requires plain TXT or verified prose Markdown; use plain EPUB export to preserve an imported package"
                 .into(),
         ));
     }
     if !source.format.eq_ignore_ascii_case("epub") {
         return Err(ApplicationError::ExportUnavailable(
-            "EPUB export requires an EPUB source for structure-preserving round trip or a plain TXT source for authored Persian prose"
+            "EPUB export requires an EPUB source for structure-preserving round trip or TXT or verified Markdown for authored Persian prose"
                 .to_string(),
         ));
     }
@@ -2534,8 +2557,8 @@ fn export_epub(
     Ok(())
 }
 
-/// Authored exports deliberately admit only plain TXT. Do not silently flatten
-/// Markdown assets, Word layouts, or EPUB package contents through this path.
+/// Author the EPUB only after source-specific publication verification.
+/// Word layouts and structure-preserving EPUB sources never take this path.
 fn export_authored_text_epub(
     layout: &ProjectLayout,
     manifest: &super::models::ProjectFile,
@@ -2559,7 +2582,12 @@ fn export_authored_text_epub(
     let (book, revision) =
         load_translated_book_ir_for_publication(layout, manuscript, manifest, true)?;
     let modified = revision.map_or(progress.updated_at, |date| date.max(progress.updated_at));
-    let bytes = document_engine::render_persian_book_epub_with_font(
+    let render = if manuscript.source.format == DocumentFormat::Markdown {
+        document_engine::render_persian_prose_markdown_epub
+    } else {
+        document_engine::render_persian_book_epub_with_font
+    };
+    let bytes = render(
         &book,
         &modified.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         font_profile,
@@ -2567,7 +2595,25 @@ fn export_authored_text_epub(
     .map_err(|error| {
         ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
     })?;
-    Ok(fs::write(output, bytes)?)
+    fs::write(output, bytes)?;
+    if manuscript.source.format == DocumentFormat::Markdown {
+        // This is the private staged file. Reject an unverified heading
+        // projection before it becomes an edition or touches prior exports.
+        let reopened = document_engine::ingest_file(output).map_err(|_| {
+            ApplicationError::ExportUnavailable(
+                "the staged Markdown EPUB could not be reopened".into(),
+            )
+        })?;
+        let expected = book.blocks.iter().filter(|block| {
+            matches!(block, document_engine::BookBlock::ChapterHeading(h) if h.level == 1)
+        }).count();
+        if reopened.chapter_count() != expected || reopened.book.title != book.title {
+            return Err(ApplicationError::ExportUnavailable(
+                "the staged Markdown EPUB did not reopen with the saved title and chapter count; no edition was published".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

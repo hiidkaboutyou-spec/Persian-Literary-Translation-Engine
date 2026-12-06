@@ -18,6 +18,7 @@ struct Node {
     noteref: bool,
     backlink: bool,
     hidden: bool,
+    authored_prose_title: bool,
     id: Option<String>,
     href: Option<String>,
     label: Option<String>,
@@ -504,6 +505,19 @@ fn from_dom_path(nodes: &[Node], path: &[usize]) -> Option<usize> {
 /// Bind only the unique flat head title and the following real h1 from
 /// the same XHTML member. The caller also checks exact pinned IR text.
 pub(crate) fn repeated_head_title(xhtml: &str, title: &Block, heading: &Block) -> Option<()> {
+    repeated_head_title_for_profile(xhtml, title, heading, false)
+}
+
+pub(crate) fn authored_prose_head_title(xhtml: &str, title: &Block, heading: &Block) -> Option<()> {
+    repeated_head_title_for_profile(xhtml, title, heading, true)
+}
+
+fn repeated_head_title_for_profile(
+    xhtml: &str,
+    title: &Block,
+    heading: &Block,
+    authored: bool,
+) -> Option<()> {
     let nodes = xml_nodes(xhtml)?;
     let html = nodes.first()?.children.first().copied()?;
     if nodes[html].name != "html"
@@ -529,7 +543,8 @@ pub(crate) fn repeated_head_title(xhtml: &str, title: &Block, heading: &Block) -
             != 1
         || nodes[body_heading].name != "h1"
         || nodes[body_heading].hidden
-        || !nodes[body_heading].children.is_empty()
+        || (!authored && !nodes[body_heading].children.is_empty())
+        || (authored && (!nodes[h].authored_prose_title || nodes[body_heading].id.is_none()))
     {
         return None;
     }
@@ -541,6 +556,11 @@ pub(crate) fn repeated_head_title(xhtml: &str, title: &Block, heading: &Block) -
         }
     }
     (nodes[branch].name == "body"
+        && (!authored
+            || (nodes[head].children.first() == Some(&h)
+                && nodes[branch].children.first() == Some(&nodes[body_heading].parent)
+                && nodes[nodes[body_heading].parent].name == "section"
+                && nodes[nodes[body_heading].parent].children.first() == Some(&body_heading)))
         && ["head", "body"].iter().all(|name| {
             nodes[html]
                 .children
@@ -598,6 +618,7 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         noteref: false,
         backlink: false,
         hidden: false,
+        authored_prose_title: false,
         id: None,
         href: None,
         label: None,
@@ -658,6 +679,7 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
         let mut id = None;
         let mut href = None;
         let mut hidden = nodes[parent].hidden;
+        let mut authored_prose_title = false;
         for attribute in tag.attributes() {
             let attr = attribute.ok()?;
             let (namespace, key) = reader.resolver().resolve_attribute(attr.key);
@@ -676,6 +698,13 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
                     if id.replace(value).is_some() {
                         return None;
                     }
+                }
+                (ResolveResult::Unbound, b"data-literary-engine-title") if name == "title" => {
+                    authored_prose_title = attr
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?
+                        .as_ref()
+                        == "markdown-prose-v1";
                 }
                 (ResolveResult::Unbound, b"hidden") if is_xhtml => hidden = true,
                 (ResolveResult::Unbound, b"aria-hidden") if is_xhtml => {
@@ -751,6 +780,7 @@ fn xml_nodes(source: &str) -> Option<Vec<Node>> {
             noteref: is_ref,
             backlink: name == "a" && has_role("backlink"),
             hidden,
+            authored_prose_title,
             name,
             start,
             id,
@@ -831,6 +861,26 @@ mod tests {
             xml.replace("</body>", r#"<a id="packed"/></body>"#),
         ] {
             assert!(repeated_head_title(&cases, &title, &heading).is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_marked_flat_head_title_in_the_authored_spine_profile_is_metadata() {
+        let [mut title, mut heading] = blocks();
+        title.kind = BlockKind::Paragraph;
+        title.dom_path = DomPath(vec![0, 0, 0]);
+        heading.kind = BlockKind::Heading(1);
+        heading.dom_path = DomPath(vec![0, 1, 0, 0]);
+        let xml = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title data-literary-engine-title="markdown-prose-v1">Notes</title></head><body><section><h1 id="b-100"><bdi>Notes</bdi></h1></section></body></html>"#;
+        assert!(authored_prose_head_title(xml, &title, &heading).is_some());
+        for changed in [
+            xml.replace(r#" data-literary-engine-title="markdown-prose-v1""#, ""),
+            xml.replace("markdown-prose-v1", "other"),
+            xml.replace(r#" id="b-100""#, ""),
+            xml.replace("<section>", "<section><p>A real opening</p>"),
+            xml.replace("></head>", "><title>Other</title></head>"),
+        ] {
+            assert!(authored_prose_head_title(&changed, &title, &heading).is_none());
         }
     }
 

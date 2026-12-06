@@ -37,6 +37,28 @@ pub fn render_persian_book_epub_with_font(
     modified: &str,
     font_profile: BookFontProfile,
 ) -> Result<Vec<u8>, DocumentError> {
+    render_authored_book_epub(book, modified, font_profile, false)
+}
+
+/// Authored Markdown prose uses the revised, explicitly marked head-title profile
+/// so the pinned reader cannot create phantom editor chapters on re-import.
+pub fn render_persian_prose_markdown_epub(
+    book: &BookIr,
+    modified: &str,
+    font_profile: BookFontProfile,
+) -> Result<Vec<u8>, DocumentError> {
+    render_authored_book_epub(book, modified, font_profile, true)
+}
+
+pub(crate) const AUTHORED_TITLE_VERSION: &str =
+    r#"<title data-literary-engine-title="markdown-prose-v1">"#;
+
+fn render_authored_book_epub(
+    book: &BookIr,
+    modified: &str,
+    font_profile: BookFontProfile,
+    markdown_prose: bool,
+) -> Result<Vec<u8>, DocumentError> {
     let embed_font = font_profile == BookFontProfile::Vazirmatn;
     book.validate()
         .map_err(|error| invalid(format!("invalid Book IR: {error:?}")))?;
@@ -101,6 +123,9 @@ pub fn render_persian_book_epub_with_font(
     if starts.first() != Some(&0) {
         return Err(invalid("authored EPUB requires an opening chapter heading"));
     }
+    if markdown_prose && starts.len() > 64 {
+        return Err(invalid("prose Markdown EPUB is limited to 64 chapters"));
+    }
     starts.push(book.blocks.len());
 
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -146,8 +171,13 @@ pub fn render_persian_book_epub_with_font(
         }
     }
 
+    let identifier_kind = if markdown_prose {
+        "book-prose-v1"
+    } else {
+        "book"
+    };
     let mut package = format!(
-        r#"{START}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="fa"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">urn:literary-engine:book:{}"#,
+        r#"{START}<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="fa"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">urn:literary-engine:{identifier_kind}:{}"#,
         anchor(&book.id)
     );
     package.push_str("</dc:identifier><dc:title>");
@@ -196,7 +226,12 @@ pub fn render_persian_book_epub_with_font(
         heading_label(&mut nav, heading);
         nav.push_str("</a></li>");
 
-        let mut html = format!("{START}{XHTML}<head><title>");
+        let title_tag = if markdown_prose {
+            AUTHORED_TITLE_VERSION
+        } else {
+            "<title>"
+        };
+        let mut html = format!("{START}{XHTML}<head>{title_tag}");
         heading_label(&mut html, heading);
         html.push_str("</title>");
         html.push_str(STYLESHEET);
@@ -234,6 +269,11 @@ pub fn render_persian_book_epub_with_font(
             writeln!(html, "</{tag}>").unwrap();
         }
         html.push_str("</section></body></html>");
+        if markdown_prose && html.len() > 512 * 1024 {
+            return Err(invalid(
+                "a translated Markdown EPUB chapter exceeds the 512 KiB proof bound",
+            ));
+        }
         entry(
             &mut zip,
             &format!("EPUB/{name}"),
