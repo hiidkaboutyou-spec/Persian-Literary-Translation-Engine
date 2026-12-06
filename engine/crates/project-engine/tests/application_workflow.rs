@@ -3989,8 +3989,92 @@ fn export_preserves_consecutive_decimal_footnotes_across_the_digit_boundary() {
 }
 
 #[test]
-fn word_retains_caption_and_reports_an_omitted_epub_image_in_reopened_status() {
+fn word_and_paper_preserve_a_bounded_progressive_jpeg_and_its_edited_caption() {
     const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-progressive-figure.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("figures.epub");
+    let root = dir.path().join("book");
+    std::fs::write(&source, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Figure limits", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    let caption = chapter
+        .paragraphs
+        .iter()
+        .find(|p| p.source.contains("نمای مسیرِ باغ"))
+        .unwrap();
+    let text = "شرح فارسیِ ویرایش‌شده";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &caption.paragraph_id,
+            &format!("<m1>{text}</m1>"),
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let plain = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let toc = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let epub = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    for profile in [
+        None,
+        Some(document_engine::BookPrintProfile::CompactPaperback),
+        Some(document_engine::BookPrintProfile::LargeReading),
+    ] {
+        let preview = service
+            .render_book_preview_html_with_profile(&project, profile)
+            .unwrap();
+        assert_eq!(preview.matches("data:image/jpeg;base64,").count(), 1);
+        assert!(preview.contains(text));
+    }
+    for word in [&plain, &toc] {
+        assert_eq!(word.epub_figures_omitted, 0);
+        assert!(!word.epub_footnotes_as_text);
+        let path = project.layout.export_dir.join(&word.relative_path);
+        let output = document_engine::ingest_file(&path).unwrap();
+        assert!(output.translation_units().any(|u| u.original_text == text));
+        assert!(output
+            .translation_units()
+            .any(|u| u.source.docx_figure_caption && u.original_text == text));
+    }
+    assert_eq!(epub.epub_figures_omitted, 0);
+    let output =
+        document_engine::ingest_file(project.layout.export_dir.join(epub.relative_path)).unwrap();
+    assert!(output
+        .translation_units()
+        .any(|u| u.original_text == format!("<m1>{text}</m1>")));
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let snapshot = service.snapshot(&reopened).unwrap();
+    assert_eq!(
+        snapshot
+            .exports
+            .iter()
+            .filter(|e| e.format == "docx" && e.epub_figures_omitted == 0)
+            .count(),
+        2
+    );
+    assert!(snapshot
+        .exports
+        .iter()
+        .any(|e| e.format == "epub" && e.epub_figures_omitted == 0));
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}
+
+#[test]
+fn word_retains_caption_and_reports_an_omitted_epub_image_in_reopened_status() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-oriented-progressive-figure.epub");
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("figures.epub");
     let root = dir.path().join("book");

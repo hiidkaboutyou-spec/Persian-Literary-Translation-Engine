@@ -396,6 +396,7 @@ mod verified {
         let refs = relationships(std::str::from_utf8(&rel).ok()?)?;
         let mut result = BTreeMap::new();
         let mut bytes_used = 0usize;
+        let mut decode_budget = crate::epub_figures::FigureDecodeBudget::default();
         let mut content_types = None;
         for &(index, id) in captions.iter().take(24) {
             let Some(cap) = index.checked_sub(1).and_then(|i| pars.get(i)) else {
@@ -459,9 +460,12 @@ mod verified {
                 continue;
             };
             bytes_used += bytes.len();
-            let Some(figure) =
-                crate::epub_figures::validated_publication_image(bytes, alt.clone(), format)
-            else {
+            let Some(figure) = crate::epub_figures::validated_publication_image(
+                bytes,
+                alt.clone(),
+                format,
+                &mut decode_budget,
+            ) else {
                 continue;
             };
             let (w, h) = figure.dimensions();
