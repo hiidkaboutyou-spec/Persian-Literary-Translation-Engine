@@ -313,7 +313,11 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source: section,
         });
         for note in endnote_bodies {
-            let Some((_, label)) = note.automatic_label else {
+            let Some((_, label)) = note
+                .automatic_label
+                .as_ref()
+                .or(note.custom_label_slot.as_ref())
+            else {
                 return Err(unsupported_native_endnotes());
             };
             let mut source = base.clone();
@@ -425,8 +429,12 @@ fn verified_native_note_spans(
         edits.push((*offset, label.as_str(), insert, note.id, false));
     }
     for note in endnotes {
-        let (offset, label) = note.automatic_label.as_ref()?;
-        edits.push((*offset, label.as_str(), true, note.id, true));
+        let ((offset, label), insert) = if let Some(label) = &note.automatic_label {
+            (label, true)
+        } else {
+            (note.custom_label_slot.as_ref()?, false)
+        };
+        edits.push((*offset, label.as_str(), insert, note.id, true));
     }
     edits.sort_by_key(|e| e.0);
     let mut scratch = String::new();
