@@ -454,6 +454,20 @@ pub(crate) fn label_ok(label: &str) -> bool {
             .all(|c| matches!(c, '0'..='9' | '۰'..='۹' | '٠'..='٩' | '*' | '[' | ']'))
 }
 
+fn custom_endnote_label_ok(label: &str) -> bool {
+    fn script(c: char) -> Option<u8> {
+        match c {
+            '0'..='9' => Some(0),
+            '۰'..='۹' => Some(1),
+            '٠'..='٩' => Some(2),
+            _ => None,
+        }
+    }
+    let mut chars = label.chars();
+    let first = chars.next().and_then(script);
+    first.is_some() && chars.clone().take(4).count() <= 3 && chars.all(|c| script(c) == first)
+}
+
 fn separator(nodes: &[Node], note: &Node, kind: &str) -> Option<()> {
     let [p] = note.children.as_slice() else {
         return None;
@@ -475,7 +489,7 @@ fn separator(nodes: &[Node], note: &Node, kind: &str) -> Option<()> {
     .then_some(())
 }
 
-fn is_resaved_label(nodes: &[Node], run: &Node, label: &str) -> bool {
+fn is_resaved_label(nodes: &[Node], run: &Node, label: &str, story: Story) -> bool {
     let [pr, text] = run.children.as_slice() else {
         return false;
     };
@@ -487,7 +501,11 @@ fn is_resaved_label(nodes: &[Node], run: &Node, label: &str) -> bool {
     pr.name == "rPr"
         && style.name == "rStyle"
         && style.children.is_empty()
-        && attr(style, "val") == Some("FootnoteCharacters")
+        && attr(style, "val")
+            == Some(match story {
+                Story::Footnote => "FootnoteCharacters",
+                Story::Endnote => "EndnoteCharacters",
+            })
         && text.name == "t"
         && text.children.is_empty()
         && text.text == label
@@ -513,7 +531,8 @@ fn note_paragraph(
         }
         // Some writing applications save the custom mark as a separate,
         // explicitly styled body run. Require an exact main-story match.
-        if first_run && custom_label.is_some_and(|label| is_resaved_label(nodes, run, label)) {
+        if first_run && custom_label.is_some_and(|label| is_resaved_label(nodes, run, label, story))
+        {
             first_run = false;
             has_ref = true;
             continue;
@@ -535,7 +554,18 @@ fn note_paragraph(
                 {
                     has_ref = true
                 }
-                "t" if has_ref => text.push_str(&leaf.text),
+                "t" if has_ref => {
+                    // A vendor can materialize the custom number twice. If a
+                    // second separate leading run equals the mark, it could
+                    // instead be manuscript text. Do not silently drop it.
+                    if story == Story::Endnote
+                        && text.is_empty()
+                        && custom_label == Some(&leaf.text)
+                    {
+                        return None;
+                    }
+                    text.push_str(&leaf.text);
+                }
                 "tab" if has_ref && leaf.attrs.is_empty() => text.push('\t'),
                 "br" if has_ref && leaf.attrs.is_empty() => text.push('\n'),
                 _ => return None,
@@ -695,13 +725,19 @@ fn map_story_xml(
         return None;
     }
     let refs = || nodes.iter().filter(|n| n.name == source_ref);
-    let start = match attr(refs().next()?, "customMarkFollows") {
-        None => Some(automatic_sequence(&nodes, &nodes[*body], settings?, story)?),
-        Some("1") if story == Story::Footnote => None,
-        _ => return None,
+    let first = attr(refs().next()?, "customMarkFollows");
+    if !matches!(first, None | Some("1")) {
+        return None;
+    }
+    let mixed = story == Story::Endnote;
+    let sequence = if mixed || first.is_none() {
+        Some(automatic_sequence(&nodes, &nodes[*body], settings?, story)?)
+    } else {
+        None
     };
+    let mut ordinal = 0;
     let mut result = BTreeMap::<usize, Vec<Note>>::new();
-    for (ordinal, n) in refs().enumerate() {
+    for n in refs() {
         let run = &nodes[n.parent];
         let paragraph = &nodes[run.parent];
         if run.name != "r"
@@ -718,11 +754,16 @@ fn map_story_xml(
             .map(|&i| &nodes[i])
             .filter(|n| n.name != "rPr")
             .collect::<Vec<_>>();
-        let (custom_label, automatic_label) = if let Some(start) = start {
+        let current = attr(n, "customMarkFollows");
+        if !mixed && current != first {
+            return None;
+        }
+        let (custom_label, automatic_label) = if current.is_none() {
             let [reference] = children.as_slice() else {
                 return None;
             };
-            let label = start.label(ordinal)?;
+            let label = sequence?.label(ordinal)?;
+            ordinal += 1;
             if !std::ptr::eq(n, *reference) || !n.empty_element || n.attrs.len() != 1 {
                 return None;
             }
@@ -735,7 +776,14 @@ fn map_story_xml(
                 || attr(n, "customMarkFollows") != Some("1")
                 || label.name != "t"
                 || !label.children.is_empty()
-                || !label_ok(&label.text)
+                || if story == Story::Endnote {
+                    !n.empty_element
+                        || n.attrs.len() != 2
+                        || n.foreign_attrs
+                        || !custom_endnote_label_ok(&label.text)
+                } else {
+                    !label_ok(&label.text)
+                }
                 || !document.get(label.offset..).is_some_and(|tail| {
                     tail.split_once('>').is_some_and(|(tag, rest)| {
                         (tag == "<w:t" || tag.starts_with("<w:t "))
@@ -909,6 +957,36 @@ mod tests {
                 2
             );
         }
+        let explicit =
+            r#"<w:r><w:endnoteReference w:id="7" w:customMarkFollows="1"/><w:t>۱۲</w:t></w:r>"#;
+        let custom = inner.replace(mark, explicit);
+        let styled_mark =
+            r#"<w:r><w:rPr><w:rStyle w:val="EndnoteCharacters"/></w:rPr><w:t>۱۲</w:t></w:r>"#;
+        let raw_mark = r#"<w:r><w:endnoteRef/></w:r>"#;
+        let literal_story = story.replace(raw_mark, styled_mark);
+        for body in [&story, &literal_story] {
+            write(&custom, body, &settings, &rels);
+            let restored = crate::ingest_file(&file).unwrap();
+            let text = restored
+                .translation_units()
+                .last()
+                .unwrap()
+                .original_text
+                .clone();
+            assert_eq!(text, "۱۲. یادداشتِ پایان کتاب");
+        }
+        let duplicated = literal_story.replace(
+            styled_mark,
+            &format!(r#"{styled_mark}<w:r><w:t>۱۲</w:t></w:r>"#),
+        );
+        let unrelated = literal_story.replace("۱۲", "۱۳");
+        for bad in [&duplicated, &unrelated] {
+            write(&custom, bad, &settings, &rels);
+            assert!(crate::ingest_file(&file).is_err());
+        }
+        let mixed_scripts = custom.replace("۱۲", "۱2");
+        write(&mixed_scripts, &story, &settings, &rels);
+        assert!(crate::ingest_file(&file).is_err());
         let roman = props.replace("decimal", "lowerRoman");
         let misplaced = props.replace("decimal", "upperRoman");
         let too_large = roman.replace("98", "4000");
