@@ -12,6 +12,47 @@ const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-ty
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
 const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
 pub(crate) const PART: &str = "word/footnotes.xml";
+pub(super) const ENDNOTE_PART: &str = "word/endnotes.xml";
+const ENDNOTE_REL: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
+const ENDNOTE_MIME: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Story {
+    Footnote,
+    Endnote,
+}
+
+struct StoryNames {
+    root: &'static str,
+    item: &'static str,
+    body_mark: &'static str,
+    document_reference: &'static str,
+    properties: &'static str,
+}
+
+impl Story {
+    fn names(self) -> StoryNames {
+        match self {
+            Self::Footnote => StoryNames {
+                root: "footnotes",
+                item: "footnote",
+                body_mark: "footnoteRef",
+                document_reference: "footnoteReference",
+                properties: "footnotePr",
+            },
+            Self::Endnote => StoryNames {
+                root: "endnotes",
+                item: "endnote",
+                body_mark: "endnoteRef",
+                document_reference: "endnoteReference",
+                properties: "endnotePr",
+            },
+        }
+    }
+}
+
 pub(crate) const SETTINGS: &str = "word/settings.xml";
 const SETTINGS_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
@@ -235,14 +276,23 @@ fn child_only<'a>(nodes: &'a [Node], parent: &Node, name: &str) -> Option<&'a No
     matching.next().is_none().then_some(node)
 }
 
-fn decimal_properties(nodes: &[Node], parent: &Node, document_wide: bool) -> Option<u32> {
-    let props = child_only(nodes, parent, "footnotePr")?;
+fn decimal_properties(
+    nodes: &[Node],
+    parent: &Node,
+    document_wide: bool,
+    story: Story,
+) -> Option<u32> {
+    let StoryNames {
+        item, properties, ..
+    } = story.names();
+    let props = child_only(nodes, parent, properties)?;
     if !props.attrs.is_empty() {
         return None;
     }
     let mut start = None;
     let mut decimal = false;
     let mut restart = false;
+    let mut document_end = false;
     let mut specials = BTreeSet::new();
     for &ix in &props.children {
         let c = &nodes[ix];
@@ -253,7 +303,12 @@ fn decimal_properties(nodes: &[Node], parent: &Node, document_wide: bool) -> Opt
             "numFmt" if !decimal && attr(c, "val") == Some("decimal") => decimal = true,
             "numStart" if start.is_none() => start = Some(automatic_label(attr(c, "val")?)?),
             "numRestart" if !restart && attr(c, "val") == Some("continuous") => restart = true,
-            "footnote" if document_wide && specials.len() < 2 => {
+            "pos"
+                if story == Story::Endnote && !document_end && attr(c, "val") == Some("docEnd") =>
+            {
+                document_end = true;
+            }
+            name if name == item && document_wide && specials.len() < 2 => {
                 let id = attr(c, "id")?;
                 if !matches!(id, "-1" | "0" | "1") || !specials.insert(id) {
                     return None;
@@ -267,7 +322,7 @@ fn decimal_properties(nodes: &[Node], parent: &Node, document_wide: bool) -> Opt
     decimal.then_some(start.unwrap_or(1))
 }
 
-fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str) -> Option<u32> {
+fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str, story: Story) -> Option<u32> {
     // Default continuous is equivalent only for this single-section profile.
     if nodes.iter().filter(|n| n.name == "sectPr").count() != 1 {
         return None;
@@ -280,9 +335,17 @@ fn automatic_start(nodes: &[Node], body: &Node, settings_xml: &str) -> Option<u3
     {
         return None;
     }
-    let local = decimal_properties(nodes, section, false)?;
+    if story == Story::Endnote
+        && section
+            .children
+            .iter()
+            .any(|&ix| nodes[ix].name == "suppressEndnotes")
+    {
+        return None;
+    }
+    let local = decimal_properties(nodes, section, false, story)?;
     let settings = parse_xml(settings_xml, WORD, MAX_PART)?;
-    let global = decimal_properties(&settings, root(&settings, "settings")?, true)?;
+    let global = decimal_properties(&settings, root(&settings, "settings")?, true, story)?;
     (local == global).then_some(local)
 }
 
@@ -343,7 +406,13 @@ fn is_resaved_label(nodes: &[Node], run: &Node, label: &str) -> bool {
         && text.text == label
 }
 
-fn note_paragraph(nodes: &[Node], paragraph: &Node, custom_label: Option<&str>) -> Option<String> {
+fn note_paragraph(
+    nodes: &[Node],
+    paragraph: &Node,
+    custom_label: Option<&str>,
+    story: Story,
+) -> Option<String> {
+    let story_ref = story.names().body_mark;
     let mut text = String::new();
     let mut has_ref = false;
     let mut first_run = true;
@@ -371,8 +440,11 @@ fn note_paragraph(nodes: &[Node], paragraph: &Node, custom_label: Option<&str>) 
                 return None;
             }
             match leaf.name.as_str() {
-                "footnoteRef"
-                    if first_run && !has_ref && text.is_empty() && leaf.attrs.is_empty() =>
+                name if name == story_ref
+                    && first_run
+                    && !has_ref
+                    && text.is_empty()
+                    && leaf.attrs.is_empty() =>
                 {
                     has_ref = true
                 }
@@ -391,8 +463,46 @@ pub(super) fn read_notes<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     document: &str,
 ) -> Option<BTreeMap<usize, Vec<Note>>> {
+    read_story(archive, document, Story::Footnote)
+}
+
+pub(super) fn read_endnotes<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    document: &str,
+) -> Option<BTreeMap<usize, Vec<Note>>> {
+    read_story(archive, document, Story::Endnote)
+}
+
+/// Positively identify native references through Word's namespace, not literal prose.
+pub(super) fn reference_counts(document: &str) -> Option<(usize, usize)> {
+    let nodes = parse_xml(document, WORD, MAX_DOCUMENT)?;
+    root(&nodes, "document")?;
+    let count = |story: Story| {
+        nodes
+            .iter()
+            .filter(|n| n.name == story.names().document_reference)
+            .count()
+    };
+    Some((count(Story::Footnote), count(Story::Endnote)))
+}
+
+fn read_story<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    document: &str,
+    story: Story,
+) -> Option<BTreeMap<usize, Vec<Note>>> {
+    let (part, relative, mime, relationship, absolute) = match story {
+        Story::Footnote => (PART, "footnotes.xml", MIME, REL, "/word/footnotes.xml"),
+        Story::Endnote => (
+            ENDNOTE_PART,
+            "endnotes.xml",
+            ENDNOTE_MIME,
+            ENDNOTE_REL,
+            "/word/endnotes.xml",
+        ),
+    };
     for name in [
-        PART,
+        part,
         "[Content_Types].xml",
         "word/_rels/document.xml.rels",
         "word/document.xml",
@@ -411,9 +521,9 @@ pub(super) fn read_notes<R: Read + Seek>(
     }
     let rels = read_part(archive, "word/_rels/document.xml.rels")?;
     let types = read_part(archive, "[Content_Types].xml")?;
-    good_relationship(&rels, REL, "footnotes.xml")?;
-    good_content_type(&types, "/word/footnotes.xml", MIME)?;
-    let note_xml = read_part(archive, PART)?;
+    good_relationship(&rels, relationship, relative)?;
+    good_content_type(&types, absolute, mime)?;
+    let note_xml = read_part(archive, part)?;
     let has_unique_settings = archive
         .file_names()
         .filter(|n| n.as_ref().is_ok_and(|n| n.eq_ignore_ascii_case(SETTINGS)))
@@ -424,7 +534,7 @@ pub(super) fn read_notes<R: Read + Seek>(
         && good_content_type(&types, "/word/settings.xml", SETTINGS_MIME).is_some())
     .then(|| read_part(archive, SETTINGS))
     .flatten();
-    map_note_xml(document, &note_xml, settings.as_deref())
+    map_story_xml(document, &note_xml, settings.as_deref(), story)
 }
 
 pub(crate) fn verify_generated_xml(
@@ -442,14 +552,29 @@ fn map_note_xml(
     note_xml: &str,
     settings: Option<&str>,
 ) -> Option<BTreeMap<usize, Vec<Note>>> {
+    map_story_xml(document, note_xml, settings, Story::Footnote)
+}
+
+fn map_story_xml(
+    document: &str,
+    note_xml: &str,
+    settings: Option<&str>,
+    story: Story,
+) -> Option<BTreeMap<usize, Vec<Note>>> {
+    let StoryNames {
+        root: root_name,
+        item,
+        document_reference: source_ref,
+        ..
+    } = story.names();
     let story_nodes = parse_xml(note_xml, WORD, MAX_PART)?;
-    let root_node = root(&story_nodes, "footnotes")?;
+    let root_node = root(&story_nodes, root_name)?;
     let mut bodies = BTreeMap::new();
     let mut all_ids = BTreeSet::new();
     let mut special_types = BTreeSet::new();
     for &ix in &root_node.children {
         let n = &story_nodes[ix];
-        if n.name != "footnote" || !all_ids.insert(attr(n, "id")?) {
+        if n.name != item || !all_ids.insert(attr(n, "id")?) {
             return None;
         }
         if let Some(kind) = attr(n, "type") {
@@ -482,10 +607,10 @@ fn map_note_xml(
     if nodes[*body].name != "body" {
         return None;
     }
-    let refs = || nodes.iter().filter(|n| n.name == "footnoteReference");
+    let refs = || nodes.iter().filter(|n| n.name == source_ref);
     let start = match attr(refs().next()?, "customMarkFollows") {
-        None => Some(automatic_start(&nodes, &nodes[*body], settings?)?),
-        Some("1") => None,
+        None => Some(automatic_start(&nodes, &nodes[*body], settings?, story)?),
+        Some("1") if story == Story::Footnote => None,
         _ => return None,
     };
     let mut result = BTreeMap::<usize, Vec<Note>>::new();
@@ -540,7 +665,7 @@ fn map_note_xml(
         };
         let id = note_id(n)?;
         let paragraph_note = bodies.remove(&id)?;
-        let text = note_paragraph(&story_nodes, paragraph_note, custom_label)?;
+        let text = note_paragraph(&story_nodes, paragraph_note, custom_label, story)?;
         result.entry(paragraph.offset).or_default().push(Note {
             id,
             text,
@@ -603,6 +728,136 @@ mod tests {
             zip.write_all(value.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn reimports_checked_document_end_notes_separately_and_rejects_unproven_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.docx");
+        let props = r#"<w:endnotePr><w:pos w:val="docEnd"/><w:numFmt w:val="decimal"/><w:numStart w:val="98"/><w:numRestart w:val="continuous"/></w:endnotePr>"#;
+        let foot = r#"<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="7"/><w:numRestart w:val="continuous"/></w:footnotePr>"#;
+        let sect = format!("<w:sectPr>{foot}{props}</w:sectPr>");
+        let settings = format!(
+            r#"<w:settings xmlns:w="{}">{foot}{props}</w:settings>"#,
+            std::str::from_utf8(WORD).unwrap()
+        );
+        let mark = r#"<w:r><w:endnoteReference w:id="7"/></w:r>"#;
+        let inner = XML
+            .replace(
+                r#"<w:footnoteReference w:id="7" w:customMarkFollows="1"/><w:t>۳</w:t>"#,
+                r#"<w:footnoteReference w:id="7"/>"#,
+            )
+            .replace(
+                r#"<w:footnoteReference w:id="2" w:customMarkFollows="1"/><w:t>[7]</w:t>"#,
+                r#"<w:footnoteReference w:id="2"/>"#,
+            )
+            .replace(
+                "<w:r><w:rPr><w:vertAlign",
+                &format!("{mark}<w:r><w:rPr><w:vertAlign"),
+            )
+            .replace("</w:body>", &format!("{sect}</w:body>"));
+        let story = format!(
+            r#"<w:endnotes xmlns:w="{}"><w:endnote w:id="7"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t>یادداشتِ پایان کتاب</w:t></w:r></w:p></w:endnote></w:endnotes>"#,
+            std::str::from_utf8(WORD).unwrap()
+        );
+        let rels = rels("footnotes.xml").replace("</Relationships>", &format!(
+            r#"<Relationship Id="endnotes" Type="{ENDNOTE_REL}" Target="endnotes.xml"/><Relationship Id="settings" Type="{SETTINGS_REL}" Target="settings.xml"/></Relationships>"#,
+        ));
+        let types = types().replace("</Types>", &format!(
+            r#"<Override PartName="/word/endnotes.xml" ContentType="{ENDNOTE_MIME}"/><Override PartName="/word/settings.xml" ContentType="{SETTINGS_MIME}"/></Types>"#,
+        ));
+        let write = |document: &str, body: &str, config: &str, relations: &str| {
+            let mut writer = zip::ZipWriter::new(File::create(&file).unwrap());
+            for (name, value) in [
+                ("word/document.xml", document),
+                (PART, NOTES),
+                (ENDNOTE_PART, body),
+                ("word/_rels/document.xml.rels", relations),
+                ("[Content_Types].xml", &types),
+                ("docProps/core.xml", CORE),
+                (SETTINGS, config),
+            ] {
+                writer
+                    .start_file(name, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(value.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        };
+        write(&inner, &story, &settings, &rels);
+        let book = crate::ingest_file(&file).unwrap();
+        let chapters: Vec<_> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(chapters, ["فصل یک", "فصل دو", "یادداشت‌های پایانی"]);
+        let content: Vec<_> = book.translation_units().collect();
+        assert_eq!(content[0].original_text, "واژه 987.");
+        assert_eq!(content.iter().filter(|x| x.source.docx_footnote).count(), 2);
+        let end = content.last().unwrap();
+        assert!(end.source.docx_endnote && !end.source.docx_footnote);
+        assert_eq!(end.source.block_id.as_deref(), Some("word-endnote-7"));
+        assert_eq!(end.original_text, "98. یادداشتِ پایان کتاب");
+        for (document, endnotes, conf, relationships) in [
+            (
+                inner.replace("docEnd", "sectEnd"),
+                story.clone(),
+                settings.clone(),
+                rels.clone(),
+            ),
+            (
+                inner.replace(mark, &format!("{mark}{mark}")),
+                story.clone(),
+                settings.clone(),
+                rels.clone(),
+            ),
+            (
+                inner.replace(&sect, &format!("{sect}{sect}")),
+                story.clone(),
+                settings.clone(),
+                rels.clone(),
+            ),
+            (
+                inner.replace("<w:sectPr>", "<w:sectPr><w:suppressEndnotes/>"),
+                story.clone(),
+                settings.clone(),
+                rels.clone(),
+            ),
+            (
+                inner.clone(),
+                story.replace(
+                    "</w:endnote>",
+                    "<w:p><w:r><w:t>More</w:t></w:r></w:p></w:endnote>",
+                ),
+                settings.clone(),
+                rels.clone(),
+            ),
+            (
+                inner.clone(),
+                story.clone(),
+                settings.replace("98", "99"),
+                rels.clone(),
+            ),
+            (
+                inner.clone(),
+                story.clone(),
+                settings.clone(),
+                rels.replace(r#"Target="endnotes.xml""#, r#"Target="../endnotes.xml""#),
+            ),
+        ] {
+            write(&document, &endnotes, &conf, &relationships);
+            let error = crate::ingest_file(&file).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("Word endnotes in this generated copy cannot be read safely"));
+        }
+        // Literal mention and a foreign similarly named element cannot enroll a story.
+        for replacement in [
+            "<w:r><w:t>endnoteReference</w:t></w:r>",
+            r#"<w:r><fake:endnoteReference xmlns:fake="urn:other" w:id="7"/></w:r>"#,
+        ] {
+            write(&inner.replace(mark, replacement), &story, &settings, &rels);
+            let book = crate::ingest_file(&file).unwrap();
+            assert_eq!(book.chapters.len(), 2);
+            assert!(!book.translation_units().any(|p| p.source.docx_endnote));
+        }
     }
 
     #[test]

@@ -220,3 +220,20 @@ test("Word reports confirmed missing images immediately and in its saved status"
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",epub_figures_omitted:2})',ctx), /image omitted/);
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"legacy.docx"})',ctx), /image omitted/);
 });
+
+test("Word reports recovered endnotes as text now and after reopening", async () => {
+  const record = { format: "docx", relative_path: "manuscript-with-contents.docx", docx_endnotes_as_text: true };
+  const { ctx, element } = harness(async (command) => {
+    if (command === "export_project") return record;
+    assert.equal(command, "open_project");
+    return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [], export: record };
+  });
+  element("export-format").value = "word-contents";
+  await element("export-project").events.click();
+  const notice = element("notice");
+  assert.match(notice.textContent, /Endnotes are plain text.*Keep the original Word file/);
+  assert.match(notice.className, /warning/);
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Endnotes are plain text/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"old.docx"})', ctx), /endnotes/i);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",docx_endnotes_as_text:true})', ctx), /endnotes/i);
+});

@@ -67,6 +67,9 @@ pub struct SourceLocation {
     /// Native Word footnote body recovered from the generated note story.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_footnote: bool,
+    /// Native Word endnote recovered from a verified document-end story.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_endnote: bool,
     /// Generated Word caption style; its preceding shape is independently checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_figure_caption: bool,
@@ -120,6 +123,7 @@ impl SourceLocation {
             heading_level: None,
             publication_quote: false,
             docx_footnote: false,
+            docx_endnote: false,
             docx_figure_caption: false,
             epub_caption_dom_path: Vec::new(),
             epub_head_title_duplicates: None,

@@ -171,9 +171,17 @@ manuscript and reports that fallback. Use source-aware EPUB to retain the
 original package and its note links.
 Re-import has been exercised after a LibreOffice save; neither this nor the
 OOXML structural tests substitute for native Microsoft Word verification.
-This does not add general Word footnote import, native endnotes, or native
-republication of notes in an arbitrary Word source. For a separate, explicitly
-typed EPUB endnotes section containing a simple ordered list, a verified
+This does not add general Word note import or native endnote export. When a
+generated Word copy is reopened after editing, a verified single-section,
+continuous decimal endnote story is recovered into a visible endnotes chapter.
+Its original number is also recovered at the citation, independently of any
+footnotes. More complex or unverified endnote stories in that profile stop the
+import rather than silently dropping note text. Regenerated Word keeps the
+recovered text visible without writing a native endnote story. The Word
+export notice and its saved status disclose this; keep your original Word
+file for native endnotes.
+For a separate, explicitly typed EPUB endnotes section containing a simple
+ordered list, a verified
 numeric citation and return link protect the original reference number from
 accidental edits. The offline reading preview can move from that verified
 citation to the endnote in its original chapter and back to the same citation.

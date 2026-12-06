@@ -166,6 +166,9 @@ pub struct ExportRecord {
     /// This Word copy retained EPUB note text but does not have native notes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnotes_as_text: bool,
+    /// Recovered Word endnotes are visible text, not native notes in this new copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_endnotes_as_text: bool,
     /// Confirmed local EPUB images omitted from this Word output.
     #[serde(default, skip_serializing_if = "no_omitted_images")]
     pub epub_figures_omitted: usize,
@@ -367,6 +370,9 @@ pub struct ExportSummary {
     pub copy_state: ExportCopyState,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub epub_footnotes_as_text: bool,
+    /// Recovered Word endnotes are visible text, not native notes in this new copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_endnotes_as_text: bool,
     /// Confirmed local EPUB images omitted from this Word output.
     #[serde(default, skip_serializing_if = "no_omitted_images")]
     pub epub_figures_omitted: usize,

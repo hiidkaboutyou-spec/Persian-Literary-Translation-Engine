@@ -105,7 +105,16 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         entry.read_to_string(&mut xml)?;
     }
     drop(entry);
+    let original_counts = if native_note_profile && xml.contains("endnoteReference") {
+        Some(native_notes::reference_counts(&xml).ok_or_else(unsupported_native_endnotes)?)
+    } else {
+        None
+    };
     let xml = without_generated_contents(&xml);
+    let (native_footnote_count, native_endnote_count) = original_counts.unwrap_or_default();
+    if native_endnote_count > 0 && native_notes::reference_counts(&xml) != original_counts {
+        return Err(unsupported_native_endnotes());
+    }
     let core_title = core
         .as_deref()
         .and_then(|value| extract_element(value, "dc:title"))
@@ -119,11 +128,18 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .and_then(|value| extract_element(value, "dc:language"));
     // External and previously exported DOCX retain their exact historical
     // parsing behavior so existing source fingerprints do not change.
-    let mut native_notes = if native_note_profile {
-        native_notes::read_notes(&mut archive, &xml).ok_or_else(unsupported_native_notes)?
+    let mut native_endnotes = if native_endnote_count > 0 {
+        native_notes::read_endnotes(&mut archive, &xml).ok_or_else(unsupported_native_endnotes)?
     } else {
         Default::default()
     };
+    let mut native_notes =
+        if native_note_profile && (native_endnote_count == 0 || native_footnote_count > 0) {
+            native_notes::read_notes(&mut archive, &xml).ok_or_else(unsupported_native_notes)?
+        } else {
+            Default::default()
+        };
+    let mut endnote_bodies = Vec::new();
     let preserve_docx_soft_breaks = native_note_profile
         || matches!(
             profile.as_deref(),
@@ -145,24 +161,26 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     for (index, paragraph_xml) in collect_elements(&xml, "w:p").into_iter().enumerate() {
         let offset = paragraph_xml.as_ptr() as usize - xml.as_ptr() as usize;
         let notes = native_notes.remove(&offset);
-        // Insert verified, canonical ASCII labels only into the ingestion
-        // text view. The DOCX stays editable and has no duplicate text labels.
-        let augmented = notes
-            .as_deref()
-            .and_then(|notes| restore_automatic_labels(paragraph_xml, offset, notes));
-        if augmented.is_none()
-            && notes
-                .iter()
-                .flatten()
-                .any(|note| note.automatic_label.is_some())
-        {
-            return Err(unsupported_native_notes());
+        let endnotes = native_endnotes.remove(&offset);
+        // Insert verified ASCII label text only into the ingestion view,
+        // ordered by the actual markers even when both stories share a line.
+        let markers = || notes.iter().flatten().chain(endnotes.iter().flatten());
+        let augmented = restore_automatic_labels(paragraph_xml, offset, markers());
+        if augmented.is_none() && markers().any(|note| note.automatic_label.is_some()) {
+            return Err(if endnotes.is_some() {
+                unsupported_native_endnotes()
+            } else {
+                unsupported_native_notes()
+            });
         }
         let text = extract_docx_text_with_profile(
             augmented.as_deref().unwrap_or(paragraph_xml),
             preserve_docx_soft_breaks,
         );
         if text.trim().is_empty() {
+            if endnotes.is_some() {
+                return Err(unsupported_native_endnotes());
+            }
             if notes.is_some() {
                 return Err(unsupported_native_notes());
             }
@@ -200,6 +218,12 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
         blocks.push(ParsedBlock { kind, text, source });
+        if let Some(notes) = endnotes {
+            if kind == BlockKind::SceneBreak || (verify_generated_cover && index < 2) {
+                return Err(unsupported_native_endnotes());
+            }
+            endnote_bodies.extend(notes);
+        }
         // The checked XML reader records exact byte offsets; the historical
         // main-story slices must match them, not just nearby paragraph text.
         if let Some(notes) = notes {
@@ -222,6 +246,9 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     if !native_notes.is_empty() {
         return Err(unsupported_native_notes());
     }
+    if !native_endnotes.is_empty() || endnote_bodies.len() != native_endnote_count {
+        return Err(unsupported_native_endnotes());
+    }
     // A standard cover that repeats core metadata is not an extra chapter.
     // Keep a title-only file readable, and never discard a mismatched title.
     if exact_cover_title && exact_cover_credit && blocks.len() > 2 {
@@ -233,6 +260,30 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     }
     if blocks.is_empty() {
         return Err(DocumentError::EmptyDocument(path.to_path_buf()));
+    }
+    if !endnote_bodies.is_empty() {
+        let mut section = base.clone();
+        section.resource = Some(native_notes::ENDNOTE_PART.into());
+        section.block_id = Some("word-endnotes-section".into());
+        blocks.push(ParsedBlock {
+            kind: BlockKind::Heading(1),
+            text: "یادداشت‌های پایانی".into(),
+            source: section,
+        });
+        for note in endnote_bodies {
+            let Some((_, label)) = note.automatic_label else {
+                return Err(unsupported_native_endnotes());
+            };
+            let mut source = base.clone();
+            source.resource = Some(native_notes::ENDNOTE_PART.into());
+            source.block_id = Some(format!("word-endnote-{}", note.id));
+            source.docx_endnote = true;
+            blocks.push(ParsedBlock {
+                kind: BlockKind::Paragraph,
+                text: format!("{label}. {}", note.text),
+                source,
+            });
+        }
     }
     let mut metadata = std::collections::BTreeMap::new();
     if let Some(value) = &author {
@@ -267,17 +318,18 @@ fn is_native_note_profile(profile: Option<&str>) -> bool {
     )
 }
 
-fn restore_automatic_labels(
+fn restore_automatic_labels<'a>(
     paragraph: &str,
     offset: usize,
-    notes: &[native_notes::Note],
+    notes: impl Iterator<Item = &'a native_notes::Note>,
 ) -> Option<String> {
     let mut output = None::<String>;
     let mut last = 0;
-    for (end, label) in notes
-        .iter()
+    let mut ordered = notes
         .filter_map(|note| note.automatic_label.as_ref())
-    {
+        .collect::<Vec<_>>();
+    ordered.sort_by_key(|(end, _)| *end);
+    for (end, label) in ordered {
         let local = end.checked_sub(offset)?;
         let prefix = paragraph.get(last..local)?;
         // A logical note number cannot change protected manuscript text or XML
@@ -300,6 +352,12 @@ fn restore_automatic_labels(
 fn unsupported_native_notes() -> DocumentError {
     DocumentError::InvalidStructure(
         "generated Word footnotes could not be read without losing note content".into(),
+    )
+}
+
+fn unsupported_native_endnotes() -> DocumentError {
+    DocumentError::InvalidStructure(
+        "Word endnotes in this generated copy cannot be read safely. Keep this file and move the notes to visible text in a separate copy before reimporting.".into(),
     )
 }
 

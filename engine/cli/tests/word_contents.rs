@@ -52,3 +52,52 @@ fn word_contents_export_is_opt_in_and_does_not_replace_plain_docx() {
         document_engine::load_docx_file(&outlined).unwrap().text
     );
 }
+
+#[test]
+fn cli_discloses_plain_text_for_recovered_word_endnotes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mixed.docx");
+    let fixture = include_bytes!(
+        "../../crates/project-engine/tests/fixtures/cycle14-mixed-word-stories.docx"
+    );
+    std::fs::write(&source, fixture).unwrap();
+    let project = dir.path().join("project");
+    let pr = project.to_str().unwrap();
+    let cli = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_literary-engine"))
+            .arg("project")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        o
+    };
+    for args in [
+        vec!["create", pr, "--name", "Mixed note project"],
+        vec!["import", pr, source.to_str().unwrap()],
+        vec!["analyze", pr],
+        vec!["translate", pr, "--provider", "echo"],
+    ] {
+        cli(&args);
+    }
+    let exported = cli(&["export", pr, "--word-contents"]);
+    assert!(String::from_utf8_lossy(&exported.stderr)
+        .contains("endnotes are plain text in this Word copy; keep the original Word file"));
+    let status = cli(&["status", pr]);
+    assert!(String::from_utf8_lossy(&status.stdout)
+        .contains("endnotes are plain text in this Word copy"));
+    let parsed =
+        document_engine::ingest_file(project.join("exports/manuscript-with-contents.docx"))
+            .unwrap();
+    assert!(
+        parsed
+            .translation_units()
+            .any(|u| u.original_text == "98. متنِ ثبت‌شدهٔ یادداشتِ پایان کتاب."
+                && !u.source.docx_endnote)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}
