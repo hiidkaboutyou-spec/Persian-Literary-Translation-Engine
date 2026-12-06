@@ -72,6 +72,8 @@ pub(super) struct Node {
     pub(super) text: String,
     pub(super) offset: usize,
     pub(super) foreign_attrs: bool,
+    pub(super) other_foreign_attrs: bool,
+    pub(super) hyperlink_relationship_id: Option<String>,
     end: usize,
     empty_element: bool,
 }
@@ -159,6 +161,8 @@ pub(super) fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option
         };
         let mut attrs = BTreeMap::new();
         let mut foreign_attrs = false;
+        let mut other_foreign_attrs = false;
+        let mut hyperlink_relationship_id = None;
         for attr in tag.attributes() {
             let attr = attr.ok()?;
             let (resolved, key) = reader.resolver().resolve_attribute(attr.key);
@@ -170,10 +174,21 @@ pub(super) fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option
                     return None
                 }
                 ResolveResult::Bound(ns) if namespace == WORD && ns.as_ref() == WORD => {}
+                ResolveResult::Bound(ns)
+                    if namespace == WORD && name == "hyperlink" && key.as_ref() == b"id"
+                        && ns.as_ref() == b"http://schemas.openxmlformats.org/officeDocument/2006/relationships" =>
+                {
+                    foreign_attrs = true;
+                    if hyperlink_relationship_id.replace(attr.normalized_value(XmlVersion::Implicit1_0).ok()?.into_owned()).is_some() {
+                        return None;
+                    }
+                    continue;
+                }
                 ResolveResult::Unbound if namespace != WORD => {}
                 ResolveResult::Unknown(_) => return None,
                 _ => {
                     foreign_attrs = true;
+                    other_foreign_attrs = true;
                     continue;
                 }
             }
@@ -193,6 +208,8 @@ pub(super) fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option
             parent,
             attrs,
             foreign_attrs,
+            other_foreign_attrs,
+            hyperlink_relationship_id,
             offset,
             end: usize::try_from(reader.buffer_position()).ok()?,
             empty_element: !start,
