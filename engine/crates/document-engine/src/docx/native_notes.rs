@@ -784,24 +784,39 @@ pub(crate) fn verify_generated_endnote_xml(
     notes: &str,
     settings: &str,
     expected: &[(String, String)],
+    footnotes: usize,
 ) -> bool {
-    if reference_counts(document) != Some((0, expected.len())) {
-        return false;
-    }
-    map_story_xml(document, notes, Some(settings), Story::Endnote).is_some_and(|map| {
-        map.values()
-            .flatten()
-            .map(|note| {
-                let label = note
-                    .automatic_label
-                    .as_ref()
-                    .map(|(_, label)| label.as_str());
-                (label, note.text.as_str())
-            })
-            .eq(expected
-                .iter()
-                .map(|(label, text)| (Some(label.as_str()), text.as_str())))
-    })
+    reference_counts(document) == Some((footnotes, expected.len()))
+        && map_story_xml(document, notes, Some(settings), Story::Endnote)
+            .is_some_and(|map| exact_automatic_note_text(map, expected))
+}
+
+pub(crate) fn verify_generated_automatic_footnote_xml(
+    document: &str,
+    notes: &str,
+    settings: &str,
+    expected: &[(String, String)],
+) -> bool {
+    map_story_xml(document, notes, Some(settings), Story::Footnote)
+        .is_some_and(|map| exact_automatic_note_text(map, expected))
+}
+
+fn exact_automatic_note_text(
+    map: BTreeMap<usize, Vec<Note>>,
+    expected: &[(String, String)],
+) -> bool {
+    map.values()
+        .flatten()
+        .map(|note| {
+            let label = note
+                .automatic_label
+                .as_ref()
+                .map(|(_, label)| label.as_str());
+            (label, note.text.as_str())
+        })
+        .eq(expected
+            .iter()
+            .map(|(label, text)| (Some(label.as_str()), text.as_str())))
 }
 
 fn map_note_xml(

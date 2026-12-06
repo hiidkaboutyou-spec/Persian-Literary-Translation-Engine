@@ -2834,12 +2834,15 @@ fn export_docx(
     let expected = total.checked_sub(separate).unwrap_or(total);
     let images = read_verified_publication_figures(manuscript, manifest)?;
     if manuscript.source.format == DocumentFormat::Docx
-        && total == 0
-        && book.note_references.is_empty()
+        && total == expected
+        && book
+            .note_references
+            .iter()
+            .all(|note| !note.endnote && !note.separate_resource)
         && images.figures.is_empty()
-        && try_export_native_word_endnotes(output, &book, manuscript, with_contents)?
+        && try_export_native_word_endnotes(output, &book, manuscript, with_contents, total)?
     {
-        return Ok((false, true, images.omitted_local_images));
+        return Ok((total > 0, true, images.omitted_local_images));
     }
     let safe_navigation = if total == 0 {
         bind_custom_word_endnote_fallback(&book, manuscript)
@@ -2907,6 +2910,7 @@ fn try_export_native_word_endnotes(
     book: &document_engine::BookIr,
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
+    footnotes: usize,
 ) -> Result<bool, ApplicationError> {
     let Some(chapter) = manuscript.chapters.last().filter(|chapter| {
         chapter.source.resource.as_deref() == Some("word/endnotes.xml")
@@ -2922,11 +2926,12 @@ fn try_export_native_word_endnotes(
     let verified = bind_recovered_word_endnotes(&mut edition, manuscript, true);
     if count == 0
         || verified.len() != count
-        || !document_engine::export::export_recovered_word_endnotes(
+        || !document_engine::export::export_recovered_word_note_stories(
             output,
             &edition,
             with_contents,
             &document_engine::primary_heading_block_id(&chapter.id),
+            footnotes,
         )
         .map_err(|error| {
             ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
@@ -2951,6 +2956,16 @@ fn try_export_native_word_endnotes(
             .filter(|note| note.automatic_endnote)
             .count()
             != count
+        || reopened
+            .translation_units()
+            .filter(|p| p.source.docx_footnote)
+            .count()
+            != footnotes
+        || reopened
+            .translation_units()
+            .map(|p| p.source.docx_native_footnote_marks.len())
+            .sum::<usize>()
+            != footnotes
     {
         return Err(reopen_error());
     }
