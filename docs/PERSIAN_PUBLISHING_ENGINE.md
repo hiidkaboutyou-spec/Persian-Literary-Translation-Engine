@@ -167,8 +167,11 @@ Re-importing the bounded generated package restores the reference number in
 the prose and the exact note text after its reference paragraph. Ordinary or
 ambiguous links do not acquire a note role. If any note is unresolved or
 outside this profile, the entire Word copy keeps its note text in the
-manuscript and reports that fallback. Use source-aware EPUB to retain the
-original package and its note links.
+manuscript and reports that fallback. If a separate EPUB note already has a
+verified citation and return, Word keeps it in its existing chapter and
+creates internal links between them, without manufacturing a native
+footnote or adding words. Use source-aware EPUB to retain the original
+package and its note links.
 Re-import has been exercised after a LibreOffice save; neither this nor the
 OOXML structural tests substitute for native Microsoft Word verification.
 This does not add general Word note import or native endnote export. When a

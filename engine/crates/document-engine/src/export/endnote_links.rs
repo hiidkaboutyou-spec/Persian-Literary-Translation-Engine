@@ -1,4 +1,4 @@
-//! Word navigation for source-verified endnotes that stay in the Notes chapter.
+//! Word navigation for source-verified notes that stay in a separate chapter.
 //! In-flow text and the document's native footnote story are untouched.
 use super::{notes, Bookmark, DocxNavigation};
 use crate::{BookBlock, BookIr, InlineSpan};
@@ -24,7 +24,11 @@ impl<'a> EndnoteLinks<'a> {
         navigation: &DocxNavigation<'_>,
         native: Option<&notes::Notes<'_>>,
     ) -> Self {
-        let references = || book.note_references.iter().filter(|r| r.endnote);
+        let references = || {
+            book.note_references
+                .iter()
+                .filter(|r| r.endnote || r.separate_resource)
+        };
         let count = references().count();
         if count == 0 || count > MAX_LINKS {
             return Self::default();
@@ -64,7 +68,11 @@ impl<'a> EndnoteLinks<'a> {
             let (Some(id), Some(back_id)) = (ids.next(), ids.next()) else {
                 return Self::default();
             };
-            let name = format!("BookEndnote_{id}");
+            let name = if reference.endnote {
+                format!("BookEndnote_{id}")
+            } else {
+                format!("BookSeparateNote_{id}")
+            };
             let back_name = format!("BookNoteOrigin_{back_id}");
             let reverse = reference
                 .return_span
@@ -179,6 +187,7 @@ mod tests {
             },
             label: LABEL.into(),
             endnote: true,
+            separate_resource: false,
             return_span: None,
         };
         (book, r)
@@ -255,6 +264,7 @@ mod tests {
                 },
                 label: "1".into(),
                 endnote: false,
+                separate_resource: false,
                 return_span: None,
             },
         ])
@@ -361,6 +371,7 @@ mod tests {
             },
             label: other_label.into(),
             endnote: true,
+            separate_resource: false,
             return_span: Some(InlineSpan {
                 start: second_body.len() - label.len(),
                 end: second_body.len(),
@@ -390,6 +401,28 @@ mod tests {
             linked.links("body")[0].target,
             linked.links("body2")[0].target
         );
+    }
+
+    #[test]
+    fn separate_footnote_links_without_creating_a_native_note_story() {
+        let (mut book, mut r) = book();
+        r.endnote = false;
+        r.separate_resource = true;
+        book.set_verified_note_references(vec![r]).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("separate.docx");
+        assert!(!super::super::export_canonical_book(&path, &book, true, 1).unwrap());
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut body = String::new();
+        z.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut body)
+            .unwrap();
+        assert!(body.contains(r#"w:anchor="BookSeparateNote_3""#));
+        assert!(body.contains(r#"w:name="BookSeparateNote_3""#));
+        assert!(body.contains(NOTE));
+        assert!(z.by_name("word/footnotes.xml").is_err());
+        assert!(z.by_name("word/endnotes.xml").is_err());
     }
 
     #[test]

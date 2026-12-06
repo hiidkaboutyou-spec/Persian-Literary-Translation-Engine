@@ -40,7 +40,11 @@ pub(super) fn automatic_settings(start: u32) -> String {
 
 impl<'a> Notes<'a> {
     pub fn from_book(book: &'a BookIr, nav: &DocxNavigation<'_>, expected: usize) -> Option<Self> {
-        let footnotes = || book.note_references.iter().filter(|r| !r.endnote);
+        let footnotes = || {
+            book.note_references
+                .iter()
+                .filter(|r| !r.endnote && !r.separate_resource)
+        };
         if expected == 0
             || expected != footnotes().count()
             || expected > crate::docx::native_notes::MAX_NOTES
@@ -187,6 +191,7 @@ mod tests {
                 target_block_id: target.into(),
                 label: label.into(),
                 endnote: false,
+                separate_resource: false,
                 return_span: None,
                 span: InlineSpan {
                     start,
@@ -302,6 +307,7 @@ mod tests {
                         target_block_id: target.into(),
                         label: label.into(),
                         endnote: false,
+                        separate_resource: false,
                         return_span: None,
                         span: InlineSpan { start, end: from },
                     }
@@ -371,6 +377,7 @@ mod tests {
                 target_block_id: notes.into(),
                 label: label.into(),
                 endnote: false,
+                separate_resource: false,
                 return_span: None,
                 span: InlineSpan {
                     start,

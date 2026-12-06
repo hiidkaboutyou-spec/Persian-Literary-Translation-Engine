@@ -4180,6 +4180,7 @@ fn cross_document_epub_note_protects_the_marker_and_keeps_its_notes_section() {
         note.source.resource.as_deref()
     );
     assert_eq!(binding.label, "1");
+    assert_eq!(binding.return_marker_id.as_deref(), Some("m1"));
     assert_eq!(
         Some(&binding.target_block_id),
         note.source.block_id.as_ref()
