@@ -19,6 +19,9 @@ pub(super) struct Notes<'a> {
     pub xml: String,
     pub automatic: Option<(AutomaticFormat, u32)>,
     pub endnote_text: Vec<(String, String)>,
+    pub footnote_text: Vec<(String, String)>,
+    pub mixed_footnotes_xml: Option<String>,
+    pub mixed_footnote_numbering: Option<(AutomaticFormat, u32)>,
 }
 
 pub(super) const PART_TYPE: &str = r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#;
@@ -38,18 +41,26 @@ pub(super) fn plain_run(run: &crate::InlineRun) -> bool {
 }
 
 impl<'a> Notes<'a> {
-    pub fn properties(&self) -> String {
-        let (kind, position) = if self.endnote_text.is_empty() {
-            ("footnotePr", "")
-        } else {
+    fn numbering(endnotes: bool, automatic: Option<(AutomaticFormat, u32)>) -> String {
+        let (kind, position) = if endnotes {
             ("endnotePr", r#"<w:pos w:val="docEnd"/>"#)
+        } else {
+            ("footnotePr", "")
         };
-        self.automatic.map_or_else(String::new, |(format, start)| {
+        automatic.map_or_else(String::new, |(format, start)| {
             let number_format = format.word_name();
             format!(
                 r#"<w:{kind}>{position}<w:numFmt w:val="{number_format}"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:{kind}>"#
             )
         })
+    }
+
+    pub fn properties(&self) -> String {
+        format!(
+            "{}{}",
+            Self::numbering(false, self.mixed_footnote_numbering),
+            Self::numbering(!self.endnote_text.is_empty(), self.automatic)
+        )
     }
 
     pub fn settings(&self) -> Option<String> {
@@ -59,11 +70,41 @@ impl<'a> Notes<'a> {
         ))
     }
 
+    pub fn parts(&self) -> [Option<&str>; 2] {
+        if self.endnote_text.is_empty() {
+            [Some(&self.xml), None]
+        } else {
+            [self.mixed_footnotes_xml.as_deref(), Some(&self.xml)]
+        }
+    }
+
+    pub fn with_automatic_footnotes(mut self, footnotes: Self) -> Option<Self> {
+        if self.endnote_text.is_empty()
+            || !footnotes.endnote_text.is_empty()
+            || !self.bodies.is_disjoint(&footnotes.bodies)
+        {
+            return None;
+        }
+        self.mixed_footnote_numbering = Some(footnotes.automatic?);
+        self.mixed_footnotes_xml = Some(footnotes.xml);
+        self.footnote_text = footnotes.footnote_text;
+        self.bodies.extend(footnotes.bodies);
+        for (id, marks) in footnotes.marks {
+            let combined = self.marks.entry(id).or_default();
+            combined.extend(marks);
+            combined.sort_by_key(|m| m.start);
+            if combined.windows(2).any(|pair| pair[0].end > pair[1].start) {
+                return None;
+            }
+        }
+        Some(self)
+    }
+
     /// The caller has supplied only provenance-checked native endnote pairs
     /// and has verified the synthetic chapter separately. Do not mix stories.
     pub fn from_recovered_endnotes(book: &'a BookIr, nav: &DocxNavigation<'_>) -> Option<Self> {
         use crate::docx::native_notes::{MAX_NOTES, MAX_PART};
-        let count = book.note_references.len();
+        let count = book.note_references.iter().filter(|r| r.endnote).count();
         if count == 0 || count > MAX_NOTES {
             return None;
         }
@@ -77,7 +118,10 @@ impl<'a> Notes<'a> {
             .collect::<BTreeMap<_, _>>();
         let mut refs = BTreeMap::<&str, Vec<_>>::new();
         for r in &book.note_references {
-            if !r.endnote || !r.separate_resource || r.return_span.is_some() {
+            if !r.endnote {
+                continue;
+            }
+            if !r.separate_resource || r.return_span.is_some() {
                 return None;
             }
             refs.entry(&r.source_block_id).or_default().push(r);
@@ -87,6 +131,9 @@ impl<'a> Notes<'a> {
             bodies: BTreeSet::new(),
             automatic: None,
             endnote_text: Vec::with_capacity(count),
+            footnote_text: Vec::new(),
+            mixed_footnotes_xml: None,
+            mixed_footnote_numbering: None,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
@@ -247,6 +294,9 @@ impl<'a> Notes<'a> {
             bodies: BTreeSet::new(),
             automatic: automatic_start.map(|start| (AutomaticFormat::Decimal, start)),
             endnote_text: Vec::new(),
+            footnote_text: Vec::with_capacity(expected),
+            mixed_footnotes_xml: None,
+            mixed_footnote_numbering: None,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
@@ -306,6 +356,12 @@ impl<'a> Notes<'a> {
                     }
                 }
                 notes.xml.push_str("</w:p></w:footnote>");
+                if automatic {
+                    notes.footnote_text.push((
+                        r.label.clone(),
+                        body.runs.iter().map(|r| r.text.as_str()).collect(),
+                    ));
+                }
                 next += 1;
             }
             notes.marks.insert(block.id(), marks);

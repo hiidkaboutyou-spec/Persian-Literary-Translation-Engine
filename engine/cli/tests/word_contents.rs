@@ -86,29 +86,70 @@ fn cli_discloses_endnote_fallback_but_does_not_warn_for_retained_native_footnote
         cli(&args);
     }
     let exported = cli(&["export", pr, "--word-contents"]);
-    assert!(String::from_utf8_lossy(&exported.stderr)
-        .contains("endnotes are plain text in this Word copy; keep the original Word file"));
-    assert!(!String::from_utf8_lossy(&exported.stderr).contains("recovered Word footnotes"));
-    let status = cli(&["status", pr]);
-    assert!(String::from_utf8_lossy(&status.stdout)
-        .contains("endnotes are plain text in this Word copy"));
-    assert!(!String::from_utf8_lossy(&status.stdout).contains("recovered Word footnotes"));
-    let parsed =
-        document_engine::ingest_file(project.join("exports/manuscript-with-contents.docx"))
-            .unwrap();
-    assert!(
-        parsed
-            .translation_units()
-            .any(|u| u.original_text == "98. متنِ ثبت‌شدهٔ یادداشتِ پایان کتاب."
-                && !u.source.docx_endnote)
-    );
+    let warnings = String::from_utf8_lossy(&exported.stderr);
+    assert!(!warnings.contains("endnotes are plain text"));
+    assert!(!warnings.contains("recovered Word footnotes"));
+    let native_path = project.join("exports/manuscript-with-contents.docx");
+    let native_bytes = std::fs::read(&native_path).unwrap();
+    let parsed = document_engine::ingest_file(&native_path).unwrap();
+    assert!(parsed
+        .translation_units()
+        .any(|u| u.original_text == "98. متنِ ثبت‌شدهٔ یادداشتِ پایان کتاب." && u.source.docx_endnote));
     assert!(parsed
         .translation_units()
         .any(|u| u.original_text == "توضیحِ ثبت‌شده. بازگشت" && u.source.docx_footnote));
+
+    let editor = dir.path().join("endnotes.html");
+    cli(&["editor-html", pr, "2", editor.to_str().unwrap()]);
+    let editor = std::fs::read_to_string(editor).unwrap();
+    let snapshot = editor
+        .split_once(r#"<script id="snapshot" type="application/json">"#)
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let snapshot: serde_json::Value = serde_json::from_str(snapshot).unwrap();
+    let item = &snapshot["paragraphs"][0];
+    let packet = dir.path().join("unverified-ordinal.json");
+    let text = "99. متن یادداشت را در نسخهٔ آفلاین ویرایش کردیم.";
+    std::fs::write(
+        &packet,
+        serde_json::to_vec(&serde_json::json!({
+            "version":1,"project_id":snapshot["project_id"],"chapter_index":1,
+            "paragraph_id":item["paragraph_id"],"basis":item["basis"],"new_text":text,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    cli(&["editor-apply", pr, packet.to_str().unwrap()]);
+    let exported = cli(&["export", pr, "--word-contents"]);
+    let warnings = String::from_utf8_lossy(&exported.stderr);
+    assert!(
+        warnings.contains("endnotes are plain text in this Word copy; keep the original Word file")
+    );
+    assert!(!warnings.contains("recovered Word footnotes"));
     let json = cli(&["status", pr, "--format", "json"]);
     let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    let exports = json["exports"].as_array().unwrap();
-    let docx = exports.iter().find(|e| e["format"] == "docx").unwrap();
-    assert!(docx.get("docx_footnotes_as_text").is_none());
+    let entry = json["exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["format"] == "docx" && e["docx_endnotes_as_text"] == true)
+        .unwrap();
+    assert!(entry.get("docx_footnotes_as_text").is_none());
+    let fallback = document_engine::ingest_file(
+        project
+            .join("exports")
+            .join(entry["relative_path"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert!(fallback
+        .translation_units()
+        .any(|u| u.original_text == text && !u.source.docx_endnote));
+    assert!(fallback
+        .translation_units()
+        .any(|u| u.original_text == "توضیحِ ثبت‌شده. بازگشت" && u.source.docx_footnote));
+    assert_eq!(std::fs::read(&native_path).unwrap(), native_bytes);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }

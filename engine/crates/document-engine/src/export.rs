@@ -28,7 +28,7 @@ enum WordLayout<'a> {
         with_cover_credit: bool,
         has_quotes: bool,
         has_in_flow_note_links: bool,
-        native_notes: Option<(&'a str, bool)>,
+        native_notes: [Option<&'a str>; 2],
         note_settings: Option<&'a str>,
         figures: &'a figures::WordFigures<'a>,
     },
@@ -126,7 +126,27 @@ pub fn export_recovered_word_endnotes(
     with_contents: bool,
     synthetic_heading: &str,
 ) -> Result<bool, DocumentError> {
-    let count = book.note_references.len();
+    export_recovered_word_note_stories(path, book, with_contents, synthetic_heading, 0)
+}
+
+/// Keep both native Word stories when the complete recovered automatic
+/// footnotes and endnotes are independently verified. Failure is read-only.
+pub fn export_recovered_word_note_stories(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    synthetic_heading: &str,
+    footnotes: usize,
+) -> Result<bool, DocumentError> {
+    let count = book.note_references.iter().filter(|r| r.endnote).count();
+    if book.note_references.len() != count + footnotes
+        || book
+            .note_references
+            .iter()
+            .any(|r| !r.endnote && r.separate_resource)
+    {
+        return Ok(false);
+    }
     if count == 0 || count > crate::docx::native_notes::MAX_NOTES {
         return Ok(false);
     }
@@ -143,7 +163,7 @@ pub fn export_recovered_word_endnotes(
                 || !book
                     .note_references
                     .iter()
-                    .any(|r| r.target_block_id == b.id())
+                    .any(|r| r.endnote && r.target_block_id == b.id())
         })
     {
         return Ok(false);
@@ -154,7 +174,7 @@ pub fn export_recovered_word_endnotes(
         path,
         &edition,
         with_contents,
-        count,
+        footnotes,
         &Default::default(),
         true,
     )
@@ -191,7 +211,14 @@ fn export_canonical_story(
         None
     };
     let mut notes = if recovered_endnotes {
-        notes::Notes::from_recovered_endnotes(book, &navigation)
+        notes::Notes::from_recovered_endnotes(book, &navigation).and_then(|endnotes| {
+            if expected == 0 {
+                Some(endnotes)
+            } else {
+                let footnotes = notes::Notes::from_book(book, &navigation, expected)?;
+                endnotes.with_automatic_footnotes(footnotes)
+            }
+        })
     } else {
         notes::Notes::from_book(book, &navigation, expected)
     };
@@ -219,7 +246,20 @@ fn export_canonical_story(
                     &candidate.xml,
                     settings,
                     &candidate.endnote_text,
-                )
+                    expected,
+                ) && if expected == 0 {
+                    candidate.mixed_footnotes_xml.is_none()
+                } else {
+                    candidate.footnote_text.len() == expected
+                        && candidate.mixed_footnotes_xml.as_deref().is_some_and(|xml| {
+                            crate::docx::native_notes::verify_generated_automatic_footnote_xml(
+                                &prose,
+                                xml,
+                                settings,
+                                &candidate.footnote_text,
+                            )
+                        })
+                }
             })
         } else {
             crate::docx::native_notes::verify_generated_xml(
@@ -259,7 +299,7 @@ fn export_canonical_story(
                 .note_references
                 .iter()
                 .any(|r| r.endnote || r.separate_resource),
-            native_notes: notes.as_ref().map(|n| (n.xml.as_str(), recovered_endnotes)),
+            native_notes: notes.as_ref().map_or([None; 2], notes::Notes::parts),
             note_settings: proposed_settings.as_deref().filter(|_| notes.is_some()),
             figures: &figures,
         },
@@ -314,7 +354,7 @@ fn write_docx_package(
             figures,
             ..
         } => (native_notes, note_settings, Some(figures)),
-        WordLayout::Legacy => (None, None, None),
+        WordLayout::Legacy => ([None; 2], None, None),
     };
     if let Some(figures) = figures.filter(|f| !f.is_empty()) {
         // Word package defaults precede overrides.
@@ -335,18 +375,26 @@ fn write_docx_package(
             .replace("</w:styles>", &format!("{}\n</w:styles>", figures::STYLES))
             .into();
     }
-    if let Some((_, is_endnote)) = native_notes {
-        let (part_type, part_rel) = if is_endnote {
-            (notes::ENDNOTE_PART_TYPE, notes::ENDNOTE_PART_REL)
-        } else {
-            (notes::PART_TYPE, notes::PART_REL)
-        };
+    for (part, part_type, part_rel) in [
+        (native_notes[0], notes::PART_TYPE, notes::PART_REL),
+        (
+            native_notes[1],
+            notes::ENDNOTE_PART_TYPE,
+            notes::ENDNOTE_PART_REL,
+        ),
+    ] {
+        if part.is_none() {
+            continue;
+        }
         types = types
             .replace("</Types>", &format!("{part_type}\n</Types>"))
             .into();
         relationships = relationships
             .replace("</Relationships>", &format!("{part_rel}\n</Relationships>"))
             .into();
+    }
+    let has_native_notes = native_notes.iter().any(Option::is_some);
+    if has_native_notes {
         styles = styles.replace("</w:styles>", r#"<w:style w:type="paragraph" w:styleId="BookFootnote"><w:name w:val="Book Footnote"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:spacing w:after="80" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style></w:styles>"#).into();
     }
     if note_settings.is_some() {
@@ -370,7 +418,7 @@ fn write_docx_package(
             has_in_flow_note_links: true,
             ..
         }
-    ) && native_notes.is_none()
+    ) && !has_native_notes
         && crate::docx::local_note_graph::supports_written_profile(
             &crate::docx::without_generated_contents(document),
             &relationships,
@@ -409,7 +457,7 @@ fn write_docx_package(
                     ..
                 }
             ),
-            native_notes.is_some(),
+            has_native_notes,
         ),
         deflated,
     )?;
@@ -430,13 +478,13 @@ fn write_docx_package(
         )?;
     }
 
-    if let Some((xml, is_endnote)) = native_notes {
-        let part = if is_endnote {
-            crate::docx::native_notes::ENDNOTE_PART
-        } else {
-            crate::docx::native_notes::PART
-        };
-        write_part(&mut archive, part, xml, deflated)?;
+    for (part, xml) in [
+        (crate::docx::native_notes::PART, native_notes[0]),
+        (crate::docx::native_notes::ENDNOTE_PART, native_notes[1]),
+    ] {
+        if let Some(xml) = xml {
+            write_part(&mut archive, part, xml, deflated)?;
+        }
     }
     if let Some(xml) = note_settings {
         write_part(
@@ -1428,7 +1476,7 @@ mod tests {
                     with_cover_credit: verified_profile,
                     has_quotes: false,
                     has_in_flow_note_links: false,
-                    native_notes: None,
+                    native_notes: [None; 2],
                     note_settings: None,
                     figures: &Default::default(),
                 },

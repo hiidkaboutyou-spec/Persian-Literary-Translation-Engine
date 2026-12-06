@@ -235,8 +235,11 @@ Its original number is also recovered at the citation, independently of any
 footnotes. More complex or unverified endnote stories in that profile stop the
 import rather than silently dropping note text. Word can now keep a complete
 native endnote story made entirely of verified automatic endnotes (decimal
-1–9999 or explicit upper/lower Roman 1–3999, no mixed native footnotes).
-It recreates the exact
+1–9999 or explicit upper/lower Roman 1–3999). The same Word copy can also
+keep independently verified automatic decimal footnotes. The two stories
+keep separate Word settings and bodies, even when a paragraph cites both.
+If the endnote story cannot be verified, an otherwise valid footnote stays
+native and the endnote stays visible as text. It recreates the exact
 consecutive labels, paragraphs, and soft breaks; the Word copy is reopened
 before publication. If the original citation changes, a body is unverified,
 or the numbering or note story is outside this scope, the notes stay visible
