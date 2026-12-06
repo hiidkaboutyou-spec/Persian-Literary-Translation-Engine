@@ -372,8 +372,9 @@ pub async fn apply_local_editor_packet(
         let service = ApplicationService;
         let pending = service.prepare_offline_book_edit_file(&project, &path)?;
         let detail = format!(
-            "Chapter: {}\nParagraphs to revise: {}\nParagraph layout changes: {}\n\nSaving marks the current exports as previous copies.",
+            "Chapter: {}\nRevise chapter title: {}\nParagraphs to revise: {}\nParagraph layout changes: {}\n\nSaving marks the current exports as previous copies.",
             pending.chapter_index() + 1,
+            if pending.changes_title() { "Yes" } else { "No" },
             pending.paragraphs(),
             pending.layout_changes(),
         );

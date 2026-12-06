@@ -2188,7 +2188,10 @@ $("apply-editor-packet").addEventListener("click", () => withEditorTransfer(asyn
   markPublicationOlder(projectRoot);
   invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
   const noun = saved.saved_paragraphs === 1 ? "paragraph" : "paragraphs";
-  const prefix = `${saved.saved_paragraphs} ${noun} saved in chapter ${saved.chapter_index + 1}.`;
+  const revision = saved.saved_title
+    ? saved.saved_paragraphs ? `Title and ${saved.saved_paragraphs} ${noun}` : "Title"
+    : `${saved.saved_paragraphs} ${noun}`;
+  const prefix = `${revision} saved in chapter ${saved.chapter_index + 1}.`;
   if (saved.plain_text_refreshed) {
     showNotice(prefix + " Copy any unsaved desktop drafts before reloading the chapter.");
   } else {

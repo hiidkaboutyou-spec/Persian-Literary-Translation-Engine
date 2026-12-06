@@ -19,6 +19,8 @@ pub struct BookEditorChapter {
     pub project_name: String,
     pub chapter_index: usize,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_edit_basis: Option<String>,
     pub paragraphs: Vec<BookEditorParagraph>,
 }
 
@@ -86,6 +88,39 @@ pub(super) struct OfflineLayoutEdit {
     pub publication_split: Option<bool>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OfflineTitleEditBundle {
+    pub version: u32,
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub title: OfflineTitleEdit,
+    pub edits: Vec<OfflineLayoutEdit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OfflineTitleEdit {
+    pub basis: String,
+    pub new_title: String,
+}
+
+impl OfflineTitleEditBundle {
+    pub(super) fn validated_edits(&self) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
+        validate_header(self.version, 4, &self.project_id)?;
+        if !is_sha256_hex(&self.title.basis)
+            || self.title.new_title.len() > 2 * 1024
+            || !valid_publication_text(&self.title.new_title)
+            || self.title.new_title.chars().any(char::is_control)
+        {
+            return Err(ApplicationError::InvalidProject(
+                "invalid offline chapter-title draft".into(),
+            ));
+        }
+        layout_drafts(&self.edits, true)
+    }
+}
+
 pub(super) struct BookEditDraft<'a> {
     pub paragraph_id: &'a str,
     pub basis: &'a str,
@@ -116,19 +151,27 @@ impl OfflineLayoutEditBundle {
                 "a layout packet must include at least one explicit paragraph split change".into(),
             ));
         }
-        let drafts = self
-            .edits
-            .iter()
-            .map(|edit| BookEditDraft {
-                paragraph_id: &edit.paragraph_id,
-                basis: &edit.basis,
-                new_text: &edit.new_text,
-                publication_split: edit.publication_split,
-            })
-            .collect::<Vec<_>>();
-        validate_bundle(&drafts)?;
-        Ok(drafts)
+        layout_drafts(&self.edits, false)
     }
+}
+
+fn layout_drafts(
+    edits: &[OfflineLayoutEdit],
+    title: bool,
+) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
+    let drafts = edits
+        .iter()
+        .map(|edit| BookEditDraft {
+            paragraph_id: &edit.paragraph_id,
+            basis: &edit.basis,
+            new_text: &edit.new_text,
+            publication_split: edit.publication_split,
+        })
+        .collect::<Vec<_>>();
+    if !title || !drafts.is_empty() {
+        validate_bundle(&drafts)?;
+    }
+    Ok(drafts)
 }
 
 impl OfflineBookEdit {
@@ -308,9 +351,45 @@ pub(super) fn snapshot(
         project_id: manifest.project_id.clone(),
         project_name: manifest.name.clone(),
         chapter_index: chapter.chapter_index,
+        title_edit_basis: title_basis(manifest, source, &chapter)?,
         title: chapter.translated_title.unwrap_or(chapter.title),
         paragraphs,
     })
+}
+
+pub(super) fn title_basis(
+    manifest: &ProjectFile,
+    source: &Chapter,
+    chapter: &TranslatedChapter,
+) -> Result<Option<String>, ApplicationError> {
+    let title = chapter
+        .translated_title
+        .as_deref()
+        .unwrap_or(&chapter.title);
+    if title.len() > 8 * 1024
+        || title.chars().any(char::is_control)
+        || source.source.format == DocumentFormat::Epub
+            && (source.source.block_id.is_none()
+                || source.source.block_id != chapter.title_source_block_id)
+    {
+        return Ok(None);
+    }
+    let state = (
+        "offline-book-title/v1",
+        &manifest.project_id,
+        manifest.source.as_ref().map(|record| &record.fingerprint),
+        chapter.chapter_index,
+        &chapter.chapter_id,
+        &chapter.source_fingerprint,
+        &chapter.context_fingerprint,
+        &chapter.translation_plan_fingerprint,
+        &chapter.title_source_block_id,
+        title,
+        chapter.title_revisions.len(),
+    );
+    let bytes = serde_json::to_vec(&state)
+        .map_err(|_| ApplicationError::Internal("could not encode editor title baseline".into()))?;
+    Ok(Some(sha256_hex(&bytes)))
 }
 
 /// A compare-and-save guard, not a signature or a way to authenticate a patch.

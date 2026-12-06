@@ -33,7 +33,13 @@ pub(super) fn apply(service: &ApplicationService, args: &[String]) -> Result<()>
     let result = service
         .apply_offline_book_edit_file(&project, Path::new(path), &mut sink)
         .map_err(|error| error.to_string())?;
-    let count = if result.saved_paragraphs == 1 {
+    let count = if result.saved_title {
+        match result.saved_paragraphs {
+            0 => "Chapter title".to_owned(),
+            1 => "Chapter title and one paragraph".to_owned(),
+            count => format!("Chapter title and {count} paragraphs"),
+        }
+    } else if result.saved_paragraphs == 1 {
         "One paragraph".to_owned()
     } else {
         format!("{} paragraphs", result.saved_paragraphs)

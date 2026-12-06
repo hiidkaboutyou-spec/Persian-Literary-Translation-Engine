@@ -4,6 +4,9 @@ const snapshot = JSON.parse(byId("snapshot").textContent);
 const picker = byId("paragraph");
 const filter = byId("dirty-only");
 const draft = byId("draft");
+const titleInput = byId("title-draft");
+const canEditTitle = typeof snapshot.title_edit_basis === "string";
+let pendingTitle = null;
 const splitOutput = byId("split-output");
 const splitOptions = byId("split-options");
 const save = byId("download");
@@ -32,6 +35,8 @@ const validSplit = text => {
     part.length > 0 && !/^\p{White_Space}|\p{White_Space}$/u.test(part));
 };
 const encoder = new TextEncoder();
+const validTitle = text => validText(text, encoder.encode(text).length) &&
+  encoder.encode(text).length <= 2048 && !/\p{Cc}/u.test(text);
 const format = new Intl.NumberFormat("fa");
 byId("book").textContent = snapshot.project_name;
 byId("chapter").textContent = snapshot.title;
@@ -60,7 +65,7 @@ function updateLabel(index) {
   choices[index].textContent = `بند ${format.format(index + 1)}${marked ? " (ویرایش‌شده)" : ""}`;
 }
 
-function bundle(pending = drafts) {
+function bundle(pending = drafts, title = pendingTitle) {
   let version = 2;
   const edits = snapshot.paragraphs.filter(entry => pending.has(entry.paragraph_id)).map(entry => {
     const next = pending.get(entry.paragraph_id);
@@ -71,12 +76,10 @@ function bundle(pending = drafts) {
     }
     return edit;
   });
-  return {
-    version,
-    project_id: snapshot.project_id,
-    chapter_index: snapshot.chapter_index,
-    edits,
-  };
+  const header = {version:title === null ? version : 4, project_id:snapshot.project_id,
+    chapter_index:snapshot.chapter_index};
+  if (title !== null) header.title = {basis:snapshot.title_edit_basis, new_title:title};
+  return {...header, edits};
 }
 
 // Only accept packets produced by this editor. Requiring the canonical JSON
@@ -88,7 +91,7 @@ function hasKeys(record, keys) {
 
 function restorePacket(raw) {
   const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
-  const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شدهٔ بندها هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
+  const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
   const conflict = "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.";
   const overLimit = "پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.";
   let packet;
@@ -97,20 +100,34 @@ function restorePacket(raw) {
   } catch {
     return malformed;
   }
-  if (!hasKeys(packet, "version project_id chapter_index edits") || (packet.version !== 2 && packet.version !== 3) ||
-      !Array.isArray(packet.edits) || !packet.edits.length || packet.edits.length > maxEdits ||
-      JSON.stringify(packet) !== raw) {
+  const hasTitle = packet?.version === 4;
+  const keys = hasTitle ? "version project_id chapter_index title edits" : "version project_id chapter_index edits";
+  if (!hasKeys(packet, keys) || ![2,3,4].includes(packet.version) ||
+      !Array.isArray(packet.edits) || (!hasTitle && !packet.edits.length) ||
+      packet.edits.length > maxEdits || JSON.stringify(packet) !== raw) {
     return malformed;
   }
   if (packet.project_id !== snapshot.project_id || packet.chapter_index !== snapshot.chapter_index) {
     return outdated;
+  }
+  let combinedTitle = pendingTitle;
+  let titleAdded = false;
+  if (hasTitle) {
+    const heading = packet.title;
+    if (!hasKeys(heading, "basis new_title") || typeof heading.basis !== "string" ||
+        typeof heading.new_title !== "string" || !validTitle(heading.new_title)) return malformed;
+    if (!canEditTitle || heading.basis !== snapshot.title_edit_basis) return outdated;
+    if (heading.new_title === snapshot.title) return malformed;
+    if (pendingTitle !== null && pendingTitle !== heading.new_title) return conflict;
+    titleAdded = pendingTitle === null;
+    combinedTitle = heading.new_title;
   }
   const combined = new Map(drafts);
   const added = [];
   let previousIndex = -1;
   let hasLayout = false;
   for (const edit of packet.edits) {
-    const layout = packet.version === 3 && hasKeys(edit, "paragraph_id basis new_text publication_split");
+    const layout = packet.version >= 3 && hasKeys(edit, "paragraph_id basis new_text publication_split");
     if ((!layout && !hasKeys(edit, "paragraph_id basis new_text")) ||
         (layout && typeof edit.publication_split !== "boolean") || typeof edit.new_text !== "string" ||
         typeof edit.paragraph_id !== "string" || typeof edit.basis !== "string" ||
@@ -135,7 +152,7 @@ function restorePacket(raw) {
     }
   }
   if (packet.version === 3 && !hasLayout) return malformed;
-  if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined))).length > packetLimit) {
+  if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined, combinedTitle))).length > packetLimit) {
     return overLimit;
   }
   for (const index of added) {
@@ -143,11 +160,19 @@ function restorePacket(raw) {
     drafts.set(id, combined.get(id));
     updateLabel(index);
   }
+  if (titleAdded) {
+    pendingTitle = combinedTitle;
+    titleInput.value = combinedTitle;
+  }
   if (filter.checked && added.length) redrawPicker(currentIndex());
   show();
+  if (titleAdded) {
+    const changes = added.length ? `عنوان و ${format.format(added.length)} بند` : "عنوان فصل";
+    return `${changes} به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`;
+  }
   return added.length
     ? `${format.format(added.length)} بند به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`
-    : "همهٔ بندهای فایل از قبل در پیش‌نویس باز بودند.";
+    : "تغییرهای فایل از قبل در پیش‌نویس باز بودند.";
 }
 
 // Search compares the exact Unicode text in the current view, including
@@ -186,22 +211,31 @@ function moveToMatch(direction) {
 function refreshControls() {
   updateFind();
   filter.disabled = !drafts.size;
-  discard.disabled = !drafts.has(current().paragraph_id);
+  discard.disabled = !drafts.has(current()?.paragraph_id);
   const pending = Array.from(drafts.values());
   const invalid = pending.some(x => !validText(x.text, x.bytes));
   const invalidSplit = pending.some(x => x.split && !validSplit(x.text));
   const tooLarge = drafts.size > maxEdits ||
     pending.reduce((total,x) => total + x.bytes, 0) > packetLimit;
-  save.disabled = !drafts.size || invalid || invalidSplit || tooLarge;
-  status.textContent = invalid
+  const titleChanged = pendingTitle !== null;
+  const invalidTitle = titleChanged && !validTitle(pendingTitle);
+  const changed = [
+    ...(titleChanged ? ["عنوان فصل"] : []),
+    ...(drafts.size ? [`${format.format(drafts.size)} بند`] : []),
+  ];
+  save.disabled = !changed.length || invalid || invalidSplit || invalidTitle || tooLarge;
+  status.textContent = invalidTitle
+    ? "عنوان فصل باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد."
+    : invalid
     ? "یکی از بندهای ویرایش‌شده خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است."
     : invalidSplit ? "برای بندهای علامت‌خورده، دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار."
     : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
-    : drafts.size ? `${format.format(drafts.size)} بند هنوز در پروژه ذخیره نشده.` : "";
+    : changed.length ? `${changed.join(" و ")} هنوز در پروژه ذخیره نشده.` : "";
 }
 
 function show() {
   const paragraph = current();
+  if (!paragraph) { refreshControls(); return; }
   byId("source").textContent = paragraph.source;
   const pending = drafts.get(paragraph.paragraph_id);
   const value = normalizeNewlines(pending?.text ?? paragraph.translated);
@@ -212,6 +246,15 @@ function show() {
   refreshControls();
 }
 
+byId("title-draft-panel").hidden = titleInput.disabled = !canEditTitle;
+if (canEditTitle) {
+  titleInput.value = snapshot.title;
+  titleInput.addEventListener("input", () => {
+    pendingTitle = titleInput.value === snapshot.title ? null : titleInput.value;
+    refreshControls();
+  });
+  restore.disabled = false;
+}
 if (snapshot.paragraphs.length) {
   picker.disabled = false;
   draft.disabled = false;
@@ -309,7 +352,7 @@ restore.addEventListener("change", async () => {
 });
 
 window.addEventListener("beforeunload", (event) => {
-  if (drafts.size) {
+  if (drafts.size || pendingTitle !== null) {
     event.preventDefault();
     event.returnValue = "";
   }
