@@ -123,10 +123,17 @@ paragraph keeps the source-backed address; the continuation has a deterministic
 address derived from it. Both are drawn from the one saved translation and do
 not change the source manuscript or its translation alignment. Unchecking the
 option joins them back, preserving the text. A split is never inferred merely
-from typing a blank line. This operation is for preview and Word; imported EPUB
-retains its native structure until a separate writer can represent such an edit
-without losing source anchors. Headings and collapsed legacy mappings cannot
-be split.
+from typing a blank line. The preview, Word and the authored EPUB for a plain
+text project render that structure. An imported EPUB retains its native layout
+without changing its source anchors. Headings and collapsed legacy mappings cannot
+be split. The standalone chapter editor also offers this checkbox where
+the verified source maps to ordinary prose, never for a heading, figure
+caption, quotation, recovered Word note/citation, or EPUB input. A layout
+change is carried in a version 3 edit packet; text-only downloads still use
+version 2. Open or apply it with an up-to-date editor. A layout-only
+change, including joining back, keeps the full translated text. The
+project validates the complete packet before applying any text or layout
+change. This is a local checked transfer, not direct browser persistence.
 
 ### DOCX / Microsoft Word
 

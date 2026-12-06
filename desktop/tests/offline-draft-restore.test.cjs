@@ -10,7 +10,7 @@ const asset = path.resolve(__dirname,
   "../../engine/crates/project-engine/src/application/offline_editor_html/editor.js");
 const editor = fs.readFileSync(asset, "utf8");
 
-function stage(count = 4) {
+function stage(count = 4, models = {}) {
   const snapshot = {
     project_id: "synthetic-project",
     chapter_index: 0,
@@ -18,7 +18,7 @@ function stage(count = 4) {
     title: "فصل",
     paragraphs: Array.from({length:count}, (_, index) => ({
       paragraph_id: `paragraph-${index}`, basis:`${index}`.padStart(64,"0"),
-      source:`English ${index}`, translated:`اصل ${index}`,
+      source:`English ${index}`, translated:`اصل ${index}`, ...models[index],
     })),
   };
   class Element {
@@ -60,7 +60,8 @@ function stage(count = 4) {
     return {version:2, project_id:snapshot.project_id, chapter_index:0, edits:edits(pairs)};
   }
   const raw = pairs => JSON.stringify(packet(pairs));
-  const pending = () => JSON.parse(vm.runInContext("JSON.stringify(bundle())",context)).edits;
+  const captured = () => JSON.parse(vm.runInContext("JSON.stringify(bundle())",context));
+  const pending = () => captured().edits;
   const field = byId("restore-file");
   const file = bytes => {
     const payload = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
@@ -79,7 +80,7 @@ function stage(count = 4) {
     byId("draft").value = text;
     byId("draft").events.input();
   }
-  return {byId, packet, raw, pending, file, field, load, edit, edits, eventHandlers};
+  return {byId, packet, raw, captured, pending, file, field, load, edit, edits, eventHandlers};
 }
 
 test("restores local packets exactly, keeps disjoint work, and reopens the same packet idempotently", async () => {
@@ -177,4 +178,45 @@ test("consults current drafts after an asynchronous file read and never overwrit
   assert.equal(s.field.disabled,false);
   assert.match(s.byId("restore-status").textContent,/فرق دارد/);
   assert.deepEqual(s.pending(),s.edits([[0,"تازه تایپ شد"]]));
+});
+
+test("records an explicit split without changing prose, validates blank lines, and restores the exact layout", async () => {
+  const text = "اول می‌رود.\n\nبعد می‌ماند.";
+  const s = stage(4,{0:{translated:text, can_change_publication_split:true}});
+  const split = s.byId("split-output");
+  assert.equal(split.disabled,false);
+  split.checked = true;
+  split.events.change();
+  assert.equal(s.captured().version,3);
+  assert.deepEqual(s.pending(),[{...s.edits([[0,text]])[0],publication_split:true}]);
+  s.edit(0,"فقط یک خط");
+  assert.equal(s.byId("download").disabled,true);
+  s.edit(0,text);
+  assert.equal(s.byId("download").disabled,false);
+  s.edit(1,"بند دوم");
+  assert.equal(split.disabled,true);
+  const packet = JSON.stringify(s.captured());
+  const reopened = stage(4,{0:{translated:text, can_change_publication_split:true}});
+  assert.match(await reopened.load(packet),/به‌صورت پیش‌نویس باز شد/);
+  assert.equal(reopened.byId("split-output").checked,true);
+  assert.deepEqual(reopened.captured(),s.captured());
+  const protectedParagraph = stage(4,{0:{translated:text}});
+  assert.match(await protectedParagraph.load(packet),/هیچ پیش‌نویسی تغییر نکرد/);
+  assert.deepEqual(protectedParagraph.pending(),[]);
+});
+
+test("join is layout-only and text-only drafts still use version 2 from a saved split", async () => {
+  const text = "یک.\n\nدو.";
+  const s = stage(4,{0:{translated:text, publication_split:true, can_change_publication_split:true}});
+  const split = s.byId("split-output");
+  assert.equal(split.checked,true);
+  s.edit(0,"یک بار.\n\nدو بار.");
+  assert.equal(s.captured().version,2);
+  assert.equal(Object.hasOwn(s.pending()[0],"publication_split"),false);
+  s.edit(0,text);
+  assert.deepEqual(s.pending(),[]);
+  split.checked = false;
+  split.events.change();
+  assert.equal(s.captured().version,3);
+  assert.deepEqual(s.pending(),[{...s.edits([[0,text]])[0],publication_split:false}]);
 });

@@ -5328,3 +5328,154 @@ fn word_regeneration_keeps_case_and_start_for_verified_native_roman_endnotes() {
         }
     }
 }
+
+#[test]
+fn offline_layout_packet_saves_atomically_without_changing_source_addresses() {
+    use serde_json::{json, Value};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.txt");
+    let source_text = "The fictional garden opened.\n\nThe imagined birds sang.\n";
+    std::fs::write(&source, source_text).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Layout", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let initial = service.get_translated_chapter(&project, 0).unwrap();
+    let snapshot = service.offline_book_editor_chapter(&project, 0).unwrap();
+    let history = service.history(&project).unwrap().len();
+    assert_eq!(snapshot.paragraphs.len(), 2);
+    assert!(snapshot
+        .paragraphs
+        .iter()
+        .all(|p| p.can_change_publication_split && !p.publication_split));
+    let first = &snapshot.paragraphs[0];
+    let second = &snapshot.paragraphs[1];
+    let translation = "شیرین می‌رود.\n\nکنار باغ می‌ماند.";
+    let packet_path = dir.path().join("layout.json");
+    let apply = |packet: &Value, sink: &mut project_engine::application::VecEventSink| {
+        std::fs::write(&packet_path, serde_json::to_vec(packet).unwrap()).unwrap();
+        service.apply_offline_book_edit_file(&project, &packet_path, sink)
+    };
+    let packet = json!({
+        "version":3,"project_id":snapshot.project_id,"chapter_index":0,"edits":[
+            {"paragraph_id":second.paragraph_id,"basis":second.basis,"new_text":"پرنده خیالی."},
+            {"paragraph_id":first.paragraph_id,"basis":first.basis,"new_text":translation,
+                "publication_split":true},
+        ],
+    });
+    let bad = [
+        ("new_text", json!("بند بدون سطر خالی")),
+        ("new_text", json!("یک\n\n\nدو")),
+        ("publication_split", json!(false)),
+        ("publication_split", json!("true")),
+        ("basis", json!("0".repeat(64))),
+    ];
+    for (field, value) in bad {
+        let mut candidate = packet.clone();
+        candidate["edits"][1][field] = value;
+        assert!(apply(&candidate, &mut sink).is_err());
+        assert_eq!(
+            service.get_translated_chapter(&project, 0).unwrap(),
+            initial
+        );
+        assert_eq!(service.history(&project).unwrap().len(), history);
+    }
+    let mut misleading_schema = packet.clone();
+    misleading_schema["version"] = json!(2);
+    assert!(apply(&misleading_schema, &mut sink).is_err());
+    let mut no_layout = packet.clone();
+    no_layout["edits"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("publication_split");
+    assert!(apply(&no_layout, &mut sink).is_err());
+    assert_eq!(service.history(&project).unwrap().len(), history);
+
+    let receipt = apply(&packet, &mut sink).unwrap();
+    assert_eq!(receipt.saved_paragraphs, 2);
+    assert!(receipt.plain_text_refreshed);
+    let split = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(split.paragraphs[0].publication_split);
+    assert_eq!(split.paragraphs[0].paragraph_id, first.paragraph_id);
+    assert_eq!(split.paragraphs[0].translated, translation);
+    assert_eq!(split.paragraphs[1].translated, "پرنده خیالی.");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), source_text);
+    let html = service.render_book_preview_html(&project).unwrap();
+    assert!(html.contains(&format!(
+        "data-block-id=\"{}:publication-part-2\"",
+        first.paragraph_id
+    )));
+    assert_eq!(html.matches("p data-block-id").count(), 3);
+    assert!(html.contains("شیرین می‌رود."));
+    assert!(html.contains("کنار باغ می‌ماند."));
+    let word = service.export_project(&project, &mut sink).unwrap();
+    let reopened =
+        document_engine::ingest_file(project.layout.export_dir.join(word.relative_path)).unwrap();
+    let expected = ["شیرین می‌رود.", "کنار باغ می‌ماند.", "پرنده خیالی."];
+    let prose = reopened
+        .translation_units()
+        .map(|unit| unit.original_text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(prose, expected);
+
+    let join = json!({
+        "version":3,"project_id":snapshot.project_id,"chapter_index":0,
+        "edits":[{"paragraph_id":first.paragraph_id,"basis":split.paragraphs[0].basis,
+            "new_text":translation,"publication_split":false}],
+    });
+    assert_eq!(apply(&join, &mut sink).unwrap().saved_paragraphs, 1);
+    let joined = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(!joined.paragraphs[0].publication_split);
+    assert_eq!(joined.paragraphs[0].translated, translation);
+    assert_eq!(joined.paragraphs[0].paragraph_id, first.paragraph_id);
+    assert_ne!(joined.paragraphs[0].basis, split.paragraphs[0].basis);
+    let before_rejected = service.history(&project).unwrap().len();
+    assert!(apply(&join, &mut sink).is_err());
+    assert!(apply(&packet, &mut sink).is_err());
+    assert_eq!(service.history(&project).unwrap().len(), before_rejected);
+}
+
+#[test]
+fn offline_layout_packets_cannot_split_source_aware_epub_prose() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("source.epub");
+    std::fs::write(&epub, include_bytes!("fixtures/cycle14-inline-edit.epub")).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "EPUB", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &epub, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let original = service.get_translated_chapter(&project, 0).unwrap();
+    let snapshot = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(snapshot
+        .paragraphs
+        .iter()
+        .all(|p| !p.can_change_publication_split));
+    let protected = &snapshot.paragraphs[0];
+    let history = service.history(&project).unwrap().len();
+    let path = dir.path().join("layout.json");
+    let payload = serde_json::json!({
+        "version":3,"project_id":snapshot.project_id,"chapter_index":0,"edits":[{
+            "paragraph_id":protected.paragraph_id,"basis":protected.basis,
+            "new_text": format!("{}\n\nفصل خیالی",protected.translated),"publication_split":true,
+        }],
+    });
+    std::fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
+    assert!(matches!(
+        service.apply_offline_book_edit_file(&project, &path, &mut sink),
+        Err(project_engine::application::ApplicationError::EditStructureConflict)
+    ));
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        original
+    );
+    assert_eq!(service.history(&project).unwrap().len(), history);
+}

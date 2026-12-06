@@ -1,11 +1,13 @@
 //! Offline browser editing transport. The project remains the only manuscript authority.
 
 use super::error::ApplicationError;
-use super::models::{ProjectFile, TranslatedChapter, TranslatedParagraph};
+use super::models::{content_fingerprint, ProjectFile, TranslatedChapter, TranslatedParagraph};
 use super::project::ProjectLayout;
 use super::translation;
 use crate::artifact_integrity::{is_sha256_hex, sha256_hex};
+use document_engine::{Chapter, DocumentFormat, Manuscript};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const VERSION: u32 = 1;
 const MAX_PARAGRAPH_BYTES: usize = 256 * 1024;
@@ -26,6 +28,8 @@ pub struct BookEditorParagraph {
     pub source: String,
     pub translated: String,
     pub basis: String,
+    pub publication_split: bool,
+    pub can_change_publication_split: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +68,69 @@ pub struct OfflineParagraphEdit {
     pub new_text: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OfflineLayoutEditBundle {
+    pub version: u32,
+    pub project_id: String,
+    pub chapter_index: usize,
+    pub edits: Vec<OfflineLayoutEdit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OfflineLayoutEdit {
+    pub paragraph_id: String,
+    pub basis: String,
+    pub new_text: String,
+    pub publication_split: Option<bool>,
+}
+
+pub(super) struct BookEditDraft<'a> {
+    pub paragraph_id: &'a str,
+    pub basis: &'a str,
+    pub new_text: &'a str,
+    pub publication_split: Option<bool>,
+}
+
+impl<'a> From<&'a OfflineParagraphEdit> for BookEditDraft<'a> {
+    fn from(edit: &'a OfflineParagraphEdit) -> Self {
+        Self {
+            paragraph_id: &edit.paragraph_id,
+            basis: &edit.basis,
+            new_text: &edit.new_text,
+            publication_split: None,
+        }
+    }
+}
+
+impl OfflineLayoutEditBundle {
+    pub(super) fn validated_edits(&self) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
+        validate_header(self.version, 3, &self.project_id)?;
+        if !self
+            .edits
+            .iter()
+            .any(|edit| edit.publication_split.is_some())
+        {
+            return Err(ApplicationError::InvalidProject(
+                "a layout packet must include at least one explicit paragraph split change".into(),
+            ));
+        }
+        let drafts = self
+            .edits
+            .iter()
+            .map(|edit| BookEditDraft {
+                paragraph_id: &edit.paragraph_id,
+                basis: &edit.basis,
+                new_text: &edit.new_text,
+                publication_split: edit.publication_split,
+            })
+            .collect::<Vec<_>>();
+        validate_bundle(&drafts)?;
+        Ok(drafts)
+    }
+}
+
 impl OfflineBookEdit {
     pub(super) fn validate(&self) -> Result<(), ApplicationError> {
         validate_header(self.version, VERSION, &self.project_id)?;
@@ -72,33 +139,43 @@ impl OfflineBookEdit {
 }
 
 impl OfflineBookEditBundle {
-    pub(super) fn validate(&self) -> Result<(), ApplicationError> {
-        const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
-        const MAX_EDITS: usize = 64;
+    pub(super) fn validated_edits(&self) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
         validate_header(self.version, 2, &self.project_id)?;
-        if self.edits.is_empty() || self.edits.len() > MAX_EDITS {
+        let drafts = self
+            .edits
+            .iter()
+            .map(BookEditDraft::from)
+            .collect::<Vec<_>>();
+        validate_bundle(&drafts)?;
+        Ok(drafts)
+    }
+}
+
+fn validate_bundle(drafts: &[BookEditDraft<'_>]) -> Result<(), ApplicationError> {
+    const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_EDITS: usize = 64;
+    if drafts.is_empty() || drafts.len() > MAX_EDITS {
+        return Err(ApplicationError::InvalidProject(
+            "a chapter packet must contain between 1 and 64 paragraph edits".into(),
+        ));
+    }
+    let mut ids = BTreeSet::new();
+    let mut total = 0usize;
+    for edit in drafts {
+        validate_entry(edit.paragraph_id, edit.basis, edit.new_text)?;
+        if !ids.insert(edit.paragraph_id) {
             return Err(ApplicationError::InvalidProject(
-                "a chapter packet must contain between 1 and 64 paragraph edits".into(),
+                "a chapter packet cannot edit the same paragraph twice".into(),
             ));
         }
-        let mut ids = std::collections::BTreeSet::new();
-        let mut total = 0usize;
-        for edit in &self.edits {
-            validate_entry(&edit.paragraph_id, &edit.basis, &edit.new_text)?;
-            if !ids.insert(&edit.paragraph_id) {
-                return Err(ApplicationError::InvalidProject(
-                    "a chapter packet cannot edit the same paragraph twice".into(),
-                ));
-            }
-            total += edit.new_text.len();
-            if total > MAX_BUNDLE_BYTES {
-                return Err(ApplicationError::InvalidProject(
-                    "a chapter packet is limited to 2 MiB of text".into(),
-                ));
-            }
+        total += edit.new_text.len();
+        if total > MAX_BUNDLE_BYTES {
+            return Err(ApplicationError::InvalidProject(
+                "a chapter packet is limited to 2 MiB of text".into(),
+            ));
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn validate_header(version: u32, expected: u32, project_id: &str) -> Result<(), ApplicationError> {
@@ -137,9 +214,9 @@ pub(super) fn read_chapter(
     layout: &ProjectLayout,
     manifest: &ProjectFile,
     chapter_index: usize,
-) -> Result<TranslatedChapter, ApplicationError> {
+) -> Result<(Manuscript, TranslatedChapter), ApplicationError> {
     // Match the exact persisted source/plan eligibility used by preview and export.
-    translation::load_publication_manuscript(layout, manifest)?;
+    let manuscript = translation::load_publication_manuscript(layout, manifest)?;
     let chapter = translation::get_translated_chapter(layout, chapter_index)?;
     let mut ids = std::collections::BTreeSet::new();
     if chapter.chapter_index != chapter_index
@@ -151,13 +228,67 @@ pub(super) fn read_chapter(
             "saved chapter identities do not match the offline editor target".into(),
         ));
     }
-    Ok(chapter)
+    if manuscript.chapters.get(chapter_index).is_none() {
+        return Err(ApplicationError::EditConflict);
+    }
+    Ok((manuscript, chapter))
+}
+
+// Browser layout editing deliberately admits only plain, exactly mapped
+// prose. A Word note, its citation, captions and styled block quotes have
+// their own identities and must not silently become two ordinary blocks.
+pub(super) fn split_eligible<'a>(
+    source: &'a Chapter,
+    translated: &TranslatedChapter,
+) -> BTreeSet<&'a str> {
+    if !matches!(
+        source.source.format,
+        DocumentFormat::Txt | DocumentFormat::Markdown | DocumentFormat::Docx
+    ) || source.id != translated.chapter_id
+        || content_fingerprint(source.content.as_bytes()) != translated.source_fingerprint
+    {
+        return BTreeSet::new();
+    }
+    let source_units = source
+        .scenes
+        .iter()
+        .flat_map(|scene| &scene.paragraphs)
+        .collect::<Vec<_>>();
+    let source_ids = source_units
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let saved_ids = translated
+        .paragraphs
+        .iter()
+        .map(|p| p.paragraph_id.as_str())
+        .collect::<BTreeSet<_>>();
+    if source_ids != saved_ids || source_ids.len() != source_units.len() {
+        return BTreeSet::new();
+    }
+    source_units
+        .into_iter()
+        .filter(|p| {
+            let loc = &p.source;
+            loc.heading_level.is_none()
+                && !loc.publication_quote
+                && !loc.docx_figure_caption
+                && !loc.docx_footnote
+                && !loc.docx_endnote
+                && loc.docx_local_note_anchors.is_empty()
+                && loc.docx_native_footnote_marks.is_empty()
+                && loc.docx_native_endnote_marks.is_empty()
+        })
+        .map(|p| p.id.as_str())
+        .collect()
 }
 
 pub(super) fn snapshot(
     manifest: &ProjectFile,
+    source: &Chapter,
     chapter: TranslatedChapter,
 ) -> Result<BookEditorChapter, ApplicationError> {
+    let eligible = split_eligible(source, &chapter);
     let paragraphs = chapter
         .paragraphs
         .iter()
@@ -167,6 +298,8 @@ pub(super) fn snapshot(
                 source: paragraph.source.clone(),
                 translated: paragraph.translated.clone(),
                 basis: basis(manifest, &chapter, paragraph)?,
+                publication_split: paragraph.publication_split,
+                can_change_publication_split: eligible.contains(paragraph.paragraph_id.as_str()),
             })
         })
         .collect::<Result<_, ApplicationError>>()?;
