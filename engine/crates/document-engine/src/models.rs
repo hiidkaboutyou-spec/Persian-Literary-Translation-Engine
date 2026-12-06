@@ -101,6 +101,9 @@ pub struct EpubNoteReference {
     /// A protected endnote reference; the target stays in its own chapter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub endnote: bool,
+    /// A verified flat typed backlink in the exact target block, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_marker_id: Option<String>,
     pub label: String,
 }
 

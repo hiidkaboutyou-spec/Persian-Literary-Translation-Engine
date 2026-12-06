@@ -54,9 +54,10 @@ pub use epub_export::{
 #[cfg(feature = "bookforge-epub")]
 pub use epub_markers::{
     preserves_epub_note_reference_labels, preserves_epub_paragraph_markers,
-    visible_epub_note_spans, visible_epub_publication_text, visible_epub_publication_with_emphasis,
-    visible_epub_publication_with_roles, visible_epub_publication_with_scripts,
-    visible_epub_publication_with_strong, EpubEmphasisRanges,
+    visible_epub_flat_marker_span, visible_epub_note_spans, visible_epub_publication_text,
+    visible_epub_publication_with_emphasis, visible_epub_publication_with_roles,
+    visible_epub_publication_with_scripts, visible_epub_publication_with_strong,
+    EpubEmphasisRanges,
 };
 pub use export::{
     export_book_ir_persian_docx, export_book_ir_persian_docx_with_contents,

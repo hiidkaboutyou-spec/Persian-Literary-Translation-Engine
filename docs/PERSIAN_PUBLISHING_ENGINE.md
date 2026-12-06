@@ -185,9 +185,10 @@ ordered list, a verified
 numeric citation and return link protect the original reference number from
 accidental edits. The offline reading preview can move from that verified
 citation to the endnote in its original chapter and back to the same citation.
-It identifies the note as an endnote, never as a footnote. Word keeps the original body in its Notes chapter, using an internal bookmark
-for a verified citation label rather than a native endnote. It adds no words
-to the exported document. Paper proofs retain plain in-flow content. EPUB
+It identifies the note as an endnote, never as a footnote. Word keeps the original body in its Notes chapter. A verified citation label
+links to its original note, and an independently matched existing return
+label links back to the exact citation. It adds no words or native endnote
+parts to the exported document. Paper proofs retain plain in-flow content. EPUB
 keeps the source links, numbering and list.
 Ambiguous numbering or structure does not receive preview links.
 

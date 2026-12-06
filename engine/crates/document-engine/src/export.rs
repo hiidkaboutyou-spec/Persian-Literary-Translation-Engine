@@ -636,7 +636,7 @@ fn book_ir_document_xml_with_figures(
                     Some(navigation),
                     WordMarks {
                         native: marks,
-                        links: &endnotes.links(&paragraph.id),
+                        links: endnotes.links(&paragraph.id),
                     },
                 ));
             }
@@ -716,12 +716,12 @@ fn inline_paragraph_xml(runs: &[InlineRun], style: &str) -> String {
 #[derive(Clone, Copy, Default)]
 struct WordMarks<'a> {
     native: &'a [notes::Mark<'a>],
-    links: &'a [endnote_links::Link<'a>],
+    links: &'a [endnote_links::Link],
 }
 
 enum WordMark<'a> {
     Footnote(&'a notes::Mark<'a>),
-    EndnoteLink(&'a endnote_links::Link<'a>),
+    EndnoteLink(&'a endnote_links::Link),
 }
 
 impl WordMark<'_> {
@@ -853,9 +853,15 @@ fn directional_run_xml_with_marks(
                     *previous_cr = false;
                 }
                 WordMark::EndnoteLink(link) => {
+                    if let Some(bookmark) = &link.inline_bookmark {
+                        let _ = write!(xml, r#"<w:bookmarkStart w:id="{}" w:name="{}"/>"#, bookmark.id, bookmark.name);
+                    }
                     let _ = write!(xml, r#"<w:hyperlink w:anchor="{}" w:history="1">"#, link.target);
                     emit(&mut xml, &text[start..end], "<w:rStyle w:val=\"BookLink\"/>", previous_cr);
                     xml.push_str("</w:hyperlink>");
+                    if let Some(bookmark) = &link.inline_bookmark {
+                        let _ = write!(xml, r#"<w:bookmarkEnd w:id="{}"/>"#, bookmark.id);
+                    }
                 }
             }
             last = end;

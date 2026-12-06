@@ -861,6 +861,7 @@ mod tests {
             },
             label: "1".into(),
             endnote: false,
+            return_span: None,
         };
         book.set_verified_note_references(vec![reference.clone()])
             .unwrap();
