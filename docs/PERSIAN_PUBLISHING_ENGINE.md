@@ -649,8 +649,9 @@ Build on the existing Phase 20 round-trip implementation:
 Ordinary unambiguous English prose split by protected inline tokens keeps
 its left-to-right reading order inside the right-to-left web/print
 paragraph. This does not rewrite punctuation, change the text or its
-protected markers, infer a direction for mixed-script paragraphs, or
-change Word/EPUB output.
+protected markers or infer a direction for mixed-script paragraphs. The
+editable Word edition applies the same narrow paragraph and run direction
+while retaining its normal paragraph style. EPUB output is unchanged.
 
 ## PDF requirements
 
