@@ -247,7 +247,7 @@ function wordEndnotesAsText(record) {
 function publicationSnapshotValue(record) {
   if (!record) return "Not created";
   const omitted = omittedEpubImageCount(record);
-  const footnotes = record.epub_footnotes_as_text ? " · Footnotes are plain text" : "";
+  const footnotes = record.epub_footnotes_as_text ? " · EPUB footnotes stay in text" : "";
   const images = omitted ? " · " + omitted + (omitted === 1 ? " EPUB image omitted" : " EPUB images omitted") : "";
   const endnotes = wordEndnotesAsText(record) ? " · Endnotes are plain text" : "";
   const label = record.format + " · " + record.relative_path + footnotes + endnotes + images;
@@ -2057,7 +2057,7 @@ $("export-project").addEventListener("click", async () => {
     const complete = editionNotice[format] ?? record.format.toUpperCase() + " export completed.";
     let notice = record.default_path ? complete + " Earlier files were kept." : complete;
     if (record.epub_footnotes_as_text) {
-      notice += " Footnotes are plain text in this Word file. Export EPUB to keep the notes and their links.";
+      notice += " One or more EPUB footnotes stay in the document text. Export EPUB to keep the original note structure and links.";
     }
     const omitted = omittedEpubImageCount(record);
     if (omitted) {

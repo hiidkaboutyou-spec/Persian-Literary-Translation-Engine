@@ -2395,29 +2395,20 @@ fn export_docx(
     with_contents: bool,
     output: &Path,
 ) -> Result<(bool, usize), ApplicationError> {
-    let mut book = load_translated_book_ir(layout, manuscript, manifest)?;
-    if manuscript.source.format == DocumentFormat::Epub {
-        // Preserve the separate notes section and its verified navigation,
-        // never move the bodies to a native footnote story. Keep the existing
-        // conservative fallback for any other EPUB footnotes in this edition.
-        let has_cross_document_note = manuscript.translation_units().any(|u| {
-            u.source.epub_note_references.iter().any(|pair| {
-                !pair.endnote
-                    && pair
-                        .target_resource
-                        .as_deref()
-                        .is_some_and(|target| u.source.resource.as_deref() != Some(target))
-            })
-        });
-        if has_cross_document_note {
-            book.note_references
-                .retain(|pair| pair.endnote || pair.separate_resource);
-        }
-    }
-    let expected = manuscript
+    let book = load_translated_book_ir(layout, manuscript, manifest)?;
+    let total = manuscript
         .translation_units()
         .filter(|p| p.source.epub_footnote)
         .count();
+    // A verified separate Notes chapter stays intact. Only omit its exact
+    // resolved note bodies from the native candidate count. An unverified
+    // remaining footnote still prevents a partially verified native story.
+    let separate = book
+        .note_references
+        .iter()
+        .filter(|note| !note.endnote && note.separate_resource)
+        .count();
+    let expected = total.checked_sub(separate).unwrap_or(total);
     let images = read_verified_publication_figures(manuscript, manifest)?;
     document_engine::export_book_ir_persian_docx_with_verified_assets(
         output,
@@ -2426,7 +2417,7 @@ fn export_docx(
         expected,
         &images.figures,
     )
-    .map(|native| (native, images.omitted_local_images))
+    .map(|native| (native && separate == 0, images.omitted_local_images))
     .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))
 }
 
