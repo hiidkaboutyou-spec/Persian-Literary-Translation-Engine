@@ -583,6 +583,18 @@ fn translated_manuscript_for_book_ir(
     let mut note_references = Vec::new();
     let mut note_targets = BTreeMap::new();
     let mut duplicate_notes = BTreeSet::new();
+    let backlinks = manuscript
+        .translation_units()
+        .flat_map(|u| &u.source.epub_note_references)
+        .filter(|r| r.endnote)
+        .filter_map(|r| {
+            Some((
+                (r.target_resource.as_deref(), r.target_block_id.as_str()),
+                r.return_marker_id.as_deref()?,
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut reverse_spans = BTreeMap::new();
     let endnote_targets = manuscript
         .translation_units()
         .flat_map(|u| &u.source.epub_note_references)
@@ -707,6 +719,21 @@ fn translated_manuscript_for_book_ir(
                         saved,
                         chapter.index,
                     )?;
+                    if let Some(marker) =
+                        paragraph.source.block_id.as_deref().and_then(|id| {
+                            backlinks.get(&(paragraph.source.resource.as_deref(), id))
+                        })
+                    {
+                        if let Some(span) = document_engine::visible_epub_flat_marker_span(
+                            saved,
+                            &paragraph.source,
+                            marker,
+                        ) {
+                            if text.get(span.start..span.end).is_some() {
+                                reverse_spans.insert(paragraph.id.clone(), span);
+                            }
+                        }
+                    }
                     for (reference, span) in
                         document_engine::visible_epub_note_spans(saved, &paragraph.source)
                     {
@@ -729,6 +756,7 @@ fn translated_manuscript_for_book_ir(
                                     span,
                                     label: reference.label.clone(),
                                     endnote: reference.endnote,
+                                    return_span: None,
                                 });
                             }
                         }
@@ -852,6 +880,9 @@ fn translated_manuscript_for_book_ir(
     translated
         .chapters
         .retain(|chapter| !omit.contains(chapter.id.as_str()));
+    for note in note_references.iter_mut().filter(|r| r.endnote) {
+        note.return_span = reverse_spans.remove(&note.target_block_id);
+    }
     Ok(TranslatedPublication {
         manuscript: translated,
         strong_spans,

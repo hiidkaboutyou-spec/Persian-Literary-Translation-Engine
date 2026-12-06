@@ -187,6 +187,7 @@ mod tests {
                 target_block_id: target.into(),
                 label: label.into(),
                 endnote: false,
+                return_span: None,
                 span: InlineSpan {
                     start,
                     end: start + label.len(),
@@ -301,6 +302,7 @@ mod tests {
                         target_block_id: target.into(),
                         label: label.into(),
                         endnote: false,
+                        return_span: None,
                         span: InlineSpan { start, end: from },
                     }
                 })
@@ -369,6 +371,7 @@ mod tests {
                 target_block_id: notes.into(),
                 label: label.into(),
                 endnote: false,
+                return_span: None,
                 span: InlineSpan {
                     start,
                     end: start + 1,

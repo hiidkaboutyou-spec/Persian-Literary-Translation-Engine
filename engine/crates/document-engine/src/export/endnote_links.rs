@@ -6,14 +6,15 @@ use std::collections::BTreeMap;
 
 const MAX_LINKS: usize = 256;
 
-pub(super) struct Link<'a> {
+pub(super) struct Link {
     pub span: InlineSpan,
-    pub target: &'a str,
+    pub target: String,
+    pub inline_bookmark: Option<Bookmark>,
 }
 
 #[derive(Default)]
 pub(super) struct EndnoteLinks<'a> {
-    by_source: BTreeMap<&'a str, Vec<(InlineSpan, &'a str)>>,
+    by_source: BTreeMap<&'a str, Vec<Link>>,
     by_target: BTreeMap<&'a str, Bookmark>,
 }
 
@@ -25,16 +26,16 @@ impl<'a> EndnoteLinks<'a> {
     ) -> Self {
         let references = || book.note_references.iter().filter(|r| r.endnote);
         let count = references().count();
+        if count == 0 || count > MAX_LINKS {
+            return Self::default();
+        }
         let Some(last) = navigation
             .heading_count()
-            .checked_add(count)
+            .checked_add(count * 2)
             .and_then(|n| u32::try_from(n).ok())
         else {
             return Self::default();
         };
-        if count == 0 || count > MAX_LINKS {
-            return Self::default();
-        }
 
         let paragraphs = book
             .blocks
@@ -53,37 +54,43 @@ impl<'a> EndnoteLinks<'a> {
             {
                 continue;
             }
-            // Book IR guarantees the exact label occupies a styled segment.
-            // A Word hyperlink must not nest inside another link's run.
-            let Some(source) = paragraphs.get(from) else {
+            let (Some(source), Some(target)) = (paragraphs.get(from), paragraphs.get(to)) else {
                 continue;
             };
-            let mut offset = 0;
-            let can_link = source.runs.iter().any(|run| {
-                let start = offset;
-                offset += run.text.len();
-                start <= reference.span.start
-                    && reference.span.end <= offset
-                    && navigation.relationship_id(run).is_none()
-            });
-            if !can_link || !paragraphs.contains_key(to) {
+            // A Word hyperlink must not nest inside another link's run.
+            if !can_link(navigation, source, reference.span) {
                 continue;
             }
-            let Some(id) = ids.next() else {
+            let (Some(id), Some(back_id)) = (ids.next(), ids.next()) else {
                 return Self::default();
             };
+            let name = format!("BookEndnote_{id}");
+            let back_name = format!("BookNoteOrigin_{back_id}");
+            let reverse = reference
+                .return_span
+                .filter(|span| can_link(navigation, target, *span));
             result.by_target.insert(
                 to,
                 Bookmark {
                     id,
-                    name: format!("BookEndnote_{id}"),
+                    name: name.clone(),
                 },
             );
-            result
-                .by_source
-                .entry(from)
-                .or_default()
-                .push((reference.span, to));
+            result.by_source.entry(from).or_default().push(Link {
+                span: reference.span,
+                target: name,
+                inline_bookmark: reverse.map(|_| Bookmark {
+                    id: back_id,
+                    name: back_name.clone(),
+                }),
+            });
+            if let Some(span) = reverse {
+                result.by_source.entry(to).or_default().push(Link {
+                    span,
+                    target: back_name,
+                    inline_bookmark: None,
+                });
+            }
         }
         result
     }
@@ -92,19 +99,41 @@ impl<'a> EndnoteLinks<'a> {
         self.by_target.get(block_id)
     }
 
-    pub fn links(&self, block_id: &str) -> Vec<Link<'_>> {
-        self.by_source
-            .get(block_id)
-            .into_iter()
-            .flatten()
-            .filter_map(|(span, to)| {
-                Some(Link {
-                    span: *span,
-                    target: &self.by_target.get(to)?.name,
-                })
-            })
-            .collect()
+    pub fn links(&self, block_id: &str) -> &[Link] {
+        self.by_source.get(block_id).map_or(&[], Vec::as_slice)
     }
+}
+
+fn can_link(
+    navigation: &DocxNavigation<'_>,
+    paragraph: &crate::ParagraphBlock,
+    span: InlineSpan,
+) -> bool {
+    if span.start >= span.end {
+        return false;
+    }
+    let mut offset = 0;
+    for run in &paragraph.runs {
+        if navigation.relationship_id(run).is_some() {
+            offset += run.text.len();
+            continue;
+        }
+        let mut found = false;
+        run.for_styled_text(|text, _, _, _| {
+            if offset <= span.start && span.end <= offset + text.len() {
+                found = text
+                    .get(span.start - offset..span.end - offset)
+                    .is_some_and(|s| {
+                        !s.trim().is_empty() && s.trim() == s && !s.chars().any(char::is_control)
+                    });
+            }
+            offset += text.len();
+        });
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -150,6 +179,7 @@ mod tests {
             },
             label: LABEL.into(),
             endnote: true,
+            return_span: None,
         };
         (book, r)
     }
@@ -225,6 +255,7 @@ mod tests {
                 },
                 label: "1".into(),
                 endnote: false,
+                return_span: None,
             },
         ])
         .unwrap();
@@ -251,6 +282,114 @@ mod tests {
         assert!(imported.translation_units().any(|u| {
             u.original_text == "متنِ فارسی پانوشت." && u.source.docx_footnote
         }));
+    }
+
+    #[test]
+    fn sourced_return_links_to_exact_forward_mark_but_invalid_range_stays_plain() {
+        let (mut original, mut reference) = book();
+        let body = format!("{NOTE} بازگشت");
+        let start = body.find("بازگشت").unwrap();
+        let BookBlock::Paragraph(target) = &mut original.blocks[3] else {
+            panic!("body paragraph");
+        };
+        target.runs = vec![InlineRun::persian(body.clone())];
+        let tmp = tempfile::tempdir().unwrap();
+        for (start, use_reverse) in [(start, true), (start + 1, false)] {
+            let path = tmp.path().join(if use_reverse {
+                "reverse.docx"
+            } else {
+                "unsafe-range.docx"
+            });
+            let mut book = original.clone();
+            reference.return_span = Some(InlineSpan {
+                start,
+                end: body.len(),
+            });
+            book.set_verified_note_references(vec![reference.clone()])
+                .unwrap();
+            super::super::export_canonical_book(&path, &book, false, 0).unwrap();
+            let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut body_xml = String::new();
+            z.by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut body_xml)
+                .unwrap();
+            assert!(body_xml.contains(r#"w:anchor="BookEndnote_3""#));
+            assert_eq!(
+                body_xml.matches(r#"w:name="BookNoteOrigin_4""#).count(),
+                usize::from(use_reverse)
+            );
+            assert_eq!(
+                body_xml.matches(r#"w:anchor="BookNoteOrigin_4""#).count(),
+                usize::from(use_reverse)
+            );
+            assert_eq!(body_xml.matches("بازگشت").count(), 1);
+            let manuscript = crate::ingest_file(path).unwrap();
+            assert!(manuscript
+                .translation_units()
+                .any(|u| u.original_text == body));
+        }
+    }
+
+    #[test]
+    fn two_notes_in_the_same_paragraph_return_to_their_own_citations() {
+        let (mut book, mut first) = book();
+        let other_label = "۹۹";
+        let text = format!("{CITATION} نشانهٔ دیگر {other_label}");
+        let other_start = text.find(other_label).unwrap();
+        let BookBlock::Paragraph(source) = &mut book.blocks[1] else {
+            panic!("source");
+        };
+        source.runs = vec![InlineRun::persian(text)];
+        let label = "بازگشت";
+        let first_body = format!("{NOTE} {label}");
+        let BookBlock::Paragraph(body) = &mut book.blocks[3] else {
+            panic!("body");
+        };
+        body.runs = vec![InlineRun::persian(first_body.clone())];
+        first.return_span = Some(InlineSpan {
+            start: first_body.len() - label.len(),
+            end: first_body.len(),
+        });
+        let second_body = format!("یادداشتِ دوم. {label}");
+        let second = BookNoteReference {
+            source_block_id: first.source_block_id.clone(),
+            target_block_id: "body2".into(),
+            span: InlineSpan {
+                start: other_start,
+                end: other_start + other_label.len(),
+            },
+            label: other_label.into(),
+            endnote: true,
+            return_span: Some(InlineSpan {
+                start: second_body.len() - label.len(),
+                end: second_body.len(),
+            }),
+        };
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            id: "body2".into(),
+            runs: vec![InlineRun::persian(second_body)],
+            quote: false,
+        }));
+        book.set_verified_note_references(vec![second, first])
+            .unwrap();
+        let nav = DocxNavigation::from_book(&book).unwrap();
+        let linked = EndnoteLinks::from_book(&book, &nav, None);
+        let source = linked.links("reference");
+        for (index, id) in ["body", "body2"].into_iter().enumerate() {
+            let [returned] = linked.links(id) else {
+                panic!("one return anchor per note");
+            };
+            assert_eq!(source[index].target, linked.bookmark(id).unwrap().name);
+            assert_eq!(
+                returned.target,
+                source[index].inline_bookmark.as_ref().unwrap().name
+            );
+        }
+        assert_ne!(
+            linked.links("body")[0].target,
+            linked.links("body2")[0].target
+        );
     }
 
     #[test]

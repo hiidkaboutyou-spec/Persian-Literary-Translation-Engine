@@ -113,6 +113,55 @@ pub fn visible_epub_note_spans<'a>(
     result
 }
 
+/// A short existing plain link label in the visible saved text. An empty,
+/// formatted, unknown, or repeated marker does not acquire a new link.
+pub fn visible_epub_flat_marker_span(
+    edited: &str,
+    location: &crate::models::SourceLocation,
+    id: &str,
+) -> Option<crate::InlineSpan> {
+    let mut visible = 0;
+    let mut scan = 0;
+    let close = format!("</{id}>");
+    let mut result = None;
+    for piece in edited.split_inclusive('>') {
+        scan += piece.len();
+        let Some(start) = piece.rfind('<') else {
+            visible += piece.len();
+            continue;
+        };
+        let token = &piece[start..];
+        if let Some(open) = parse_paired_marker_open(token) {
+            visible += start;
+            if open.id == id {
+                let tail = &edited[scan..];
+                let end = tail.find('<')?;
+                let label = &tail[..end];
+                if result.is_some()
+                    || !tail[end..].starts_with(&close)
+                    || label.len() > 160
+                    || label.trim().is_empty()
+                    || label.trim() != label
+                    || label.chars().any(char::is_control)
+                {
+                    return None;
+                }
+                result = Some(crate::InlineSpan {
+                    start: visible,
+                    end: visible + end,
+                });
+            }
+        } else if let Some(marker) = parse_empty_marker(token) {
+            visible += start + usize::from(location.epub_break_marker_ids.contains(&marker.id));
+        } else if parse_marker_close(token).is_some() {
+            visible += start;
+        } else {
+            visible += piece.len();
+        }
+    }
+    result
+}
+
 /// Project a BookForge-marked block as visible prose for plain Book IR runs.
 /// This is not EPUB reconstruction: the original marked revisions remain
 /// authoritative there. A mismatched anchored tree must not leak markers or
@@ -315,6 +364,7 @@ mod tests {
             target_block_id: "b-1".into(),
             target_resource: None,
             endnote: false,
+            return_marker_id: None,
             label: "[۳]".into(),
         }];
         assert!(preserves_epub_note_reference_labels(

@@ -328,6 +328,9 @@ pub struct BookNoteReference {
     /// An endnote retains its position in the notes chapter; not a footnote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub endnote: bool,
+    /// Byte range of an existing source-verified backlink within the note body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_span: Option<InlineSpan>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

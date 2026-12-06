@@ -4210,6 +4210,7 @@ fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its
         panic!("one source-verified ordered endnote reference expected");
     };
     assert!(reference.endnote);
+    assert_eq!(reference.return_marker_id.as_deref(), Some("m1"));
     assert_eq!(reference.label, "1");
     assert_eq!(
         reference.target_resource.as_deref(),

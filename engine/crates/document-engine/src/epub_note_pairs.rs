@@ -129,6 +129,7 @@ pub(crate) fn find_pairs(xhtml: &str, member: &str, blocks: &[&Block]) -> Option
                         target_block_id: target.to_string(),
                         target_resource: None,
                         endnote: false,
+                        return_marker_id: None,
                         label: label.to_owned(),
                     },
                 );
@@ -341,21 +342,29 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
             }
             let mut backlinks = mark_nodes
                 .into_iter()
-                .map(|j| &doc.nodes[j])
-                .filter(|n| n.backlink && !n.noteref && !n.hidden);
-            let Some(back) = backlinks.next().and_then(|n| n.href.as_deref()) else {
+                .zip(&block.inline_marks)
+                .map(|(j, mark)| (&doc.nodes[j], mark))
+                .filter(|(n, _)| n.backlink && !n.noteref && !n.hidden);
+            let Some((backlink, mark)) = backlinks.next() else {
                 continue;
             };
             if backlinks.next().is_some() {
                 continue;
             }
-            let Some(destination) = note_target(doc.document.member, back) else {
+            let Some(destination) = backlink
+                .href
+                .as_deref()
+                .and_then(|href| note_target(doc.document.member, href))
+            else {
                 continue;
             };
+            let return_id =
+                (endnote_label.is_some() && backlink.start && backlink.children.is_empty())
+                    .then(|| mark.id.clone());
             if targets
                 .insert(
                     (doc.document.member.to_owned(), id.to_owned()),
-                    (block.id.0.as_str(), destination, endnote_label),
+                    (block.id.0.as_str(), destination, endnote_label, return_id),
                 )
                 .is_some()
             {
@@ -408,7 +417,8 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                 else {
                     continue;
                 };
-                let Some((body, reciprocal, endnote_label)) = targets.get(&target) else {
+                let Some((body, reciprocal, endnote_label, return_id)) = targets.get(&target)
+                else {
                     continue;
                 };
                 if incoming.get(&target) != Some(&1)
@@ -436,6 +446,7 @@ pub(crate) fn find_cross_pairs(documents: &[NoteDocument<'_>]) -> Option<NotePai
                         target_block_id: (*body).to_owned(),
                         target_resource: Some(target.0),
                         endnote: endnote_label.is_some(),
+                        return_marker_id: return_id.clone(),
                         label: label.to_owned(),
                     },
                 );
