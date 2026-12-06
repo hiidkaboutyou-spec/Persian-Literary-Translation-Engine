@@ -4404,3 +4404,83 @@ fn matching_epub_head_title_does_not_create_a_phantom_print_or_word_chapter() {
     }
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }
+
+#[test]
+fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mixed.docx");
+    let fixture = include_bytes!("fixtures/cycle14-mixed-word-stories.docx");
+    std::fs::write(&source, fixture).unwrap();
+    let parsed = document_engine::ingest_file(&source).unwrap();
+    let last = parsed.chapters.last().unwrap();
+    assert_eq!(last.title, "یادداشت‌های پایانی");
+    let [endnote] = last.scenes[0].paragraphs.as_slice() else {
+        panic!("one checked endnote expected");
+    };
+    assert_eq!(endnote.original_text, "98. متنِ ثبت‌شدهٔ یادداشتِ پایان کتاب.");
+    assert!(endnote.source.docx_endnote && !endnote.source.docx_footnote);
+    assert_eq!(
+        endnote.source.resource.as_deref(),
+        Some("word/endnotes.xml")
+    );
+    let prose = parsed
+        .translation_units()
+        .find(|p| p.original_text.contains("در همان سطر"))
+        .unwrap();
+    assert!(prose.original_text.contains("1 در همان سطر 98"));
+    assert_eq!(
+        parsed
+            .translation_units()
+            .filter(|p| p.source.docx_footnote)
+            .count(),
+        1
+    );
+    let root = dir.path().join("project");
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(&root, "Mixed Word notes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let index = last.index;
+    let chapter = service.get_translated_chapter(&project, index).unwrap();
+    let edited = "98. متن یادداشتِ پایان کتاب را ویرایش کردم.";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            index,
+            &chapter.paragraphs[0].paragraph_id,
+            edited,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    assert_eq!(
+        service
+            .get_translated_chapter(&reopened, index)
+            .unwrap()
+            .paragraphs[0]
+            .translated,
+        edited
+    );
+    let copy = service
+        .export_project_with_word_contents(&reopened, &mut sink)
+        .unwrap();
+    assert!(copy.docx_endnotes_as_text);
+    let waited = ApplicationService::open_project(&root).unwrap();
+    let snapshot = service.snapshot(&waited).unwrap();
+    assert!(snapshot
+        .exports
+        .iter()
+        .any(|e| e.format == "docx" && e.docx_endnotes_as_text));
+    let export =
+        document_engine::ingest_file(reopened.layout.export_dir.join(copy.relative_path)).unwrap();
+    let after = export
+        .translation_units()
+        .find(|p| p.original_text == edited)
+        .unwrap();
+    assert!(!after.source.docx_endnote); // Regenerated Word keeps the endnote as visible text.
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}

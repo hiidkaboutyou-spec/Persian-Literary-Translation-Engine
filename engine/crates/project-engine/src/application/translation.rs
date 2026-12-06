@@ -2217,6 +2217,10 @@ fn export_publication(
         created_at: Utc::now(),
         stale: false,
         epub_figures_omitted,
+        docx_endnotes_as_text: normalized == "docx"
+            && manuscript
+                .translation_units()
+                .any(|unit| unit.source.docx_endnote),
         epub_footnotes_as_text: normalized == "docx"
             && !native_word_notes
             && manuscript
