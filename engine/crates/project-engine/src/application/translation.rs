@@ -2412,7 +2412,15 @@ fn bind_recovered_word_endnotes(
             continue;
         }
         for mark in &p.source.docx_native_endnote_marks {
-            if automatic_only && !mark.automatic_endnote {
+            if !mark.automatic_endnote
+                && (automatic_only
+                    || text
+                        .get(mark.end..)
+                        .is_some_and(|tail| tail.starts_with(&mark.label)))
+            {
+                // Some Word-compatible apps repeat a custom mark after
+                // resave. An authored identical number is also possible:
+                // leave words alone and do not manufacture a link.
                 continue;
             }
             let key = format!("word-endnote-{}", mark.id);
@@ -2811,9 +2819,14 @@ fn export_docx(
     {
         return Ok((false, true, images.omitted_local_images));
     }
+    let safe_navigation = if total == 0 {
+        bind_custom_word_endnote_fallback(&book, manuscript)
+    } else {
+        None
+    };
     let native = document_engine::export_book_ir_persian_docx_with_verified_assets(
         output,
-        &book,
+        safe_navigation.as_ref().unwrap_or(&book),
         with_contents,
         expected,
         &images.figures,
@@ -2838,6 +2851,31 @@ fn export_docx(
         }
     }
     Ok((native && separate == 0, false, images.omitted_local_images))
+}
+
+/// Custom native marks can duplicate when a writing app reopens DOCX.
+/// Keep the text in its existing section and add only verified forward
+/// links. Do not mix this one-way view with any previous local link graph.
+fn bind_custom_word_endnote_fallback(
+    book: &document_engine::BookIr,
+    manuscript: &document_engine::Manuscript,
+) -> Option<document_engine::BookIr> {
+    if manuscript.source.format != DocumentFormat::Docx
+        || !book.note_references.is_empty()
+        || !manuscript
+            .translation_units()
+            .flat_map(|p| &p.source.docx_native_endnote_marks)
+            .any(|mark| !mark.automatic_endnote)
+    {
+        return None;
+    }
+    let count = manuscript
+        .translation_units()
+        .filter(|p| p.source.docx_endnote)
+        .count();
+    let mut edition = book.clone();
+    let verified = bind_recovered_word_endnotes(&mut edition, manuscript, false);
+    (count > 0 && verified.len() == count).then_some(edition)
 }
 
 /// Only a complete, unchanged auto-numbered source story may switch from
@@ -3325,5 +3363,56 @@ mod phase22_provider_tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(text, vec!["بند اول", "بند دوم"]);
+    }
+}
+
+#[cfg(test)]
+mod custom_word_endnote_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn exact_custom_word_fallback_links_without_changing_text_or_guessing_at_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("source.docx");
+        std::fs::write(
+            &file,
+            include_bytes!("../../tests/fixtures/cycle14-word-custom-endnote-fallback.docx"),
+        )
+        .unwrap();
+        let mut source = document_engine::ingest_file(&file).unwrap();
+        let book = document_engine::manuscript_to_book_ir(&source).unwrap();
+        let linked = bind_custom_word_endnote_fallback(&book, &source).unwrap();
+        assert_eq!(book.blocks, linked.blocks);
+        assert!(book.note_references.is_empty());
+        assert_eq!(linked.note_references.len(), 3);
+        let custom = linked
+            .note_references
+            .iter()
+            .find(|r| r.label == "۱۲")
+            .unwrap();
+        let anchor = source
+            .translation_units()
+            .find(|p| p.id == custom.source_block_id)
+            .unwrap();
+        assert!(anchor.original_text[..custom.span.start].contains("شمارهٔ ۱۲ صرفاً در نثر"));
+        assert_eq!(
+            &anchor.original_text[custom.span.start..custom.span.end],
+            "۱۲"
+        );
+        assert!(linked
+            .note_references
+            .iter()
+            .all(|note| note.return_span.is_none()));
+        let same = source
+            .chapters
+            .iter_mut()
+            .flat_map(|c| &mut c.scenes)
+            .flat_map(|s| &mut s.paragraphs)
+            .find(|p| p.id == custom.source_block_id)
+            .unwrap();
+        same.original_text.insert_str(custom.span.end, "۱۲");
+        let duplicated = document_engine::manuscript_to_book_ir(&source).unwrap();
+        assert!(bind_custom_word_endnote_fallback(&duplicated, &source).is_none());
+        assert!(duplicated.note_references.is_empty());
     }
 }
