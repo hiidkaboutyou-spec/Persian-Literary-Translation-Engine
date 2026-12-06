@@ -314,10 +314,67 @@ fn child_only<'a>(nodes: &'a [Node], parent: &Node, name: &str) -> Option<&'a No
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AutomaticFormat {
+pub(crate) enum AutomaticFormat {
     Decimal,
     LowerRoman,
     UpperRoman,
+}
+
+impl AutomaticFormat {
+    pub(crate) fn word_name(self) -> &'static str {
+        match self {
+            Self::Decimal => "decimal",
+            Self::LowerRoman => "lowerRoman",
+            Self::UpperRoman => "upperRoman",
+        }
+    }
+
+    pub(crate) fn start_from_checked_label(label: &str) -> Option<(Self, u32)> {
+        if let Some(start) = automatic_label(label) {
+            return Some((Self::Decimal, start));
+        }
+        if label.is_empty() || label.len() > 15 {
+            return None;
+        }
+        let format = if label.bytes().all(|c| c.is_ascii_lowercase()) {
+            Self::LowerRoman
+        } else if label.bytes().all(|c| c.is_ascii_uppercase()) {
+            Self::UpperRoman
+        } else {
+            return None;
+        };
+        let mut greatest = 0i32;
+        let mut total = 0i32;
+        for c in label.bytes().rev() {
+            let value = match c.to_ascii_uppercase() {
+                b'I' => 1,
+                b'V' => 5,
+                b'X' => 10,
+                b'L' => 50,
+                b'C' => 100,
+                b'D' => 500,
+                b'M' => 1000,
+                _ => return None,
+            };
+            if value >= greatest {
+                total += value;
+                greatest = value;
+            } else {
+                total -= value;
+            }
+        }
+        let start = u32::try_from(total).ok()?;
+        (format.label_at(start, 0).as_deref() == Some(label)).then_some((format, start))
+    }
+
+    pub(crate) fn label_at(self, start: u32, ordinal: usize) -> Option<String> {
+        AutomaticSequence {
+            format: self,
+            start,
+            section_end: false,
+        }
+        .label(ordinal)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1338,6 +1395,21 @@ mod tests {
             assert!(crate::load_docx_file(&file).is_err(), "{name}");
         }
     }
+    #[test]
+    fn complete_roman_regeneration_formats_and_rejects_noncanonical_spellings() {
+        for format in [AutomaticFormat::LowerRoman, AutomaticFormat::UpperRoman] {
+            for n in 1..=3999 {
+                let canonical = format.label_at(n, 0).unwrap();
+                assert!(AutomaticFormat::start_from_checked_label(&canonical) == Some((format, n)));
+            }
+        }
+        for invalid in [
+            "", "vI", "IIII", "IIX", "VIV", "MMMM", "Ⅳ", "0004", "۴", " 4",
+        ] {
+            assert!(AutomaticFormat::start_from_checked_label(invalid).is_none());
+        }
+    }
+
     #[test]
     fn bounded_roman_endnote_labels_cover_subtraction_and_overflow() {
         let lower = AutomaticSequence {
