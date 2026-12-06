@@ -279,6 +279,20 @@ fn offline_browser_edits_reach_persisted_preview_without_overwriting_newer_work(
     assert!(html.contains("lang=\"fa\" dir=\"rtl\""));
     assert!(html.contains("default-src 'none'"));
     assert!(html.contains("connect-src 'none'"));
+    assert!(html.contains(r#"<html lang="fa" dir="rtl" translate="no">"#));
+    assert!(html.contains(r#"<meta name="google" content="notranslate">"#));
+    for field in [r#"id="draft""#, r#"id="find-text""#] {
+        let control = html.lines().find(|line| line.contains(field)).unwrap();
+        for hint in [
+            r#"autocomplete="off""#,
+            r#"autocapitalize="off""#,
+            r#"autocorrect="off""#,
+            r#"spellcheck="false""#,
+            r#"writingsuggestions="false""#,
+        ] {
+            assert!(control.contains(hint), "missing {hint} for {field}");
+        }
+    }
     assert!(html.contains("Shirin walked into the garden"));
     assert!(!html.contains("<script src="));
 
