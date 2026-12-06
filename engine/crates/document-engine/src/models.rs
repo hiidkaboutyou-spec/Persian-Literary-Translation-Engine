@@ -69,7 +69,10 @@ pub struct SourceLocation {
     pub docx_footnote: bool,
     /// Exact byte ranges of labels in the unchanged plain-text projection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub docx_native_footnote_marks: Vec<DocxNativeFootnoteMark>,
+    pub docx_native_footnote_marks: Vec<DocxNativeNoteMark>,
+    /// Exact label locations from a checked Word endnote story.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docx_native_endnote_marks: Vec<DocxNativeNoteMark>,
     /// Native Word endnote recovered from a verified document-end story.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_endnote: bool,
@@ -115,7 +118,7 @@ pub struct EpubNoteReference {
 
 /// An exact native citation owned by the original paragraph and note story.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocxNativeFootnoteMark {
+pub struct DocxNativeNoteMark {
     pub id: u32,
     pub start: usize,
     pub end: usize,
@@ -151,6 +154,7 @@ impl SourceLocation {
             publication_quote: false,
             docx_footnote: false,
             docx_native_footnote_marks: Vec::new(),
+            docx_native_endnote_marks: Vec::new(),
             docx_endnote: false,
             docx_local_note_anchors: Vec::new(),
             docx_figure_caption: false,
