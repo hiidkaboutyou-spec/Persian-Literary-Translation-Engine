@@ -12,6 +12,7 @@ mod contents;
 mod endnote_links;
 mod figures;
 mod navigation;
+pub(crate) use navigation::checked_word_url;
 mod notes;
 
 use navigation::{Bookmark, DocxNavigation};
@@ -298,6 +299,7 @@ fn write_docx_package(
     ) && native_notes.is_none()
         && crate::docx::local_note_graph::supports_written_profile(
             &crate::docx::without_generated_contents(document),
+            &relationships,
         );
     let mut package_rels = std::borrow::Cow::Borrowed(package_relationships());
     if can_reimport_local_links {

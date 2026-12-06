@@ -1,5 +1,5 @@
 //! Bounded graph for in-flow Book notes, not a native Word story.
-use super::native_notes::{parse_xml, Node, MAX_DOCUMENT, WORD};
+use super::native_notes::{parse_xml, Node, MAX_DOCUMENT, MAX_PART, WORD};
 use crate::models::DocxLocalNoteAnchor;
 use crate::InlineSpan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +67,13 @@ fn leaf_mark(n: &Node) -> bool {
         && (n.name != "bookmarkStart" || attr(n, "name").is_some())
 }
 
-fn story_paragraph(nodes: &[Node], index: usize) -> Option<Visible> {
+// External URLs do not become graph edges. A literal HTTPS run agreed by
+// its exact package relationship can contribute only its visible text.
+fn story_paragraph(
+    nodes: &[Node],
+    index: usize,
+    urls: &BTreeMap<String, String>,
+) -> Option<Visible> {
     let n = &nodes[index];
     let mut v = Visible::default();
     for &child in &n.children {
@@ -103,6 +109,23 @@ fn story_paragraph(nodes: &[Node], index: usize) -> Option<Visible> {
                 }
                 v.links.insert(child, (left, right));
             }
+            "hyperlink"
+                if tag.hyperlink_relationship_id.is_some()
+                    && !tag.other_foreign_attrs
+                    && tag.attrs.keys().all(|k| k == "history") =>
+            {
+                let exact = urls.get(tag.hyperlink_relationship_id.as_deref()?)?;
+                let start = v.text.len();
+                for &leaf in &tag.children {
+                    if nodes[leaf].name != "r" {
+                        return None;
+                    }
+                    run(nodes, leaf, &mut v)?;
+                }
+                if v.text.get(start..) != Some(exact.as_str()) {
+                    return None;
+                }
+            }
             _ => return None,
         }
     }
@@ -120,7 +143,47 @@ fn trusted_label(s: &str) -> bool {
     !s.is_empty() && s.len() <= 160 && s.trim()==s && !s.chars().any(|c| c.is_control() || matches!(c,'\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
+fn external_targets(xml: &str) -> Option<BTreeMap<String, String>> {
+    const RELS: &[u8] = b"http://schemas.openxmlformats.org/package/2006/relationships";
+    const HYPERLINK: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    let parts = parse_xml(xml, RELS, MAX_PART)?;
+    let parent = parts.get(1)?;
+    if parent.name != "Relationships" {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut urls = BTreeMap::new();
+    for &i in &parent.children {
+        let n = &parts[i];
+        let id = attr(n, "Id")?;
+        if n.name != "Relationship" || !n.children.is_empty() || !seen.insert(id) {
+            return None;
+        }
+        let target = attr(n, "Target")?;
+        if attr(n, "Type")? == HYPERLINK
+            && attr(n, "TargetMode") == Some("External")
+            && n.attrs.len() == 4
+            && !n.foreign_attrs
+            && !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && crate::export::checked_word_url(target).is_some()
+        {
+            urls.insert(id.to_owned(), target.to_owned());
+        }
+    }
+    Some(urls)
+}
+
+#[cfg(test)]
 fn read(xml: &str) -> Option<Graph> {
+    read_with_external(xml, &BTreeMap::new())
+}
+
+fn read_with_external(xml: &str, urls: &BTreeMap<String, String>) -> Option<Graph> {
     let nodes = parse_xml(xml, WORD, MAX_DOCUMENT)?;
     let root = nodes.get(1)?;
     if root.name != "document" {
@@ -187,7 +250,7 @@ fn read(xml: &str) -> Option<Graph> {
         {
             continue;
         }
-        let Some(v) = story_paragraph(&nodes, i) else {
+        let Some(v) = story_paragraph(&nodes, i, urls) else {
             continue;
         };
         for id in v.marks.keys() {
@@ -460,8 +523,11 @@ pub(super) struct MarkedParagraph {
     pub anchors: Vec<DocxLocalNoteAnchor>,
 }
 
-pub(super) fn verified_paragraphs(xml: &str) -> Option<BTreeMap<usize, MarkedParagraph>> {
-    let graph = read(xml)?;
+pub(super) fn verified_paragraphs(
+    xml: &str,
+    relationships: &str,
+) -> Option<BTreeMap<usize, MarkedParagraph>> {
+    let graph = read_with_external(xml, &external_targets(relationships)?)?;
     let mut paragraphs = BTreeMap::<usize, Vec<(Span, DocxLocalNoteAnchor)>>::new();
     for (i, pair) in graph.pairs.iter().enumerate() {
         let id = u16::try_from(i + 1).ok()?;
@@ -519,8 +585,8 @@ pub(super) fn verified_paragraphs(xml: &str) -> Option<BTreeMap<usize, MarkedPar
         .collect()
 }
 
-pub(crate) fn supports_written_profile(xml: &str) -> bool {
-    let Some(mut links) = verified_paragraphs(xml).filter(|p| !p.is_empty()) else {
+pub(crate) fn supports_written_profile(xml: &str, relationships: &str) -> bool {
+    let Some(mut links) = verified_paragraphs(xml, relationships).filter(|p| !p.is_empty()) else {
         return false;
     };
     for paragraph in super::collect_elements(xml, "w:p") {
@@ -597,4 +663,39 @@ fn edit_keeps_exact_address_when_text_contains_same_labels() {
     assert!(project("پایان. <m3>بازگشت\u{202e}</m3>", &[back]).is_none());
     assert!(encode("متن <m2> عادی", &[]).is_none());
     assert_eq!(encode("متن < 5 و > 1", &[]).unwrap(), "متن < 5 و > 1");
+}
+
+#[test]
+fn external_literal_text_never_enters_anchor_identity() {
+    const RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdUrl" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/proof?x=1&amp;y=2" TargetMode="External"/></Relationships>"#;
+    const XML: &str = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:hyperlink r:id="rIdUrl"><w:r><w:t>https://example.invalid/proof?x=1&amp;y=2</w:t></w:r></w:hyperlink></w:p>"#;
+    let urls = external_targets(RELS).unwrap();
+    let nodes = parse_xml(XML, WORD, MAX_DOCUMENT).unwrap();
+    let visible = story_paragraph(&nodes, 1, &urls).unwrap();
+    assert_eq!(visible.text, "https://example.invalid/proof?x=1&y=2");
+    assert!(visible.links.is_empty() && visible.marks.is_empty());
+    assert!(story_paragraph(
+        &nodes,
+        1,
+        &external_targets(&RELS.replace("proof?", "other?")).unwrap()
+    )
+    .is_none());
+    assert!(story_paragraph(
+        &nodes,
+        1,
+        &external_targets(&RELS.replace("https:", "http:")).unwrap()
+    )
+    .is_none());
+    let blended = XML.replace(
+        r#"r:id="rIdUrl""#,
+        r#"r:id="rIdUrl" w:anchor="BookEndnote_3""#,
+    );
+    assert!(story_paragraph(&parse_xml(&blended, WORD, MAX_DOCUMENT).unwrap(), 1, &urls).is_none());
+    let rogue = XML.replace(r#"r:id="rIdUrl""#, r#"r:id="rIdUrl" r:something="bad""#);
+    assert!(story_paragraph(&parse_xml(&rogue, WORD, MAX_DOCUMENT).unwrap(), 1, &urls).is_none());
+    let duplicated = RELS.replace(
+        "</Relationships>",
+        r#"<Relationship Id="rIdUrl" Type="other" Target="another.xml"/></Relationships>"#,
+    );
+    assert!(external_targets(&duplicated).is_none());
 }

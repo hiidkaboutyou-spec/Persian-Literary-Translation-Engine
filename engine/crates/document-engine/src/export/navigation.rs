@@ -98,7 +98,11 @@ fn link_target(run: &InlineRun) -> Option<&str> {
     if run.protection != RunProtection::Protected(ProtectedKind::Url) {
         return None;
     }
-    let text = run.text.as_str();
+    checked_word_url(&run.text)
+}
+
+/// The same literal HTTPS subset serves Word export and package re-import.
+pub(crate) fn checked_word_url(text: &str) -> Option<&str> {
     let rest = text.strip_prefix("https://")?;
     let host = rest.split(['/', '?', '#']).next()?;
     // Deliberately accept only a small, unambiguous HTTPS subset. Unknown or

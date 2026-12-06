@@ -5047,3 +5047,76 @@ fn recovered_multiline_word_endnotes_keep_their_own_editor_records_and_visible_b
         .any(|u| u.original_text == revised && !u.source.docx_endnote));
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }
+
+#[test]
+fn literal_https_runs_do_not_disable_adjacent_reciprocal_word_endnotes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes-and-urls.epub");
+    let fixture = include_bytes!("fixtures/cycle14-endnote-with-adjacent-urls.epub");
+    std::fs::write(&source, fixture).unwrap();
+    let mut sink = silent_sink();
+    let service = ApplicationService;
+    let project = ApplicationService::create_project(
+        dir.path().join("epub"),
+        "Notes and URLs",
+        None,
+        &mut sink,
+    )
+    .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    for contents in [false, true] {
+        let export = if contents {
+            service.export_project_with_word_contents(&project, &mut sink)
+        } else {
+            service.export_project_as(&project, "docx", &mut sink)
+        }
+        .unwrap();
+        let path = project.layout.export_dir.join(export.relative_path);
+        let reopened = document_engine::ingest_file(&path).unwrap();
+        let anchors: Vec<_> = reopened
+            .translation_units()
+            .filter(|p| !p.source.docx_local_note_anchors.is_empty())
+            .collect();
+        assert_eq!(anchors.len(), 2);
+        assert!(anchors.iter().any(|p| p
+            .original_text
+            .contains("https://example.invalid/source-proof")
+            && p.original_text.contains("ORDINARY-LABEL 1.")));
+        assert!(anchors.iter().any(|p| p
+            .original_text
+            .contains("https://example.invalid/note-proof")
+            && p.original_text.contains("TARGET-ANCHOR")));
+
+        let word = ApplicationService::create_project(
+            dir.path().join(format!("word-{contents}")),
+            "Word and URLs",
+            None,
+            &mut sink,
+        )
+        .unwrap();
+        service.import_book(&word, &path, &mut sink).unwrap();
+        run_analysis(&word);
+        start_echo_translation(&word, None);
+        let preview = service.render_book_preview_html(&word).unwrap();
+        assert_eq!(preview.matches(r#"role="doc-noteref""#).count(), 1);
+        assert_eq!(preview.matches(r#"role="doc-backlink""#).count(), 1);
+        assert!(preview.contains("https://example.invalid/source-proof"));
+        assert!(preview.contains("https://example.invalid/note-proof"));
+        let regenerated = service
+            .export_project_with_word_contents(&word, &mut sink)
+            .unwrap();
+        let again =
+            document_engine::ingest_file(word.layout.export_dir.join(regenerated.relative_path))
+                .unwrap();
+        assert_eq!(
+            again
+                .translation_units()
+                .flat_map(|u| &u.source.docx_local_note_anchors)
+                .count(),
+            2
+        );
+    }
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}

@@ -117,7 +117,18 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
     };
     let xml = without_generated_contents(&xml);
     let mut linked_paragraphs = if local_note_profile {
-        local_note_graph::verified_paragraphs(&xml)
+        const MAIN_RELS: &str = "word/_rels/document.xml.rels";
+        if archive
+            .file_names()
+            .filter(|n| n.as_ref().is_ok_and(|n| n.eq_ignore_ascii_case(MAIN_RELS)))
+            .count()
+            != 1
+        {
+            return Err(unsupported_local_notes());
+        }
+        let relationships =
+            native_notes::read_part(&mut archive, MAIN_RELS).ok_or_else(unsupported_local_notes)?;
+        local_note_graph::verified_paragraphs(&xml, &relationships)
             .filter(|p| !p.is_empty())
             .ok_or_else(unsupported_local_notes)?
     } else {

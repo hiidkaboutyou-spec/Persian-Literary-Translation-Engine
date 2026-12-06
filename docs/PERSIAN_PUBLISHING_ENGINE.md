@@ -228,7 +228,11 @@ protected paragraph cannot be split. If the exact marked pair becomes
 ambiguous, the existing project is left untouched; restore the intact local
 links in a separate copy before importing again. This bounded profile does
 not adopt arbitrary unmarked Word links, move note bodies, add native endnotes,
-or change how mixed native Word note stories are read.
+or change how mixed native Word note stories are read. A literal HTTPS URL
+can sit beside a verified note reference or return link if its displayed
+text exactly matches the safe package relationship. That URL remains
+separate from the note graph; unknown or mixed relationship/anchor markup
+is not accepted as a trusted local note pair.
 
 An EPUB can repeat its browser-tab title as the first visible heading.
 When both are verified as the same simple source title and the separately
