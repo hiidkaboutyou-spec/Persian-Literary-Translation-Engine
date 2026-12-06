@@ -4796,6 +4796,58 @@ fn matching_epub_head_title_does_not_create_a_phantom_print_or_word_chapter() {
 }
 
 #[test]
+fn generated_writer_resave_retains_explicit_footnote_placement_and_both_native_stories() {
+    use document_engine::models::DocxFootnotePlacement;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("writer-reopened.docx");
+    // Sanitized rights-safe fixture from an actual LibreOffice Writer resave.
+    let fixture = include_bytes!("fixtures/cycle14-writer-resaved-footnote-placement.docx");
+    std::fs::write(&source, fixture).unwrap();
+    let verify = |path: &std::path::Path| {
+        let word = document_engine::ingest_file(path).unwrap();
+        let marks = word
+            .translation_units()
+            .flat_map(|p| &p.source.docx_native_footnote_marks)
+            .collect::<Vec<_>>();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].label, "7");
+        assert_eq!(
+            marks[0].footnote_placement,
+            Some(DocxFootnotePlacement::SectionEnd)
+        );
+        assert!(word
+            .translation_units()
+            .any(|u| u.source.docx_footnote && u.original_text.contains("توضیحِ ثبت‌شده")));
+        assert!(word.translation_units().any(|u| u.source.docx_endnote
+            && u.original_text
+                == "98. نخستین ویرایش با نیم‌فاصله\n\nبعد از دو سطرِ نرم\n\nبندِ تازهٔ یادداشت"));
+    };
+    verify(&source);
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        dir.path().join("project"),
+        "Writer placement QA",
+        None,
+        &mut sink,
+    )
+    .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    for output in [
+        service.export_project(&project, &mut sink).unwrap(),
+        service
+            .export_project_with_word_contents(&project, &mut sink)
+            .unwrap(),
+    ] {
+        assert!(!output.docx_endnotes_as_text && !output.docx_footnotes_as_text);
+        verify(&project.layout.export_dir.join(output.relative_path));
+    }
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}
+
+#[test]
 fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("mixed.docx");

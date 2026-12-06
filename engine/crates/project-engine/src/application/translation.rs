@@ -2807,6 +2807,28 @@ fn load_translated_book_ir_for_publication(
         {
             return Err(unverified_word_note_links());
         }
+        if manuscript.source.format == DocumentFormat::Docx {
+            // Require a complete collection of source-owned placements before
+            // carrying a non-default position into a regenerated Word story.
+            let original = manuscript
+                .translation_units()
+                .flat_map(|p| &p.source.docx_native_footnote_marks)
+                .collect::<Vec<_>>();
+            let bound = book
+                .note_references
+                .iter()
+                .filter(|r| !r.endnote && !r.separate_resource)
+                .count();
+            book.docx_footnote_placement = original
+                .first()
+                .and_then(|m| m.footnote_placement)
+                .filter(|&position| {
+                    original.len() == bound
+                        && original
+                            .iter()
+                            .all(|m| m.footnote_placement == Some(position))
+                });
+        }
         Ok((book, latest_revision))
     })
 }

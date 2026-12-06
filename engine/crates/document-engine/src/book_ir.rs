@@ -19,6 +19,9 @@ pub struct BookIr {
     pub blocks: Vec<BookBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub note_references: Vec<BookNoteReference>,
+    /// Source-owned Word output placement, separate from note roles and text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docx_footnote_placement: Option<crate::models::DocxFootnotePlacement>,
 }
 
 impl BookIr {
@@ -31,6 +34,7 @@ impl BookIr {
             metadata: BTreeMap::new(),
             blocks: Vec::new(),
             note_references: Vec::new(),
+            docx_footnote_placement: None,
         }
     }
 

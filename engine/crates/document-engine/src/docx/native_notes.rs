@@ -84,6 +84,7 @@ pub(crate) struct Note {
     pub automatic_label: Option<(usize, String)>,
     pub custom_label_slot: Option<(usize, String)>,
     pub paragraph_breaks: Option<Vec<usize>>,
+    pub footnote_placement: Option<crate::models::DocxFootnotePlacement>,
 }
 
 pub(super) fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
@@ -373,6 +374,7 @@ impl AutomaticFormat {
             format: self,
             start,
             section_end: false,
+            footnote_placement: None,
         }
         .label(ordinal)
     }
@@ -383,6 +385,7 @@ struct AutomaticSequence {
     format: AutomaticFormat,
     start: u32,
     section_end: bool,
+    footnote_placement: Option<crate::models::DocxFootnotePlacement>,
 }
 
 impl AutomaticSequence {
@@ -442,6 +445,7 @@ fn automatic_properties(
     let mut format = None;
     let mut restart = false;
     let mut placement = None;
+    let mut footnote_position = None;
     let mut specials = BTreeSet::new();
     for &ix in &props.children {
         let c = &nodes[ix];
@@ -466,6 +470,17 @@ fn automatic_properties(
                     _ => return None,
                 });
             }
+            "pos"
+                if story == Story::Footnote && footnote_position.is_none() && !c.foreign_attrs =>
+            {
+                use crate::models::DocxFootnotePlacement::{BeneathText, SectionEnd};
+                footnote_position = Some(match attr(c, "val")? {
+                    "pageBottom" => None,
+                    "beneathText" => Some(BeneathText),
+                    "sectEnd" => Some(SectionEnd),
+                    _ => return None,
+                });
+            }
             name if name == item && document_wide && specials.len() < 2 => {
                 let id = attr(c, "id")?;
                 if !matches!(id, "-1" | "0" | "1") || !specials.insert(id) {
@@ -481,6 +496,7 @@ fn automatic_properties(
         format: format?,
         start: start.unwrap_or(1),
         section_end: placement.unwrap_or(false),
+        footnote_placement: footnote_position.flatten(),
     })
 }
 
@@ -976,6 +992,7 @@ fn map_story_xml(
             text,
             automatic_label,
             paragraph_breaks,
+            footnote_placement: sequence.and_then(|s| s.footnote_placement),
             // The checked literal starts after the exact opening w:t.
             custom_label_slot: if let Some(label) = custom_label {
                 let tag_start = children.get(1)?.offset;
@@ -1445,6 +1462,7 @@ mod tests {
             start: 4,
             format: AutomaticFormat::LowerRoman,
             section_end: false,
+            footnote_placement: None,
         };
         assert_eq!(lower.label(0).as_deref(), Some("iv"));
         assert_eq!(lower.label(5).as_deref(), Some("ix"));
@@ -1452,6 +1470,7 @@ mod tests {
             start: 3999,
             format: AutomaticFormat::UpperRoman,
             section_end: false,
+            footnote_placement: None,
         };
         assert_eq!(upper.label(0).as_deref(), Some("MMMCMXCIX"));
         assert_eq!(upper.label(1), None);
@@ -1459,6 +1478,7 @@ mod tests {
             start: 9999,
             format: AutomaticFormat::Decimal,
             section_end: false,
+            footnote_placement: None,
         };
         assert_eq!(decimal.label(0).as_deref(), Some("9999"));
         assert_eq!(decimal.label(1), None);
@@ -1497,6 +1517,46 @@ mod tests {
             labels(map_note_xml(&resaved_document, NOTES, Some(&resaved_settings)).unwrap()),
             ["98", "99"]
         );
+
+        use crate::models::DocxFootnotePlacement::{BeneathText, SectionEnd};
+        let position = |xml: &str, value: &str| {
+            xml.replace(
+                "<w:footnotePr>",
+                &format!(r#"<w:footnotePr><w:pos w:val="{value}"/>"#),
+            )
+        };
+        for (value, expected) in [
+            ("pageBottom", None),
+            ("beneathText", Some(BeneathText)),
+            ("sectEnd", Some(SectionEnd)),
+        ] {
+            let positioned_doc = position(&resaved_document, value);
+            let positioned_settings = position(&resaved_settings, value);
+            let actual = map_note_xml(&positioned_doc, NOTES, Some(&positioned_settings)).unwrap();
+            assert!(actual
+                .values()
+                .flatten()
+                .all(|n| n.footnote_placement == expected));
+            assert_eq!(labels(actual), ["98", "99"]);
+        }
+        assert!(map_note_xml(
+            &position(&resaved_document, "sectEnd"),
+            NOTES,
+            Some(&position(&resaved_settings, "beneathText")),
+        )
+        .is_none());
+        assert!(map_note_xml(
+            &position(&resaved_document, "docEnd"),
+            NOTES,
+            Some(&position(&resaved_settings, "docEnd")),
+        )
+        .is_none());
+        assert!(map_note_xml(
+            &position(&position(&resaved_document, "sectEnd"), "sectEnd"),
+            NOTES,
+            Some(&position(&resaved_settings, "sectEnd")),
+        )
+        .is_none());
 
         let implicit_start = |xml: &str| xml.replace(r#"<w:numStart w:val="98"/>"#, "");
         let default_doc = implicit_start(&resaved_document);

@@ -121,12 +121,32 @@ pub struct EpubNoteReference {
     pub label: String,
 }
 
+/// An explicit non-default placement checked against the Word package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocxFootnotePlacement {
+    BeneathText,
+    SectionEnd,
+}
+
+impl DocxFootnotePlacement {
+    pub(crate) fn word_name(self) -> &'static str {
+        match self {
+            Self::BeneathText => "beneathText",
+            Self::SectionEnd => "sectEnd",
+        }
+    }
+}
+
 /// An exact native citation owned by the original paragraph and note story.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocxNativeNoteMark {
     /// True only when the original Word endnote used genuine automatic numbering.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_endnote: bool,
+    /// Non-default only, from a complete consistent automatic story.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footnote_placement: Option<DocxFootnotePlacement>,
     pub id: u32,
     pub start: usize,
     pub end: usize,
