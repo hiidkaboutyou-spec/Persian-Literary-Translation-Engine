@@ -19,6 +19,7 @@ pub(super) struct Notes<'a> {
     pub xml: String,
     pub automatic: Option<(AutomaticFormat, u32)>,
     pub endnote_text: Vec<(String, String)>,
+    pub endnote_paragraph_layouts: Vec<Option<Vec<usize>>>,
     pub footnote_text: Vec<(String, String)>,
     pub mixed_footnotes_xml: Option<String>,
     pub mixed_footnote_numbering: Option<(AutomaticFormat, u32)>,
@@ -38,6 +39,28 @@ pub(super) fn plain_run(run: &crate::InlineRun) -> bool {
         && run.em_spans.is_empty()
         && run.sup_spans.is_empty()
         && run.sub_spans.is_empty()
+}
+
+// The editable projection uses double LF for both true Word paragraph
+// boundaries and two soft breaks. Only the source-owned ordinal map tells
+// us which pairs should end a native paragraph.
+fn endnote_text_paragraphs<'a>(body: &'a str, boundaries: &[usize]) -> Option<Vec<&'a str>> {
+    if !body.contains("\n\n") || boundaries.len() >= 8 {
+        return None;
+    }
+    let lfs = body.match_indices('\n').map(|(i, _)| i).collect::<Vec<_>>();
+    let mut output = Vec::with_capacity(boundaries.len() + 1);
+    let mut cursor = 0;
+    for &boundary in boundaries {
+        let at = *lfs.get(boundary)?;
+        if at < cursor || lfs.get(boundary.checked_add(1)?) != Some(&(at + 1)) {
+            return None;
+        }
+        output.push(body.get(cursor..at)?);
+        cursor = at + 2;
+    }
+    output.push(body.get(cursor..)?);
+    Some(output)
 }
 
 impl<'a> Notes<'a> {
@@ -102,7 +125,11 @@ impl<'a> Notes<'a> {
 
     /// The caller has supplied only provenance-checked native endnote pairs
     /// and has verified the synthetic chapter separately. Do not mix stories.
-    pub fn from_recovered_endnotes(book: &'a BookIr, nav: &DocxNavigation<'_>) -> Option<Self> {
+    pub fn from_recovered_endnotes(
+        book: &'a BookIr,
+        nav: &DocxNavigation<'_>,
+        layouts: &BTreeMap<String, Vec<usize>>,
+    ) -> Option<Self> {
         use crate::docx::native_notes::{MAX_NOTES, MAX_PART};
         let count = book.note_references.iter().filter(|r| r.endnote).count();
         if count == 0 || count > MAX_NOTES {
@@ -131,6 +158,7 @@ impl<'a> Notes<'a> {
             bodies: BTreeSet::new(),
             automatic: None,
             endnote_text: Vec::with_capacity(count),
+            endnote_paragraph_layouts: Vec::with_capacity(count),
             footnote_text: Vec::new(),
             mixed_footnotes_xml: None,
             mixed_footnote_numbering: None,
@@ -139,6 +167,7 @@ impl<'a> Notes<'a> {
 <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
 <w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>"#.to_owned(),
         };
+        let mut applied_layouts = 0;
         for block in &book.blocks {
             let Some(references) = refs.remove(block.id()) else {
                 continue;
@@ -182,8 +211,18 @@ impl<'a> Notes<'a> {
                 }
                 let id = notes.endnote_text.len() + 1;
                 let _ = write!(notes.xml, r#"<w:endnote w:id="{id}">"#);
+                let layout = layouts.get(&r.target_block_id);
+                let body_parts = if let Some(boundaries) = layout {
+                    applied_layouts += 1;
+                    endnote_text_paragraphs(unlabelled, boundaries)?
+                } else if !unlabelled.contains("\n\n") {
+                    vec![unlabelled]
+                } else {
+                    return None;
+                };
+                notes.endnote_paragraph_layouts.push(layout.cloned());
                 let mut left = prefix.len();
-                for (i, paragraph) in unlabelled.split("\n\n").enumerate() {
+                for (i, paragraph) in body_parts.into_iter().enumerate() {
                     if i >= 8
                         || paragraph.trim().is_empty()
                         || paragraph.starts_with('\n')
@@ -237,7 +276,10 @@ impl<'a> Notes<'a> {
             notes.marks.insert(block.id(), marks);
         }
         notes.xml.push_str("</w:endnotes>");
-        (refs.is_empty() && notes.endnote_text.len() == count && notes.xml.len() <= MAX_PART)
+        (refs.is_empty()
+            && applied_layouts == layouts.len()
+            && notes.endnote_text.len() == count
+            && notes.xml.len() <= MAX_PART)
             .then_some(notes)
     }
 
@@ -294,6 +336,7 @@ impl<'a> Notes<'a> {
             bodies: BTreeSet::new(),
             automatic: automatic_start.map(|start| (AutomaticFormat::Decimal, start)),
             endnote_text: Vec::new(),
+            endnote_paragraph_layouts: Vec::new(),
             footnote_text: Vec::with_capacity(expected),
             mixed_footnotes_xml: None,
             mixed_footnote_numbering: None,

@@ -335,6 +335,7 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
             source.resource = Some(native_notes::ENDNOTE_PART.into());
             source.block_id = Some(format!("word-endnote-{}", note.id));
             source.docx_endnote = true;
+            source.docx_native_endnote_paragraph_breaks = note.paragraph_breaks;
             blocks.push(ParsedBlock {
                 kind: BlockKind::Paragraph,
                 text: format!("{label}. {}", note.text),
@@ -692,6 +693,7 @@ mod tests {
             id,
             text: String::new(),
             automatic_label: None,
+            paragraph_breaks: None,
             custom_label_slot: Some((p.find(found).unwrap() + "<w:t>".len(), label.to_owned())),
         };
         let foot = [
@@ -703,6 +705,7 @@ mod tests {
             id: 8,
             text: String::new(),
             automatic_label: Some((p.find(reference).unwrap() + reference.len(), "7".into())),
+            paragraph_breaks: None,
             custom_label_slot: None,
         }];
         let actual = "سر 1 1 A 7 7 میان 17 17";
