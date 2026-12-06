@@ -23,6 +23,7 @@ pub(super) struct Notes<'a> {
     pub footnote_text: Vec<(String, String)>,
     pub mixed_footnotes_xml: Option<String>,
     pub mixed_footnote_numbering: Option<(AutomaticFormat, u32)>,
+    footnote_placement: Option<crate::models::DocxFootnotePlacement>,
 }
 
 pub(super) const PART_TYPE: &str = r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#;
@@ -64,11 +65,20 @@ fn endnote_text_paragraphs<'a>(body: &'a str, boundaries: &[usize]) -> Option<Ve
 }
 
 impl<'a> Notes<'a> {
-    fn numbering(endnotes: bool, automatic: Option<(AutomaticFormat, u32)>) -> String {
+    fn numbering(
+        endnotes: bool,
+        automatic: Option<(AutomaticFormat, u32)>,
+        footnote_placement: Option<crate::models::DocxFootnotePlacement>,
+    ) -> String {
         let (kind, position) = if endnotes {
-            ("endnotePr", r#"<w:pos w:val="docEnd"/>"#)
+            ("endnotePr", r#"<w:pos w:val="docEnd"/>"#.to_owned())
         } else {
-            ("footnotePr", "")
+            (
+                "footnotePr",
+                footnote_placement
+                    .map(|p| format!(r#"<w:pos w:val="{}"/>"#, p.word_name()))
+                    .unwrap_or_default(),
+            )
         };
         automatic.map_or_else(String::new, |(format, start)| {
             let number_format = format.word_name();
@@ -81,8 +91,16 @@ impl<'a> Notes<'a> {
     pub fn properties(&self) -> String {
         format!(
             "{}{}",
-            Self::numbering(false, self.mixed_footnote_numbering),
-            Self::numbering(!self.endnote_text.is_empty(), self.automatic)
+            Self::numbering(
+                false,
+                self.mixed_footnote_numbering,
+                self.footnote_placement
+            ),
+            Self::numbering(
+                !self.endnote_text.is_empty(),
+                self.automatic,
+                self.footnote_placement
+            )
         )
     }
 
@@ -109,6 +127,7 @@ impl<'a> Notes<'a> {
             return None;
         }
         self.mixed_footnote_numbering = Some(footnotes.automatic?);
+        self.footnote_placement = footnotes.footnote_placement;
         self.mixed_footnotes_xml = Some(footnotes.xml);
         self.footnote_text = footnotes.footnote_text;
         self.bodies.extend(footnotes.bodies);
@@ -162,6 +181,7 @@ impl<'a> Notes<'a> {
             footnote_text: Vec::new(),
             mixed_footnotes_xml: None,
             mixed_footnote_numbering: None,
+            footnote_placement: None,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
@@ -322,6 +342,9 @@ impl<'a> Notes<'a> {
                 .all(|(label, expected)| label == Some(expected))
         });
         let automatic = automatic_start.is_some();
+        if !automatic && book.docx_footnote_placement.is_some() {
+            return None;
+        }
         if !automatic
             && footnotes().any(|r| {
                 let mut chars = r.label.chars();
@@ -340,6 +363,7 @@ impl<'a> Notes<'a> {
             footnote_text: Vec::with_capacity(expected),
             mixed_footnotes_xml: None,
             mixed_footnote_numbering: None,
+            footnote_placement: book.docx_footnote_placement,
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>

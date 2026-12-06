@@ -259,8 +259,12 @@ adding a duplicate number. If either the citation text or the note number
 changes, the preview keeps both as ordinary text rather than guessing.
 Regenerated Word can retain recovered native
 footnotes when their original citation paragraphs are unchanged and a
-complete consecutive ASCII numbering sequence still verifies. The footnote text itself can be edited. If a
-citation paragraph changes or the complete exact story cannot be bound,
+complete consecutive ASCII numbering sequence still verifies. A consistent
+explicit placement from the section and document settings stays with that
+native story; the app does not silently replace it with page-bottom placement.
+A mismatched or unsupported location still prevents an exact native import.
+The footnote text itself can be edited. If a citation paragraph changes or
+the complete exact story cannot be bound,
 the footnote words stay in visible text instead. The export notice and saved
 status disclose this fallback. Keep the original file when native notes matter.
 For a separate, explicitly typed EPUB endnotes section containing a simple

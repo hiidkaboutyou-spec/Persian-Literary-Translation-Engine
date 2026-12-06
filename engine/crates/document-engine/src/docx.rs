@@ -438,7 +438,14 @@ fn verified_native_note_spans(
         } else {
             (note.custom_label_slot.as_ref()?, false)
         };
-        edits.push((*offset, label.as_str(), insert, note.id, false));
+        edits.push((
+            *offset,
+            label.as_str(),
+            insert,
+            note.id,
+            false,
+            note.footnote_placement,
+        ));
     }
     for note in endnotes {
         let ((offset, label), insert) = if let Some(label) = &note.automatic_label {
@@ -446,13 +453,13 @@ fn verified_native_note_spans(
         } else {
             (note.custom_label_slot.as_ref()?, false)
         };
-        edits.push((*offset, label.as_str(), insert, note.id, true));
+        edits.push((*offset, label.as_str(), insert, note.id, true, None));
     }
     edits.sort_by_key(|e| e.0);
     let mut scratch = String::new();
     let mut last = 0;
     let mut labels = Vec::with_capacity(edits.len());
-    for (position, label, insert, id, endnote) in edits {
+    for (position, label, insert, id, endnote, footnote_placement) in edits {
         let index = position.checked_sub(offset)?;
         let prefix = paragraph.get(last..index)?;
         scratch.push_str(prefix);
@@ -471,7 +478,7 @@ fn verified_native_note_spans(
         scratch.push(START);
         scratch.push_str(label);
         scratch.push(END);
-        labels.push((id, label, endnote, insert));
+        labels.push((id, label, endnote, insert, footnote_placement));
         if insert {
             scratch.push_str("</w:t>");
         }
@@ -482,7 +489,7 @@ fn verified_native_note_spans(
     let mut plain = String::new();
     let mut foot = Vec::with_capacity(footnotes.len());
     let mut ends = Vec::with_capacity(endnotes.len());
-    for (id, label, endnote, automatic) in labels {
+    for (id, label, endnote, automatic, footnote_placement) in labels {
         let (prefix, tail) = rest.split_once(START)?;
         if prefix.contains(END) {
             return None;
@@ -493,6 +500,7 @@ fn verified_native_note_spans(
         plain.push_str(label);
         (if endnote { &mut ends } else { &mut foot }).push(crate::models::DocxNativeNoteMark {
             automatic_endnote: endnote && automatic,
+            footnote_placement,
             id,
             start,
             end: plain.len(),
@@ -694,6 +702,7 @@ mod tests {
             text: String::new(),
             automatic_label: None,
             paragraph_breaks: None,
+            footnote_placement: None,
             custom_label_slot: Some((p.find(found).unwrap() + "<w:t>".len(), label.to_owned())),
         };
         let foot = [
@@ -706,6 +715,7 @@ mod tests {
             text: String::new(),
             automatic_label: Some((p.find(reference).unwrap() + reference.len(), "7".into())),
             paragraph_breaks: None,
+            footnote_placement: None,
             custom_label_slot: None,
         }];
         let actual = "سر 1 1 A 7 7 میان 17 17";
