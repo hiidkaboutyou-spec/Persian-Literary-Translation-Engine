@@ -431,6 +431,7 @@ pub enum BookIrError {
     PrintBookRequiresPaper,
     ParagraphStyleRequiresPaper,
     PrintTextRequiresPaper,
+    TighterPrintTextRequiresB5,
     PrintSceneRuleRequiresPaper,
     PrintBindingMarginsRequirePaper,
     OuterFoliosRequirePrintBook,

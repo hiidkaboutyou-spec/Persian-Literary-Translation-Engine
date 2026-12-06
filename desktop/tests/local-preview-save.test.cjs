@@ -67,6 +67,29 @@ test("first-line indent only crosses IPC for an explicitly selected paper", asyn
   assert.equal(Object.hasOwn(calls[1][1], "paragraphStyle"), false);
 });
 
+test("tighter print line spacing is opt-in for B5 and never leaks onto other paper", async () => {
+  const calls = [];
+  const { element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return false;
+  });
+  const paper = element("preview-print-profile");
+  const text = element("preview-print-text");
+  paper.value = "large-reading";
+  paper.events.change();
+  assert.equal(element("preview-tighter-b5").disabled, false);
+  text.value = "tighter-b5";
+  await element("save-book-preview").events.click();
+  assert.deepEqual(calls[0][1].printAppearance, { textSize: "tighter-b5" });
+  paper.value = "compact-paperback";
+  paper.events.change();
+  assert.equal(element("preview-tighter-b5").disabled, true);
+  assert.equal(text.value, "profile-default");
+  text.value = "tighter-b5";
+  await element("save-book-preview").events.click();
+  assert.equal(Object.hasOwn(calls[1][1], "printAppearance"), false);
+});
+
 test("switching to browser paper resets chapter flow, but keeps the selected font", async () => {
   const calls = [];
   const { element } = harness(async (command, args) => {

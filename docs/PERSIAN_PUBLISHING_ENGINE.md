@@ -623,6 +623,11 @@ Each profile is a tokenized publication theme, not a separate exporter.
   previews choose **Larger text and more line space** (CLI
   `--print-text larger`) for either A5 or ISO B5 to enlarge prose
   without changing the trim, print headings, or any archive export;
+- Choose tighter print line spacing (`--print-text tighter-b5`) only for
+  ISO B5. It keeps the 14 pt paper text size and adjusts print leading
+  from 1.8 to 1.76. This does not change the default, the manuscript text,
+  screen reading, or searchable PDF quality. Preview both settings before
+  choosing; tighter lines do not necessarily remove a short carryover page.
 - chapter-opening style;
 - scene-break ornament/text. The optional **Add a short centered line** in local
   A5/B5 print previews (CLI `--print-scene-break short-rule`) styles

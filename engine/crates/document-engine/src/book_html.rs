@@ -175,12 +175,16 @@ pub enum BookPrintText {
     #[default]
     ProfileDefault,
     Larger,
+    TighterB5,
 }
 
 impl BookPrintText {
     fn css(self, profile: BookPrintProfile) -> &'static str {
         match (self, profile) {
-            (Self::ProfileDefault, _) => "",
+            (Self::ProfileDefault, _) | (Self::TighterB5, BookPrintProfile::CompactPaperback) => "",
+            (Self::TighterB5, BookPrintProfile::LargeReading) => {
+                "\n@media print { body { line-height: 1.76; } }\n"
+            }
             (Self::Larger, BookPrintProfile::CompactPaperback) => {
                 "\n@media print { main > p[data-block-id], .scene-print-pair > p[data-block-id] { font-size: 13pt; line-height: 1.85; } }\n"
             }
@@ -347,6 +351,11 @@ fn render_html_with_figures(
     let profile = options.print_profile;
     let print_book = options.chapter_layout == BookChapterLayout::PrintBook;
     let first_line = options.paragraph_style == BookParagraphStyle::FirstLine;
+    if options.print_text == BookPrintText::TighterB5
+        && profile != Some(BookPrintProfile::LargeReading)
+    {
+        return Err(BookIrError::TighterPrintTextRequiresB5);
+    }
     if options.print_text != BookPrintText::ProfileDefault && profile.is_none() {
         return Err(BookIrError::PrintTextRequiresPaper);
     }
@@ -1229,6 +1238,42 @@ mod tests {
             assert!(only_change.contains(size));
             assert!(only_change.contains("@media print { main > p[data-block-id]"));
             assert_eq!(styled.replacen(only_change, "", 1), baseline);
+        }
+    }
+
+    #[test]
+    fn tighter_book_lines_are_b5_only_and_leave_screen_and_prose_unchanged() {
+        let mut book = BookIr::new("novel", "شهر و باغ");
+        book.blocks.push(BookBlock::Paragraph(ParagraphBlock {
+            quote: false,
+            id: "p1".into(),
+            runs: vec![InlineRun::persian("نیم‌فاصله و نشانهٔ فارسی.")],
+        }));
+        let default = BookHtmlOptions {
+            print_profile: Some(BookPrintProfile::LargeReading),
+            ..BookHtmlOptions::default()
+        };
+        let options = BookHtmlOptions {
+            print_text: BookPrintText::TighterB5,
+            ..default
+        };
+        let css = "\n@media print { body { line-height: 1.76; } }\n";
+        let baseline = render_persian_book_html_with_options(&book, default).unwrap();
+        let chosen = render_persian_book_html_with_options(&book, options).unwrap();
+        assert_eq!(chosen.matches(css).count(), 1);
+        assert!(chosen.contains("font-size: 14pt; line-height: 1.8;"));
+        assert_eq!(chosen.replacen(css, "", 1), baseline);
+        for paper in [None, Some(BookPrintProfile::CompactPaperback)] {
+            assert_eq!(
+                render_persian_book_html_with_options(
+                    &book,
+                    BookHtmlOptions {
+                        print_profile: paper,
+                        ..options
+                    }
+                ),
+                Err(BookIrError::TighterPrintTextRequiresB5)
+            );
         }
     }
 
