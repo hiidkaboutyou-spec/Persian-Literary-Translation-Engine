@@ -4991,3 +4991,59 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
     assert_eq!(std::fs::read(&native_path).unwrap(), native_bytes);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }
+
+#[test]
+fn recovered_multiline_word_endnotes_keep_their_own_editor_records_and_visible_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("multiline-word.docx");
+    let fixture = include_bytes!("fixtures/cycle14-multiline-native-word-endnotes.docx");
+    std::fs::write(&source, fixture).unwrap();
+    let mut sink = silent_sink();
+    let service = ApplicationService;
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Multiline Word notes", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let note_chapter = service.get_translated_chapter(&project, 1).unwrap();
+    let [first, second, third] = note_chapter.paragraphs.as_slice() else {
+        panic!("one editor record per native endnote");
+    };
+    assert!(first.translated.starts_with("iv. AH-CITRUS-END"));
+    assert!(second.translated.starts_with("۱۲. BI-GARDEN-END"));
+    assert!(third.translated.starts_with("v. CJ-LANTERN-END"));
+    assert!(second.translated.contains("\n\nCONT-BETA"));
+    assert!(second.translated.contains("\nSOFT-BETA"));
+    assert!(second.translated.contains("\n\nTHIRD-BETA"));
+    let revised = second.translated.replace(
+        "THIRD-BETA بخش سومِ یادداشت.",
+        "THIRD-EDIT این بند ویرایش شد؛ نیم‌فاصله باقی ماند.",
+    );
+    service
+        .apply_manual_translation_edit(&project, 1, &second.paragraph_id, &revised, None, &mut sink)
+        .unwrap();
+    let reopened = ApplicationService::open_project(&root).unwrap();
+    let saved = service.get_translated_chapter(&reopened, 1).unwrap();
+    assert_eq!(saved.paragraphs[0], *first);
+    assert_eq!(saved.paragraphs[1].paragraph_id, second.paragraph_id);
+    assert_eq!(saved.paragraphs[1].translated, revised);
+    assert_eq!(saved.paragraphs[2], *third);
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(preview.matches(r#"role="doc-noteref""#).count(), 4);
+    assert_eq!(preview.matches(r#"role="doc-backlink""#).count(), 4);
+    assert!(preview.contains(r#"aria-label="یادداشت پایانی ۱۲""#));
+    assert!(preview.contains("THIRD-EDIT"));
+    assert!(!preview.contains("THIRD-BETA"));
+    let copy = service
+        .export_project_with_word_contents(&reopened, &mut sink)
+        .unwrap();
+    assert!(copy.docx_endnotes_as_text);
+    assert!(!copy.docx_footnotes_as_text);
+    let reread =
+        document_engine::ingest_file(reopened.layout.export_dir.join(copy.relative_path)).unwrap();
+    assert!(reread
+        .translation_units()
+        .any(|u| u.original_text == revised && !u.source.docx_endnote));
+    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+}

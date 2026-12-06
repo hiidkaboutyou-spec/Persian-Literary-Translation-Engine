@@ -61,6 +61,7 @@ const SETTINGS_MIME: &str =
 pub(crate) const MAX_PART: usize = 512 * 1024;
 pub(crate) const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_NOTES: usize = 512;
+const MAX_ENDNOTE_PARAGRAPHS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Node {
@@ -516,14 +517,24 @@ fn note_paragraph(
     paragraph: &Node,
     custom_label: Option<&str>,
     story: Story,
+    first_paragraph: bool,
+    multiple_paragraphs: bool,
 ) -> Option<String> {
     let story_ref = story.names().body_mark;
     let mut text = String::new();
-    let mut has_ref = false;
+    let mut has_ref = !first_paragraph;
     let mut first_run = true;
     for (i, &child) in paragraph.children.iter().enumerate() {
         let run = &nodes[child];
         if i == 0 && run.name == "pPr" {
+            if multiple_paragraphs
+                && run
+                    .children
+                    .iter()
+                    .any(|&ix| matches!(nodes[ix].name.as_str(), "sectPr" | "numPr" | "framePr"))
+            {
+                return None;
+            }
             continue;
         }
         if run.name != "r" {
@@ -531,7 +542,9 @@ fn note_paragraph(
         }
         // Some writing applications save the custom mark as a separate,
         // explicitly styled body run. Require an exact main-story match.
-        if first_run && custom_label.is_some_and(|label| is_resaved_label(nodes, run, label, story))
+        if first_paragraph
+            && first_run
+            && custom_label.is_some_and(|label| is_resaved_label(nodes, run, label, story))
         {
             first_run = false;
             has_ref = true;
@@ -568,12 +581,33 @@ fn note_paragraph(
                 }
                 "tab" if has_ref && leaf.attrs.is_empty() => text.push('\t'),
                 "br" if has_ref && leaf.attrs.is_empty() => text.push('\n'),
+                "cr" if story == Story::Endnote && has_ref && leaf.attrs.is_empty() => {
+                    text.push('\n')
+                }
                 _ => return None,
             }
         }
         first_run = false;
     }
     (has_ref && !text.trim().is_empty()).then_some(text)
+}
+
+fn note_body(
+    nodes: &[Node],
+    note: &Node,
+    custom_label: Option<&str>,
+    story: Story,
+) -> Option<String> {
+    let multiple_paragraphs = note.children.len() > 1;
+    let mut paragraphs = note.children.iter().map(|&ix| &nodes[ix]);
+    let first = paragraphs.next()?;
+    let mut text = note_paragraph(nodes, first, custom_label, story, true, multiple_paragraphs)?;
+    for continuation in paragraphs {
+        let next = note_paragraph(nodes, continuation, None, story, false, multiple_paragraphs)?;
+        text.push_str("\n\n");
+        text.push_str(&next);
+    }
+    Some(text)
 }
 
 pub(super) fn read_notes<R: Read + Seek>(
@@ -704,13 +738,16 @@ fn map_story_xml(
             }
             return None;
         }
-        let [paragraph] = n.children.as_slice() else {
-            return None;
+        let max_paragraphs = if story == Story::Endnote {
+            MAX_ENDNOTE_PARAGRAPHS
+        } else {
+            1
         };
-        let paragraph = &story_nodes[*paragraph];
         let id = note_id(n)?;
-        if paragraph.name != "p"
-            || bodies.insert(id, paragraph).is_some()
+        if n.children.is_empty()
+            || n.children.len() > max_paragraphs
+            || n.children.iter().any(|&ix| story_nodes[ix].name != "p")
+            || bodies.insert(id, n).is_some()
             || bodies.len() > MAX_NOTES
         {
             return None;
@@ -798,8 +835,8 @@ fn map_story_xml(
             (Some(label.text.as_str()), None)
         };
         let id = note_id(n)?;
-        let paragraph_note = bodies.remove(&id)?;
-        let text = note_paragraph(&story_nodes, paragraph_note, custom_label, story)?;
+        let body = bodies.remove(&id)?;
+        let text = note_body(&story_nodes, body, custom_label, story)?;
         result.entry(paragraph.offset).or_default().push(Note {
             id,
             text,
@@ -987,6 +1024,40 @@ mod tests {
         let mixed_scripts = custom.replace("۱۲", "۱2");
         write(&mixed_scripts, &story, &settings, &rels);
         assert!(crate::ingest_file(&file).is_err());
+        let continuation =
+            r#"<w:p><w:r><w:t>ادامه و نیم‌فاصله</w:t><w:br/><w:t>سطرِ دوم</w:t></w:r></w:p>"#;
+        let multi = story.replace("</w:endnote>", &format!("{continuation}</w:endnote>"));
+        write(&inner, &multi, &settings, &rels);
+        let reopened = crate::ingest_file(&file).unwrap();
+        assert_eq!(
+            reopened.translation_units().last().unwrap().original_text,
+            "98. یادداشتِ پایان کتاب\n\nادامه و نیم‌فاصله\nسطرِ دوم"
+        );
+        let eight = story.replace(
+            "</w:endnote>",
+            &format!("{}</w:endnote>", continuation.repeat(7)),
+        );
+        write(&inner, &eight, &settings, &rels);
+        assert!(crate::ingest_file(&file).is_ok());
+        let nine = story.replace(
+            "</w:endnote>",
+            &format!("{}</w:endnote>", continuation.repeat(8)),
+        );
+        for unsupported in [
+            nine,
+            multi.replace(continuation, "<w:p/>"),
+            multi.replace(
+                continuation,
+                "<w:p><w:r><w:endnoteRef/><w:t>Again</w:t></w:r></w:p>",
+            ),
+            multi.replace(
+                continuation,
+                "<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>List</w:t></w:r></w:p>",
+            ),
+        ] {
+            write(&inner, &unsupported, &settings, &rels);
+            assert!(crate::ingest_file(&file).is_err());
+        }
         let roman = props.replace("decimal", "lowerRoman");
         let misplaced = props.replace("decimal", "upperRoman");
         let too_large = roman.replace("98", "4000");
@@ -1036,7 +1107,7 @@ mod tests {
                 inner.clone(),
                 story.replace(
                     "</w:endnote>",
-                    "<w:p><w:r><w:t>More</w:t></w:r></w:p></w:endnote>",
+                    "<w:p><w:hyperlink><w:r><w:t>Unverified link</w:t></w:r></w:hyperlink></w:p></w:endnote>",
                 ),
                 settings.clone(),
                 rels.clone(),

@@ -427,6 +427,46 @@ fn align_paragraphs(chapter: &ManuscriptChapter, translated: &str) -> Vec<Transl
     }
 }
 
+fn recovered_multiline_endnotes(
+    chapter: &ManuscriptChapter,
+) -> Option<Vec<&document_engine::Paragraph>> {
+    if chapter.source.format != DocumentFormat::Docx
+        || chapter.source.block_id.as_deref() != Some("word-endnotes-section")
+    {
+        return None;
+    }
+    let notes = chapter
+        .scenes
+        .iter()
+        .flat_map(|scene| &scene.paragraphs)
+        .collect::<Vec<_>>();
+    (notes.iter().any(|note| note.original_text.contains("\n\n"))
+        && notes.iter().all(|note| {
+            note.source.docx_endnote
+                && note.source.resource.as_deref() == Some("word/endnotes.xml")
+                && note.source.block_id.is_some()
+        }))
+    .then_some(notes)
+}
+
+fn note_break_signature(text: &str) -> Vec<usize> {
+    let b = text.as_bytes();
+    let mut groups = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\n' {
+            let at = i;
+            while i < b.len() && b[i] == b'\n' {
+                i += 1;
+            }
+            groups.push(i - at);
+        } else {
+            i += 1;
+        }
+    }
+    groups
+}
+
 fn epub_artifact_has_provenance(chapter: &ManuscriptChapter, artifact: &TranslatedChapter) -> bool {
     if chapter.source.format != DocumentFormat::Epub {
         return true;
@@ -1303,6 +1343,7 @@ pub fn run_translation(
         // Resume: reuse only chapters whose checkpoints match the source,
         // assembled context, and semantic translation plan. Canon/provider/model/
         // target/style changes therefore invalidate reuse.
+        let recovered_notes = recovered_multiline_endnotes(chapter);
         if resume {
             if let Some(existing) = resumable_chapter(
                 layout,
@@ -1312,15 +1353,26 @@ pub fn run_translation(
                 &plan_fingerprint,
             )? {
                 let artifact = load_chapter_artifact(layout, &stem)?;
-                let structured_reuse_ok = artifact.as_ref().is_some_and(|artifact| {
-                    artifact.chapter_index == chapter.index
-                        && artifact.chapter_id == chapter.id
-                        && artifact.source_fingerprint == source_fingerprint
-                        && artifact.context_fingerprint == context_fingerprint
-                        && artifact.translation_plan_fingerprint == plan_fingerprint
-                        && (chapter.source.format != DocumentFormat::Epub
-                            || epub_artifact_has_provenance(chapter, artifact))
-                });
+                let structured_reuse_ok =
+                    artifact.as_ref().is_some_and(|artifact| {
+                        artifact.chapter_index == chapter.index
+                            && artifact.chapter_id == chapter.id
+                            && artifact.source_fingerprint == source_fingerprint
+                            && artifact.context_fingerprint == context_fingerprint
+                            && artifact.translation_plan_fingerprint == plan_fingerprint
+                            && (chapter.source.format != DocumentFormat::Epub
+                                || epub_artifact_has_provenance(chapter, artifact))
+                            && recovered_notes.as_ref().is_none_or(|notes| {
+                                artifact.paragraphs.len() == notes.len()
+                                    && artifact.paragraphs.iter().zip(notes).all(
+                                        |(stored, source)| {
+                                            stored.paragraph_id == source.id
+                                                && stored.source_block_id == source.source.block_id
+                                                && stored.source == source.original_text
+                                        },
+                                    )
+                            })
+                    });
                 if structured_reuse_ok {
                     progress.completed_chapters += 1;
                     progress.completed_paragraphs += source_paragraph_count(chapter);
@@ -1394,24 +1446,73 @@ pub fn run_translation(
             None
         };
 
-        let output = pipeline
-            .execute(
-                provider.as_ref(),
-                PipelineInput {
-                    source_text: source_text.clone(),
-                    target_language: config.target_language.clone(),
-                    context,
-                },
-            )
-            .map_err(|error| {
-                ApplicationError::Internal(format!(
-                    "pipeline failed for {}: {error}",
-                    chapter.title
-                ))
-            })?;
+        let (reviewed, paragraphs) = if let Some(notes) = recovered_notes.as_ref() {
+            // A blank line inside a note is not a boundary between notes.
+            // Keep each verified note tied to its source ID, not to an inferred
+            // split in the provider's chapter-wide string.
+            let mut paragraphs = Vec::with_capacity(notes.len());
+            let note_context = format!("{context}\n\nTranslate only this endnote's body. Preserve all single line breaks and blank lines in their existing order.");
+            for note in notes {
+                let (label, body) = note.original_text.split_once(". ").ok_or_else(|| {
+                    ApplicationError::InvalidProject(
+                        "The recovered Word endnote has no checked label.".into(),
+                    )
+                })?;
+                let output = pipeline
+                    .execute(
+                        provider.as_ref(),
+                        PipelineInput {
+                            source_text: body.to_owned(),
+                            target_language: config.target_language.clone(),
+                            context: note_context.clone(),
+                        },
+                    )
+                    .map_err(|error| {
+                        ApplicationError::Internal(format!(
+                            "pipeline failed for a recovered Word endnote: {error}"
+                        ))
+                    })?;
+                if output.quality_review.trim().is_empty()
+                    || note_break_signature(body) != note_break_signature(&output.quality_review)
+                    || output.quality_review.contains(['\r', '\0'])
+                {
+                    return Err(ApplicationError::InvalidProject(
+                        "The translated Word endnote did not preserve its original line and paragraph breaks.".into()
+                    ));
+                }
+                paragraphs.push(TranslatedParagraph {
+                    paragraph_id: note.id.clone(),
+                    source: note.original_text.clone(),
+                    source_block_id: note.source.block_id.clone(),
+                    translated: format!("{label}. {}", output.quality_review),
+                    publication_split: false,
+                    origin: "provider".to_owned(),
+                    revisions: Vec::new(),
+                });
+            }
+            (join_translated(&paragraphs), paragraphs)
+        } else {
+            let output = pipeline
+                .execute(
+                    provider.as_ref(),
+                    PipelineInput {
+                        source_text: source_text.clone(),
+                        target_language: config.target_language.clone(),
+                        context,
+                    },
+                )
+                .map_err(|error| {
+                    ApplicationError::Internal(format!(
+                        "pipeline failed for {}: {error}",
+                        chapter.title
+                    ))
+                })?;
+            let paragraphs = align_paragraphs(chapter, &output.quality_review);
+            (output.quality_review, paragraphs)
+        };
 
         let rules = terminology_rules(&glossary, &source_text);
-        let quality = evaluate_translation(&source_text, &output.quality_review, &rules);
+        let quality = evaluate_translation(&source_text, &reviewed, &rules);
         if !quality.passes() {
             return Err(ApplicationError::Internal(format!(
                 "quality gate blocked {}: {}",
@@ -1423,7 +1524,7 @@ pub fn run_translation(
         // Persist artifacts: translated text + fingerprint checkpoints +
         // paragraph-structured chapter artifact (for the future editor).
         let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
-        super::project::atomic_write_bytes(&txt_path, output.quality_review.as_bytes())?;
+        super::project::atomic_write_bytes(&txt_path, reviewed.as_bytes())?;
         let source_fp_path = layout
             .chapters_dir
             .join(format!("{stem}.source-fingerprint"));
@@ -1446,7 +1547,7 @@ pub fn run_translation(
             title_source_block_id: chapter.source.block_id.clone(),
             translated_title,
             title_revisions: Vec::new(),
-            paragraphs: align_paragraphs(chapter, &output.quality_review),
+            paragraphs,
             quality_stale: false,
         };
         write_chapter_artifact(layout, &artifact, &stem)?;
