@@ -95,14 +95,28 @@ pub fn read_preview_figure_report(
 }
 
 #[cfg(feature = "bookforge-epub")]
+mod progressive;
+
+#[cfg(feature = "bookforge-epub")]
+pub(crate) struct FigureDecodeBudget(u32);
+
+#[cfg(feature = "bookforge-epub")]
+impl Default for FigureDecodeBudget {
+    fn default() -> Self {
+        Self(72_000_000)
+    }
+}
+
+#[cfg(feature = "bookforge-epub")]
 pub(crate) fn validated_publication_image(
     bytes: Vec<u8>,
     alt: String,
     format: FigureFormat,
+    budget: &mut FigureDecodeBudget,
 ) -> Option<PublicationFigure> {
     let (width, height) = match format {
         FigureFormat::Png => verified::verified_png(&bytes)?,
-        FigureFormat::Jpeg => verified::verified_jpeg(&bytes)?,
+        FigureFormat::Jpeg => verified::verified_jpeg(&bytes, budget)?,
     };
     Some(PublicationFigure {
         alt,
@@ -571,10 +585,21 @@ mod verified {
         }
     }
 
-    pub(super) fn verified_jpeg(data: &[u8]) -> Option<(u32, u32)> {
+    pub(super) fn verified_jpeg(
+        data: &[u8],
+        budget: &mut FigureDecodeBudget,
+    ) -> Option<(u32, u32)> {
         use jpeg_decoder::{Decoder, PixelFormat};
 
-        let (width, height, channels) = baseline_jpeg(data)?;
+        let (width, height, channels) = if let Some(baseline) = baseline_jpeg(data) {
+            baseline
+        } else {
+            let image = progressive::profile(data)?;
+            // Reserve the conservative scan-work upper bound even if entropy
+            // decoding subsequently fails. One budget per source snapshot.
+            budget.0 = budget.0.checked_sub(image.work)?;
+            (image.width, image.height, image.channels)
+        };
         let mut decoder = Decoder::new(Cursor::new(data));
         let maximum = (PIXELS_MAX as usize).checked_mul(3)?;
         decoder.set_max_decoding_buffer_size(maximum);
@@ -611,6 +636,7 @@ mod verified {
         let mut used = BTreeSet::new();
         let mut sections = BTreeMap::new();
         let mut image_bytes = 0usize;
+        let mut decode_budget = FigureDecodeBudget::default();
         for caption in captions.iter().take(256) {
             if !used.insert(caption.id) {
                 return None;
@@ -642,7 +668,7 @@ mod verified {
                     )?;
                     // Count bytes even if a candidate fails decoding.
                     image_bytes += bytes.len();
-                    validated_publication_image(bytes, alt, format)
+                    validated_publication_image(bytes, alt, format, &mut decode_budget)
                 });
             if let Some(figure) = figure {
                 report.figures.insert(caption.id.to_owned(), figure);
@@ -822,8 +848,14 @@ mod tests {
     fn supported_jpeg_is_bounded_decoded_and_must_match_declared_mime() {
         let baseline = include_bytes!("../tests/fixtures/cycle14-baseline.jpg");
         let gray = include_bytes!("../tests/fixtures/cycle14-grayscale.jpg");
-        assert_eq!(verified::verified_jpeg(baseline), Some((320, 180)));
-        assert_eq!(verified::verified_jpeg(gray), Some((320, 180)));
+        assert_eq!(
+            verified::verified_jpeg(baseline, &mut FigureDecodeBudget::default()),
+            Some((320, 180))
+        );
+        assert_eq!(
+            verified::verified_jpeg(gray, &mut FigureDecodeBudget::default()),
+            Some((320, 180))
+        );
         let mut tail = baseline.to_vec();
         tail.push(0);
         let mut metadata = baseline.to_vec();
@@ -843,7 +875,7 @@ mod tests {
             nonbaseline.as_slice(),
             oversized.as_slice(),
         ] {
-            assert!(verified::verified_jpeg(omitted).is_none());
+            assert!(verified::verified_jpeg(omitted, &mut FigureDecodeBudget::default()).is_none());
         }
         let address = FigureCaption {
             id: "p1",
@@ -864,6 +896,47 @@ mod tests {
         assert_eq!(ok["p1"].bytes(), baseline);
         assert_eq!(ok["p1"].format().mime(), "image/jpeg");
     }
+    #[test]
+    fn bounded_progressive_photographs_keep_exact_bytes_without_color_or_orientation_guesses() {
+        let color = include_bytes!("../tests/fixtures/cycle14-progressive.jpg");
+        let gray = include_bytes!("../tests/fixtures/cycle14-progressive-gray.jpg");
+        for input in [&color[..], &gray[..]] {
+            let profile = progressive::profile(input).unwrap();
+            let mut budget = FigureDecodeBudget(profile.work);
+            assert_eq!(
+                verified::verified_jpeg(input, &mut budget),
+                Some((320, 180))
+            );
+            assert!(verified::verified_jpeg(input, &mut budget).is_none());
+        }
+        let address = FigureCaption {
+            id: "p1",
+            resource: "Book/text/chapter.xhtml",
+            dom_path: &[0, 0, 0, 1],
+            marked_source: "<m1>نقشه & مسیر</m1>",
+        };
+        let report = |data: &[u8]| {
+            read_preview_figure_report(
+                &package(
+                    &format!("{IMG}{LABEL}"),
+                    &OPF.replace("image/png", "image/jpeg"),
+                    data,
+                ),
+                std::slice::from_ref(&address),
+            )
+        };
+        let yes = report(color);
+        assert_eq!(yes.omitted_local_images, 0);
+        assert_eq!(yes.figures["p1"].bytes(), color);
+        let mut extra = color.to_vec();
+        extra.extend_from_slice(b"trailing text");
+        for data in [&color[..color.len() - 3], extra.as_slice()] {
+            let omitted = report(data);
+            assert_eq!(omitted.omitted_local_images, 1);
+            assert!(omitted.figures.is_empty());
+        }
+    }
+
     #[test]
     fn only_a_declared_local_image_with_a_verified_caption_is_counted_as_omitted() {
         let address = FigureCaption {

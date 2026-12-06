@@ -145,7 +145,7 @@ source-aware EPUB keeps its original heading and anchor. The saved title's
 identity and marker tree do not change; an edit that drops or invents a marker
 is rejected instead of flattening the heading.
 
-Both Word variants embed a source-verified local PNG or baseline JPEG figure with the
+Both Word variants embed a source-verified local PNG or supported JPEG figure with the
 translated caption in an editable native paragraph. The package keeps the
 exact supported image data and alternate text; display bounds preserve the aspect ratio
 and keep the caption next to the figure. Re-importing the bounded generated
@@ -271,15 +271,18 @@ Image and other empty anchor markers do not become line breaks. Existing
 projects read these roles from the original EPUB at publication without
 rewriting saved edits, identity, or the source package.
 The local reading preview shows a source-verified figure when an EPUB contains
-one supported local PNG or baseline JPEG followed by its typed caption. The
+one supported local PNG or JPEG followed by its typed caption. The
 original image, dimensions and alternate text travel inside the saved local
 HTML, and the
 caption uses the saved translation and formatting at the same paragraph.
 The file does not request external images. Unverified figures keep their text
 caption without guessing an asset. JPEG acceptance is limited to complete
-8-bit single-scan grayscale or three-component baseline files without EXIF,
-ICC or other external-to-pixels transformations; progressive and nonstandard
-JPEGs stay in the original EPUB and are not imported as a new figure. Word
+8-bit grayscale or three-component JPEGs without EXIF, ICC or other metadata
+that can change display. The original single-scan baseline profile is kept.
+The narrow JFIF progressive profile checks completed scan refinement, with at
+most 16 scans and about one million pixels per figure, and caps total decoding
+work per source. Other JPEGs stay in the original EPUB and are not imported
+as a new figure. Word
 edition status reports a confirmed local EPUB figure that could not be
 included, without assuming that every caption names an image. An EPUB export
 retains the source artwork. A5/B5 paper previews also retain verified
