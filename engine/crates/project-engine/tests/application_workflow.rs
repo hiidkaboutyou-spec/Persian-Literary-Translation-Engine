@@ -5272,3 +5272,59 @@ fn a_custom_ordinal_that_matches_decimal_sequence_is_not_silently_renumbered() {
         .translation_units()
         .any(|p| p.original_text.starts_with("100. CJ-LANTERN-END ")));
 }
+
+#[test]
+fn word_regeneration_keeps_case_and_start_for_verified_native_roman_endnotes() {
+    for (bytes, labels) in [
+        (
+            include_bytes!("fixtures/cycle14-native-lower-roman-endnotes.docx").as_slice(),
+            ["iv", "v", "vi"],
+        ),
+        (
+            include_bytes!("fixtures/cycle14-native-upper-roman-endnotes.docx").as_slice(),
+            ["IV", "V", "VI"],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.docx");
+        std::fs::write(&source, bytes).unwrap();
+        let service = ApplicationService;
+        let mut sink = silent_sink();
+        let root = dir.path().join("project");
+        let project =
+            ApplicationService::create_project(&root, "Roman Endnotes", None, &mut sink).unwrap();
+        service.import_book(&project, &source, &mut sink).unwrap();
+        run_analysis(&project);
+        start_echo_translation(&project, None);
+        for contents in [false, true] {
+            let copy = if contents {
+                service
+                    .export_project_with_word_contents(&project, &mut sink)
+                    .unwrap()
+            } else {
+                service.export_project(&project, &mut sink).unwrap()
+            };
+            assert!(!copy.docx_endnotes_as_text);
+            let result =
+                document_engine::ingest_file(project.layout.export_dir.join(copy.relative_path))
+                    .unwrap();
+            let marks = result
+                .translation_units()
+                .flat_map(|p| &p.source.docx_native_endnote_marks)
+                .inspect(|m| assert!(m.automatic_endnote))
+                .map(|m| m.label.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(marks, labels);
+            let bodies = result
+                .translation_units()
+                .filter(|p| p.source.docx_endnote)
+                .map(|p| p.original_text.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(bodies.len(), 3);
+            assert!(bodies[0].starts_with(&format!("{}. AH-CITRUS-END ", labels[0])));
+            assert!(bodies[1].starts_with(&format!("{}. BI-GARDEN-END ", labels[1])));
+            assert!(bodies[1].contains("\n\nTHIRD-BETA بخش سومِ یادداشت."));
+            assert!(bodies[2].starts_with(&format!("{}. CJ-LANTERN-END ", labels[2])));
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! All-or-nothing native notes for verified Book IR note pairs.
 use super::{directional_run_xml, DocxNavigation};
-use crate::{BookBlock, BookIr};
+use crate::{docx::native_notes::AutomaticFormat, BookBlock, BookIr};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -17,7 +17,7 @@ pub(super) struct Notes<'a> {
     pub marks: BTreeMap<&'a str, Vec<Mark<'a>>>,
     pub bodies: BTreeSet<&'a str>,
     pub xml: String,
-    pub automatic_start: Option<u32>,
+    pub automatic: Option<(AutomaticFormat, u32)>,
     pub endnote_text: Vec<(String, String)>,
 }
 
@@ -44,15 +44,16 @@ impl<'a> Notes<'a> {
         } else {
             ("endnotePr", r#"<w:pos w:val="docEnd"/>"#)
         };
-        self.automatic_start.map_or_else(String::new, |start| {
+        self.automatic.map_or_else(String::new, |(format, start)| {
+            let number_format = format.word_name();
             format!(
-                r#"<w:{kind}>{position}<w:numFmt w:val="decimal"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:{kind}>"#
+                r#"<w:{kind}>{position}<w:numFmt w:val="{number_format}"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:{kind}>"#
             )
         })
     }
 
     pub fn settings(&self) -> Option<String> {
-        self.automatic_start.map(|_| format!(
+        self.automatic.map(|_| format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}</w:settings>"#,
             self.properties()
         ))
@@ -61,7 +62,7 @@ impl<'a> Notes<'a> {
     /// The caller has supplied only provenance-checked native endnote pairs
     /// and has verified the synthetic chapter separately. Do not mix stories.
     pub fn from_recovered_endnotes(book: &'a BookIr, nav: &DocxNavigation<'_>) -> Option<Self> {
-        use crate::docx::native_notes::{automatic_label, MAX_NOTES, MAX_PART};
+        use crate::docx::native_notes::{MAX_NOTES, MAX_PART};
         let count = book.note_references.len();
         if count == 0 || count > MAX_NOTES {
             return None;
@@ -84,7 +85,7 @@ impl<'a> Notes<'a> {
         let mut notes = Self {
             marks: BTreeMap::new(),
             bodies: BTreeSet::new(),
-            automatic_start: None,
+            automatic: None,
             endnote_text: Vec::with_capacity(count),
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -101,10 +102,16 @@ impl<'a> Notes<'a> {
                 if !super::endnote_links::can_link(nav, source, r.span) {
                     return None;
                 }
-                let index = u32::try_from(notes.endnote_text.len()).ok()?;
-                let label = automatic_label(&r.label)?;
-                let start = notes.automatic_start.get_or_insert(label);
-                if start.checked_add(index) != Some(label) {
+                let index = notes.endnote_text.len();
+                let (format, start) = match notes.automatic {
+                    Some(first) => first,
+                    None => {
+                        let first = AutomaticFormat::start_from_checked_label(&r.label)?;
+                        notes.automatic = Some(first);
+                        first
+                    }
+                };
+                if format.label_at(start, index).as_deref() != Some(r.label.as_str()) {
                     return None;
                 }
                 let body = paragraphs.get(r.target_block_id.as_str())?;
@@ -238,7 +245,7 @@ impl<'a> Notes<'a> {
         let mut notes = Self {
             marks: BTreeMap::new(),
             bodies: BTreeSet::new(),
-            automatic_start,
+            automatic: automatic_start.map(|start| (AutomaticFormat::Decimal, start)),
             endnote_text: Vec::new(),
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
