@@ -227,6 +227,17 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.resource = Some("word/document.xml".into());
         source.paragraph = Some(index + 1);
         source.docx_figure_caption = figures::is_caption_style(&style);
+        if let Some(footnotes) = &notes {
+            source.docx_native_footnote_marks = verified_native_footnote_spans(
+                paragraph_xml,
+                offset,
+                footnotes,
+                endnotes.as_deref().unwrap_or_default(),
+                preserve_docx_soft_breaks,
+                &text,
+            )
+            .unwrap_or_default();
+        }
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
         if let Some(graph) = linked_paragraphs.remove(&offset) {
@@ -377,6 +388,94 @@ fn restore_automatic_labels<'a>(
     let mut view = output?;
     view.push_str(paragraph.get(last..)?);
     Some(view)
+}
+
+/// Derive spans using the very same text projection as the original import.
+/// The scratch XML is never stored, sent to a provider, or used as prose.
+fn verified_native_footnote_spans(
+    paragraph: &str,
+    offset: usize,
+    footnotes: &[native_notes::Note],
+    endnotes: &[native_notes::Note],
+    preserve_soft_breaks: bool,
+    exact_text: &str,
+) -> Option<Vec<crate::models::DocxNativeFootnoteMark>> {
+    const START: char = '\u{e712}';
+    const END: char = '\u{e713}';
+    if exact_text.contains([START, END]) {
+        return None;
+    }
+    let mut edits = Vec::with_capacity(footnotes.len() + endnotes.len());
+    for note in footnotes {
+        let ((offset, label), insert) = if let Some(label) = &note.automatic_label {
+            (label, true)
+        } else {
+            (note.custom_label_slot.as_ref()?, false)
+        };
+        edits.push((*offset, label.as_str(), insert, Some(note.id)));
+    }
+    for note in endnotes {
+        let (offset, label) = note.automatic_label.as_ref()?;
+        edits.push((*offset, label.as_str(), true, None));
+    }
+    edits.sort_by_key(|e| e.0);
+    let mut scratch = String::new();
+    let mut last = 0;
+    let mut labels = Vec::with_capacity(footnotes.len());
+    for (position, label, insert, id) in edits {
+        let index = position.checked_sub(offset)?;
+        let prefix = paragraph.get(last..index)?;
+        scratch.push_str(prefix);
+        if insert {
+            if !prefix.ends_with("/>") {
+                return None;
+            }
+            scratch.push_str("<w:t>");
+            last = index;
+        } else {
+            last = index.checked_add(label.len())?;
+            if paragraph.get(index..last)? != label {
+                return None;
+            }
+        }
+        if let Some(id) = id {
+            scratch.push(START);
+            scratch.push_str(label);
+            scratch.push(END);
+            labels.push((id, label));
+        } else {
+            scratch.push_str(label);
+        }
+        if insert {
+            scratch.push_str("</w:t>");
+        }
+    }
+    scratch.push_str(paragraph.get(last..)?);
+    let projected = extract_docx_text_with_profile(&scratch, preserve_soft_breaks);
+    let mut rest = projected.as_str();
+    let mut plain = String::new();
+    let mut result = Vec::with_capacity(labels.len());
+    for (id, label) in labels {
+        let (prefix, tail) = rest.split_once(START)?;
+        if prefix.contains(END) {
+            return None;
+        }
+        rest = tail.strip_prefix(label)?.strip_prefix(END)?;
+        plain.push_str(prefix);
+        let start = plain.len();
+        plain.push_str(label);
+        result.push(crate::models::DocxNativeFootnoteMark {
+            id,
+            start,
+            end: plain.len(),
+            label: label.to_owned(),
+        });
+    }
+    if rest.contains([START, END]) {
+        return None;
+    }
+    plain.push_str(rest);
+    (plain == exact_text).then_some(result)
 }
 
 fn unsupported_native_notes() -> DocumentError {
@@ -554,6 +653,48 @@ fn decode_xml_entities(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::extract_docx_text;
+
+    #[test]
+    fn verified_footnote_offsets_keep_repeated_numbers_and_other_native_story_distinct() {
+        use super::{native_notes::Note, verified_native_footnote_spans};
+        let p = "<w:p><w:r><w:t>  سر 1 </w:t><w:footnoteReference w:id=\"8\"/>                 <w:t>1</w:t><w:t> A 7 </w:t><w:endnoteReference w:id=\"8\"/>                 <w:t> میان 17 </w:t><w:footnoteReference w:id=\"2\"/><w:t>17</w:t></w:r></w:p>";
+        let custom = |id, found: &str, label: &str| Note {
+            id,
+            text: String::new(),
+            automatic_label: None,
+            custom_label_slot: Some((p.find(found).unwrap() + "<w:t>".len(), label.to_owned())),
+        };
+        let foot = [
+            custom(8, "<w:t>1</w:t>", "1"),
+            custom(2, "<w:t>17</w:t>", "17"),
+        ];
+        let reference = "<w:endnoteReference w:id=\"8\"/>";
+        let end = [Note {
+            id: 8,
+            text: String::new(),
+            automatic_label: Some((p.find(reference).unwrap() + reference.len(), "7".into())),
+            custom_label_slot: None,
+        }];
+        let actual = "سر 1 1 A 7 7 میان 17 17";
+        let marks = verified_native_footnote_spans(p, 0, &foot, &end, false, actual).unwrap();
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0].id, 8);
+        assert_eq!(marks[0].start, "سر 1 ".len());
+        assert_eq!(marks[1].id, 2);
+        assert_eq!(marks[1].start, "سر 1 1 A 7 7 میان 17 ".len());
+        assert_eq!(marks[1].end, actual.len());
+        assert!(verified_native_footnote_spans(
+            p,
+            0,
+            &foot,
+            &end,
+            false,
+            "plausible different text 1 17"
+        )
+        .is_none());
+        let collided = format!("{actual}\u{e712}");
+        assert!(verified_native_footnote_spans(p, 0, &foot, &end, false, &collided).is_none());
+    }
 
     #[test]
     fn only_a_balanced_control_with_a_toc_field_is_removed_from_word_reimport() {
