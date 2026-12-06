@@ -243,6 +243,10 @@ function omittedEpubImageCount(record) {
   return record?.format === "docx" && Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
+function wordFootnotesAsText(record) {
+  return record?.format === "docx" && record.docx_footnotes_as_text === true;
+}
+
 function wordEndnotesAsText(record) {
   return record?.format === "docx" && record.docx_endnotes_as_text === true;
 }
@@ -253,7 +257,8 @@ function publicationSnapshotValue(record) {
   const footnotes = record.epub_footnotes_as_text ? " · EPUB footnotes stay in text" : "";
   const images = omitted ? " · " + omitted + (omitted === 1 ? " EPUB image omitted" : " EPUB images omitted") : "";
   const endnotes = wordEndnotesAsText(record) ? " · Endnotes are plain text" : "";
-  const label = record.format + " · " + record.relative_path + footnotes + endnotes + images;
+  const wordFootnotes = wordFootnotesAsText(record) ? " · Recovered Word footnotes are plain text" : "";
+  const label = record.format + " · " + record.relative_path + footnotes + wordFootnotes + endnotes + images;
   if (record.copy_state === "unavailable") return label + " · Unavailable";
   if (record.exists === false) return label + " · Missing";
   if (record.copy_state === "changed_outside_project") {
@@ -2068,11 +2073,15 @@ $("export-project").addEventListener("click", async () => {
       notice += omitted === 1 ? " 1 EPUB image was not included in this Word file." : " " + omitted + " EPUB images were not included in this Word file.";
       notice += " Export EPUB to retain the original artwork.";
     }
+    const wordFootnotes = wordFootnotesAsText(record);
+    if (wordFootnotes) {
+      notice += " Recovered Word footnotes are plain text in this file. Keep the original Word file for its native footnotes.";
+    }
     const endnotes = wordEndnotesAsText(record);
     if (endnotes) {
       notice += " Endnotes are plain text in this Word file. Keep the original Word file for its native endnotes.";
     }
-    showNotice(notice, record.epub_footnotes_as_text || omitted || endnotes ? "warning" : "success");
+    showNotice(notice, record.epub_footnotes_as_text || omitted || wordFootnotes || endnotes ? "warning" : "success");
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {
