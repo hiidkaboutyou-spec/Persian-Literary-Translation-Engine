@@ -4,6 +4,8 @@ const snapshot = JSON.parse(byId("snapshot").textContent);
 const picker = byId("paragraph");
 const filter = byId("dirty-only");
 const draft = byId("draft");
+const splitOutput = byId("split-output");
+const splitOptions = byId("split-options");
 const save = byId("download");
 const discard = byId("discard");
 const status = byId("status");
@@ -24,6 +26,11 @@ const indexById = new Map(snapshot.paragraphs.map((entry, index) => [entry.parag
 const invalidText = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
 const validText = (text, bytes) =>
   bytes <= limit && /[^\p{White_Space}]/u.test(text) && !invalidText.test(text);
+const validSplit = text => {
+  const parts = text.split("\n\n");
+  return parts.length === 2 && parts.every(part =>
+    part.length > 0 && !/^\p{White_Space}|\p{White_Space}$/u.test(part));
+};
 const encoder = new TextEncoder();
 const format = new Intl.NumberFormat("fa");
 byId("book").textContent = snapshot.project_name;
@@ -54,13 +61,18 @@ function updateLabel(index) {
 }
 
 function bundle(pending = drafts) {
-  const edits = snapshot.paragraphs.filter(entry => pending.has(entry.paragraph_id)).map(entry => ({
-    paragraph_id: entry.paragraph_id,
-    basis: entry.basis,
-    new_text: pending.get(entry.paragraph_id).text,
-  }));
+  let version = 2;
+  const edits = snapshot.paragraphs.filter(entry => pending.has(entry.paragraph_id)).map(entry => {
+    const next = pending.get(entry.paragraph_id);
+    const edit = {paragraph_id: entry.paragraph_id, basis: entry.basis, new_text: next.text};
+    if (next.split !== Boolean(entry.publication_split)) {
+      edit.publication_split = next.split;
+      version = 3;
+    }
+    return edit;
+  });
   return {
-    version: 2,
+    version,
     project_id: snapshot.project_id,
     chapter_index: snapshot.chapter_index,
     edits,
@@ -85,7 +97,7 @@ function restorePacket(raw) {
   } catch {
     return malformed;
   }
-  if (!hasKeys(packet, "version project_id chapter_index edits") || packet.version !== 2 ||
+  if (!hasKeys(packet, "version project_id chapter_index edits") || (packet.version !== 2 && packet.version !== 3) ||
       !Array.isArray(packet.edits) || !packet.edits.length || packet.edits.length > maxEdits ||
       JSON.stringify(packet) !== raw) {
     return malformed;
@@ -96,24 +108,33 @@ function restorePacket(raw) {
   const combined = new Map(drafts);
   const added = [];
   let previousIndex = -1;
+  let hasLayout = false;
   for (const edit of packet.edits) {
-    if (!hasKeys(edit, "paragraph_id basis new_text") || typeof edit.new_text !== "string" ||
+    const layout = packet.version === 3 && hasKeys(edit, "paragraph_id basis new_text publication_split");
+    if ((!layout && !hasKeys(edit, "paragraph_id basis new_text")) ||
+        (layout && typeof edit.publication_split !== "boolean") || typeof edit.new_text !== "string" ||
         typeof edit.paragraph_id !== "string" || typeof edit.basis !== "string" ||
         edit.new_text.includes("\r")) return malformed;
     const index = indexById.get(edit.paragraph_id);
     if (index === undefined || edit.basis !== snapshot.paragraphs[index].basis) return outdated;
+    const paragraph = snapshot.paragraphs[index];
+    const savedSplit = Boolean(paragraph.publication_split);
+    const split = layout ? edit.publication_split : savedSplit;
+    if (layout && (split === savedSplit || paragraph.can_change_publication_split !== true)) return malformed;
+    hasLayout ||= layout;
     // Downloaded packets have source order, no duplicates, and contain changes only.
     const bytes = encoder.encode(edit.new_text).length;
-    if (index <= previousIndex || !validText(edit.new_text, bytes) ||
-        edit.new_text === normalizeNewlines(snapshot.paragraphs[index].translated)) return malformed;
+    if (index <= previousIndex || !validText(edit.new_text, bytes) || (split && !validSplit(edit.new_text)) ||
+        (edit.new_text === normalizeNewlines(paragraph.translated) && split === savedSplit)) return malformed;
     previousIndex = index;
     const existing = drafts.get(edit.paragraph_id);
-    if (existing && existing.text !== edit.new_text) return conflict;
+    if (existing && (existing.text !== edit.new_text || existing.split !== split)) return conflict;
     if (!existing) {
-      combined.set(edit.paragraph_id, {text:edit.new_text, bytes});
+      combined.set(edit.paragraph_id, {text:edit.new_text, bytes, split});
       added.push(index);
     }
   }
+  if (packet.version === 3 && !hasLayout) return malformed;
   if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined))).length > packetLimit) {
     return overLimit;
   }
@@ -168,11 +189,13 @@ function refreshControls() {
   discard.disabled = !drafts.has(current().paragraph_id);
   const pending = Array.from(drafts.values());
   const invalid = pending.some(x => !validText(x.text, x.bytes));
+  const invalidSplit = pending.some(x => x.split && !validSplit(x.text));
   const tooLarge = drafts.size > maxEdits ||
     pending.reduce((total,x) => total + x.bytes, 0) > packetLimit;
-  save.disabled = !drafts.size || invalid || tooLarge;
+  save.disabled = !drafts.size || invalid || invalidSplit || tooLarge;
   status.textContent = invalid
     ? "یکی از بندهای ویرایش‌شده خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است."
+    : invalidSplit ? "برای بندهای علامت‌خورده، دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار."
     : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
     : drafts.size ? `${format.format(drafts.size)} بند هنوز در پروژه ذخیره نشده.` : "";
 }
@@ -180,8 +203,12 @@ function refreshControls() {
 function show() {
   const paragraph = current();
   byId("source").textContent = paragraph.source;
-  const value = normalizeNewlines(drafts.get(paragraph.paragraph_id)?.text ?? paragraph.translated);
+  const pending = drafts.get(paragraph.paragraph_id);
+  const value = normalizeNewlines(pending?.text ?? paragraph.translated);
   if (draft.value !== value) draft.value = value;
+  const eligible = paragraph.can_change_publication_split === true;
+  splitOptions.hidden = splitOutput.disabled = !eligible;
+  splitOutput.checked = pending?.split ?? Boolean(paragraph.publication_split);
   refreshControls();
 }
 
@@ -210,11 +237,13 @@ filter.addEventListener("change", () => {
   redrawPicker(currentIndex());
   show();
 });
-draft.addEventListener("input", () => {
+function updateDraft() {
   const index = currentIndex();
   const paragraph = current();
   const wasDirty = drafts.has(paragraph.paragraph_id);
-  if (draft.value === normalizeNewlines(paragraph.translated)) {
+  const savedSplit = Boolean(paragraph.publication_split);
+  const split = splitOutput.disabled ? savedSplit : splitOutput.checked;
+  if (draft.value === normalizeNewlines(paragraph.translated) && split === savedSplit) {
     drafts.delete(paragraph.paragraph_id);
     if (filter.checked) {
       // Return to the full list without retargeting the text field while
@@ -223,11 +252,13 @@ draft.addEventListener("input", () => {
       redrawPicker(index);
     }
   } else {
-    drafts.set(paragraph.paragraph_id, {text:draft.value, bytes:encoder.encode(draft.value).length});
+    drafts.set(paragraph.paragraph_id, {text:draft.value, bytes:encoder.encode(draft.value).length, split});
   }
   if (wasDirty !== drafts.has(paragraph.paragraph_id)) updateLabel(index);
   refreshControls();
-});
+}
+draft.addEventListener("input", updateDraft);
+splitOutput.addEventListener("change", updateDraft);
 discard.addEventListener("click", () => {
   const index = currentIndex();
   drafts.delete(current().paragraph_id);

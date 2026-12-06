@@ -7,7 +7,8 @@
 
 use super::analysis::{analyze_book, run_advanced_analysis, AdvancedAnalysisSettings};
 use super::book_editor::{
-    self, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle, OfflineBookEditCommit,
+    self, BookEditDraft, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle,
+    OfflineBookEditCommit,
 };
 use super::error::{ApplicationError, ApplicationErrorPayload};
 use super::literary_review as literary_review_ops;
@@ -1000,8 +1001,9 @@ impl ApplicationService {
     ) -> Result<BookEditorChapter, ApplicationError> {
         let _lock = ProjectLock::acquire(&project.layout, "offline-book-editor")?;
         let manifest = load_manifest(&project.layout)?;
-        let chapter = book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
-        book_editor::snapshot(&manifest, chapter)
+        let (source, chapter) =
+            book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+        book_editor::snapshot(&manifest, &source.chapters[chapter_index], chapter)
     }
 
     /// Return the same private standalone editor for desktop and CLI callers.
@@ -1023,10 +1025,10 @@ impl ApplicationService {
         sink: &mut dyn ProjectEventSink,
     ) -> Result<super::OfflineEditorImport, ApplicationError> {
         use super::offline_editor_html::{read_edit_packet, EditPacket};
-        let bundle = match read_edit_packet(path)? {
+        let (chapter_index, saved) = match read_edit_packet(path)? {
             EditPacket::Paragraph(edit) => {
                 edit.validate()?;
-                OfflineBookEditBundle {
+                let bundle = OfflineBookEditBundle {
                     version: 2,
                     project_id: edit.project_id,
                     chapter_index: edit.chapter_index,
@@ -1035,13 +1037,30 @@ impl ApplicationService {
                         basis: edit.basis,
                         new_text: edit.new_text,
                     }],
-                }
+                };
+                (
+                    bundle.chapter_index,
+                    self.apply_offline_book_edit_bundle(project, &bundle, sink)?,
+                )
             }
-            EditPacket::Chapter(bundle) => bundle,
+            EditPacket::Chapter(bundle) => (
+                bundle.chapter_index,
+                self.apply_offline_book_edit_bundle(project, &bundle, sink)?,
+            ),
+            EditPacket::Layout(bundle) => {
+                let draft_edits = bundle.validated_edits()?;
+                let saved = Self::apply_book_drafts(
+                    project,
+                    &bundle.project_id,
+                    bundle.chapter_index,
+                    &draft_edits,
+                    sink,
+                )?;
+                (bundle.chapter_index, saved)
+            }
         };
-        let saved = self.apply_offline_book_edit_bundle(project, &bundle, sink)?;
         Ok(super::OfflineEditorImport {
-            chapter_index: bundle.chapter_index,
+            chapter_index,
             saved_paragraphs: saved.revisions.len(),
             plain_text_refreshed: saved.plain_text_refreshed,
         })
@@ -1060,7 +1079,7 @@ impl ApplicationService {
             if manifest.project_id != edit.project_id {
                 return Err(ApplicationError::EditConflict);
             }
-            let chapter =
+            let (_, chapter) =
                 book_editor::read_chapter(&project.layout, &manifest, edit.chapter_index)?;
             let paragraph = chapter
                 .paragraphs
@@ -1089,16 +1108,37 @@ impl ApplicationService {
         bundle: &OfflineBookEditBundle,
         sink: &mut dyn ProjectEventSink,
     ) -> Result<OfflineBookEditCommit, ApplicationError> {
-        bundle.validate()?;
+        let edits = bundle.validated_edits()?;
+        Self::apply_book_drafts(
+            project,
+            &bundle.project_id,
+            bundle.chapter_index,
+            &edits,
+            sink,
+        )
+    }
+
+    fn apply_book_drafts(
+        project: &Project,
+        project_id: &str,
+        chapter_index: usize,
+        edits: &[BookEditDraft<'_>],
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<OfflineBookEditCommit, ApplicationError> {
         Self::with_manual_edit_lock(project, sink, |sink| {
             let manifest = load_manifest(&project.layout)?;
-            if manifest.project_id != bundle.project_id {
+            if manifest.project_id != project_id {
                 return Err(ApplicationError::EditConflict);
             }
-            let chapter =
-                book_editor::read_chapter(&project.layout, &manifest, bundle.chapter_index)?;
-            let mut drafts = Vec::with_capacity(bundle.edits.len());
-            for edit in &bundle.edits {
+            let (source, chapter) =
+                book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
+            let eligible = if edits.iter().any(|edit| edit.publication_split.is_some()) {
+                book_editor::split_eligible(&source.chapters[chapter_index], &chapter)
+            } else {
+                Default::default()
+            };
+            let mut drafts = Vec::with_capacity(edits.len());
+            for edit in edits {
                 let paragraph = chapter
                     .paragraphs
                     .iter()
@@ -1107,17 +1147,22 @@ impl ApplicationService {
                 if book_editor::basis(&manifest, &chapter, paragraph)? != edit.basis {
                     return Err(ApplicationError::EditConflict);
                 }
+                if edit.publication_split.is_some_and(|split| {
+                    split == paragraph.publication_split || !eligible.contains(edit.paragraph_id)
+                }) {
+                    return Err(ApplicationError::EditStructureConflict);
+                }
                 drafts.push(translation_ops::ManualTranslationDraft {
-                    paragraph_id: &edit.paragraph_id,
-                    new_text: &edit.new_text,
-                    publication_split: None,
+                    paragraph_id: edit.paragraph_id,
+                    new_text: edit.new_text,
+                    publication_split: edit.publication_split,
                     reviewer: None,
                     expected_baseline: Some((&paragraph.translated, paragraph.revisions.len())),
                 });
             }
             translation_ops::apply_manual_translation_edits_with_expected(
                 &project.layout,
-                bundle.chapter_index,
+                chapter_index,
                 &drafts,
                 sink,
             )

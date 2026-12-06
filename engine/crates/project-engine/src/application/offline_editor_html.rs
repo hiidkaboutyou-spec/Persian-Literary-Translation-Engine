@@ -1,4 +1,5 @@
 //! A private standalone chapter editor shared by native and CLI entry points.
+use super::book_editor::OfflineLayoutEditBundle;
 use super::{ApplicationError, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle};
 use std::fs::File;
 use std::io::Read;
@@ -8,8 +9,8 @@ const TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
 const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-C+JC6RYTdOjE7djUPGl/LrwPQ8UkGPbodmi4e5g1uAg=";
-const STYLE_SHA: &str = "sha256-6NDmhnh56oQRKottXH49OFUdLLvgP1VLPPEVx0aEMm0=";
+const SCRIPT_SHA: &str = "sha256-S1SkL1a+lnFPSZlqRa7jsAs0S/JPhL6wsbV3wwrD7RA=";
+const STYLE_SHA: &str = "sha256-3r05JphSkwzbmOcWPh2osG7qjxLd5jRpRrzG4sOLc48=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -40,6 +41,7 @@ pub(super) fn render(snapshot: &BookEditorChapter) -> Result<String, Application
 pub(super) enum EditPacket {
     Paragraph(OfflineBookEdit),
     Chapter(OfflineBookEditBundle),
+    Layout(OfflineLayoutEditBundle),
 }
 
 #[derive(Debug, serde::Serialize)]
