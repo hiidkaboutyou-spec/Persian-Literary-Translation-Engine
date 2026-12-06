@@ -285,13 +285,39 @@ fn write_docx_package(
             )
             .into();
     }
+
+    // Only the complete identifier graph admitted by the same reader can
+    // opt this output into the bounded local-note profile. Never mark legacy
+    // or mixed native-story files under this narrower profile.
+    let can_reimport_local_links = matches!(
+        layout,
+        WordLayout::CanonicalBook {
+            has_in_flow_note_links: true,
+            ..
+        }
+    ) && native_notes.is_none()
+        && crate::docx::local_note_graph::supports_written_profile(
+            &crate::docx::without_generated_contents(document),
+        );
+    let mut package_rels = std::borrow::Cow::Borrowed(package_relationships());
+    if can_reimport_local_links {
+        let part = crate::docx::local_note_graph_profile::PART_TYPE;
+        let relation = crate::docx::local_note_graph_profile::ROOT_REL;
+        types = types
+            .replace("</Types>", &format!("{part}\n</Types>"))
+            .into();
+        package_rels = package_rels
+            .replace("</Relationships>", &format!("{relation}\n</Relationships>"))
+            .into();
+        write_part(
+            &mut archive,
+            "docProps/custom.xml",
+            crate::docx::local_note_graph_profile::XML,
+            deflated,
+        )?;
+    }
     write_part(&mut archive, "[Content_Types].xml", &types, stored)?;
-    write_part(
-        &mut archive,
-        "_rels/.rels",
-        package_relationships(),
-        deflated,
-    )?;
+    write_part(&mut archive, "_rels/.rels", &package_rels, deflated)?;
     write_part(
         &mut archive,
         "docProps/core.xml",

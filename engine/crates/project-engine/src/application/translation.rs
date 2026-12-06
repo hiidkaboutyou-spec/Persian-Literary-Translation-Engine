@@ -530,6 +530,10 @@ fn record_publication_roles(
     }
 }
 
+fn unverified_word_note_links() -> ApplicationError {
+    ApplicationError::ExportUnavailable("The generated Word notes no longer have verified citation and return markers. Restore the original markers or retranslate this chapter before publishing.".into())
+}
+
 fn conflicting_epub_style_markers(chapter_index: usize) -> ApplicationError {
     ApplicationError::ExportUnavailable(format!(
         "chapter {} has conflicting EPUB inline markers; restore the source markers before publishing",
@@ -581,6 +585,12 @@ fn translated_manuscript_for_book_ir(
     let mut sup_spans = BTreeMap::new();
     let mut sub_spans = BTreeMap::new();
     let mut note_references = Vec::new();
+    #[derive(Default)]
+    struct WordPair {
+        citation: Option<(String, InlineSpan, String, bool)>,
+        backlink: Option<(String, InlineSpan, bool)>,
+    }
+    let mut word_pairs = BTreeMap::<u16, WordPair>::new();
     let mut note_targets = BTreeMap::new();
     let mut duplicate_notes = BTreeSet::new();
     let backlinks = manuscript
@@ -712,6 +722,37 @@ fn translated_manuscript_for_book_ir(
                         split_after.push((offset + 1, continuation));
                         continue;
                     }
+                    let word_anchors = &paragraph.source.docx_local_note_anchors;
+                    if !word_anchors.is_empty() {
+                        let (text, ranges) =
+                            document_engine::project_docx_local_note_markers(saved, word_anchors)
+                                .ok_or_else(unverified_word_note_links)?;
+                        for anchor in word_anchors {
+                            let range = *ranges
+                                .get(&anchor.id)
+                                .ok_or_else(unverified_word_note_links)?;
+                            let pair = word_pairs.entry(anchor.id).or_default();
+                            let previous = if let Some(label) = anchor.citation_label.as_deref() {
+                                pair.citation
+                                    .replace((
+                                        paragraph.id.clone(),
+                                        range,
+                                        label.to_owned(),
+                                        anchor.endnote,
+                                    ))
+                                    .is_some()
+                            } else {
+                                pair.backlink
+                                    .replace((paragraph.id.clone(), range, anchor.endnote))
+                                    .is_some()
+                            };
+                            if previous {
+                                return Err(unverified_word_note_links());
+                            }
+                        }
+                        paragraph.original_text = text;
+                        continue;
+                    }
                     let (text, roles) = epub_book_ir_roles(
                         &paragraph.source,
                         &paragraph.original_text,
@@ -811,6 +852,9 @@ fn translated_manuscript_for_book_ir(
             let paragraphs = chapter.scenes.iter().flat_map(|scene| &scene.paragraphs);
             let mut epub_location = is_bookforge_block(&chapter.source).then_some(&chapter.source);
             for paragraph in paragraphs {
+                if !paragraph.source.docx_local_note_anchors.is_empty() {
+                    return Err(unverified_word_note_links());
+                }
                 if is_bookforge_block(&paragraph.source) {
                     epub_location = Some(&paragraph.source);
                 }
@@ -894,6 +938,24 @@ fn translated_manuscript_for_book_ir(
         .filter(|r| r.endnote || r.separate_resource)
     {
         note.return_span = reverse_spans.remove(&note.target_block_id);
+    }
+    for (_, pair) in word_pairs {
+        let ((origin, span, label, endnote), (target, return_span, back_endnote)) = pair
+            .citation
+            .zip(pair.backlink)
+            .ok_or_else(unverified_word_note_links)?;
+        if endnote != back_endnote || origin == target {
+            return Err(unverified_word_note_links());
+        }
+        note_references.push(document_engine::BookNoteReference {
+            source_block_id: origin,
+            target_block_id: target,
+            span,
+            label,
+            endnote,
+            separate_resource: true,
+            return_span: Some(return_span),
+        });
     }
     Ok(TranslatedPublication {
         manuscript: translated,
@@ -1865,6 +1927,25 @@ fn prepare_manual_revision(
             return Err(ApplicationError::EditStructureConflict);
         }
     }
+    if chapter.source.format == DocumentFormat::Docx {
+        if let Some(source) = chapter
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.paragraphs)
+            .find(|source| source.id == paragraph_id)
+            .filter(|source| !source.source.docx_local_note_anchors.is_empty())
+        {
+            if publication_split.unwrap_or(paragraph.publication_split)
+                || document_engine::project_docx_local_note_markers(
+                    new_text,
+                    &source.source.docx_local_note_anchors,
+                )
+                .is_none()
+            {
+                return Err(ApplicationError::EditStructureConflict);
+            }
+        }
+    }
     if (publication_split.is_some() || paragraph.publication_split)
         && (artifact.chapter_id != chapter.id
             || artifact.source_fingerprint != content_fingerprint(chapter.content.as_bytes()))
@@ -2380,10 +2461,16 @@ fn load_translated_book_ir_for_publication(
         ApplicationError::ExportUnavailable(format!("could not build canonical Book IR: {error:?}"))
     })
     .and_then(|mut book| {
+        let expected = translated.note_references.len();
         book.set_verified_note_references(translated.note_references)
             .map_err(|error| {
                 ApplicationError::ExportUnavailable(format!("could not bind book notes: {error:?}"))
             })?;
+        if manuscript.source.format == DocumentFormat::Docx
+            && book.note_references.len() != expected
+        {
+            return Err(unverified_word_note_links());
+        }
         Ok((book, latest_revision))
     })
 }
@@ -2410,15 +2497,28 @@ fn export_docx(
         .count();
     let expected = total.checked_sub(separate).unwrap_or(total);
     let images = read_verified_publication_figures(manuscript, manifest)?;
-    document_engine::export_book_ir_persian_docx_with_verified_assets(
+    let native = document_engine::export_book_ir_persian_docx_with_verified_assets(
         output,
         &book,
         with_contents,
         expected,
         &images.figures,
     )
-    .map(|native| (native && separate == 0, images.omitted_local_images))
-    .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))
+    .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))?;
+    if manuscript.source.format == DocumentFormat::Docx && !book.note_references.is_empty() {
+        // Output is a private staged file. Refuse rather than publish an
+        // edition that cannot reopen with every promised reciprocal link.
+        let reopened =
+            document_engine::ingest_file(output).map_err(|_| unverified_word_note_links())?;
+        let verified = reopened
+            .translation_units()
+            .flat_map(|p| &p.source.docx_local_note_anchors)
+            .count();
+        if verified != book.note_references.len() * 2 {
+            return Err(unverified_word_note_links());
+        }
+    }
+    Ok((native && separate == 0, images.omitted_local_images))
 }
 
 fn export_epub(

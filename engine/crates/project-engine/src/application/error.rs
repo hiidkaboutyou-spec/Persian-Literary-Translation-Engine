@@ -56,7 +56,7 @@ pub enum ApplicationError {
     /// Same UI recovery as a stale paragraph, with a specific source remedy.
     #[error("{0}")]
     EditBasisConflict(&'static str),
-    #[error("This edit changes EPUB markers or a source note label. Keep the markers and note numbers, and edit the surrounding prose.")]
+    #[error("This edit changes protected publication markers or a source note label. Keep the markers and note numbers, and edit the surrounding prose.")]
     EditStructureConflict,
     #[error("Publication metadata changed since you loaded it. Keep your draft and reload before saving.")]
     PublicationMetadataConflict,

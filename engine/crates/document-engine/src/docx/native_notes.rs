@@ -6,7 +6,7 @@ use std::io::{Read, Seek};
 use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
 use zip::ZipArchive;
 
-const WORD: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const WORD: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const RELS: &[u8] = b"http://schemas.openxmlformats.org/package/2006/relationships";
 const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-types";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
@@ -63,13 +63,14 @@ pub(crate) const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_NOTES: usize = 512;
 
 #[derive(Default)]
-struct Node {
-    name: String,
+pub(super) struct Node {
+    pub(super) name: String,
     parent: usize,
-    children: Vec<usize>,
-    attrs: BTreeMap<String, String>,
-    text: String,
-    offset: usize,
+    pub(super) children: Vec<usize>,
+    pub(super) attrs: BTreeMap<String, String>,
+    pub(super) text: String,
+    pub(super) offset: usize,
+    pub(super) foreign_attrs: bool,
     end: usize,
     empty_element: bool,
 }
@@ -80,7 +81,7 @@ pub(crate) struct Note {
     pub automatic_label: Option<(usize, String)>,
 }
 
-fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
+pub(super) fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
     let entry = archive.by_name(name).ok()?;
     if entry.is_dir() || entry.size() > MAX_PART as u64 {
         return None;
@@ -93,7 +94,7 @@ fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<
     (value.len() <= MAX_PART).then_some(value)
 }
 
-fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>> {
+pub(super) fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>> {
     if xml.len() > max_bytes {
         return None;
     }
@@ -155,6 +156,7 @@ fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>>
             _ => String::new(),
         };
         let mut attrs = BTreeMap::new();
+        let mut foreign_attrs = false;
         for attr in tag.attributes() {
             let attr = attr.ok()?;
             let (resolved, key) = reader.resolver().resolve_attribute(attr.key);
@@ -168,7 +170,10 @@ fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>>
                 ResolveResult::Bound(ns) if namespace == WORD && ns.as_ref() == WORD => {}
                 ResolveResult::Unbound if namespace != WORD => {}
                 ResolveResult::Unknown(_) => return None,
-                _ => continue,
+                _ => {
+                    foreign_attrs = true;
+                    continue;
+                }
             }
             let key = std::str::from_utf8(key.as_ref()).ok()?.to_owned();
             let value = attr
@@ -185,6 +190,7 @@ fn parse_xml(xml: &str, namespace: &[u8], max_bytes: usize) -> Option<Vec<Node>>
             name,
             parent,
             attrs,
+            foreign_attrs,
             offset,
             end: usize::try_from(reader.buffer_position()).ok()?,
             empty_element: !start,
@@ -207,6 +213,15 @@ fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 }
 
 fn good_relationship(xml: &str, role: &str, member: &str) -> Option<()> {
+    exact_relationship(xml, role, member, false)
+}
+
+pub(super) fn exact_relationship(
+    xml: &str,
+    role: &str,
+    member: &str,
+    root_relative: bool,
+) -> Option<()> {
     let nodes = parse_xml(xml, RELS, MAX_PART)?;
     let parent = root(&nodes, "Relationships")?;
     let mut ids = BTreeSet::new();
@@ -216,10 +231,13 @@ fn good_relationship(xml: &str, role: &str, member: &str) -> Option<()> {
         if rel.name != "Relationship" || !rel.children.is_empty() || !ids.insert(attr(rel, "Id")?) {
             return None;
         }
-        if attr(rel, "Type")? == role || attr(rel, "Target")? == member {
+        let target = attr(rel, "Target")?;
+        let same_target =
+            target == member || (root_relative && target.strip_prefix('/') == Some(member));
+        if attr(rel, "Type")? == role || same_target {
             if found
                 || attr(rel, "Type")? != role
-                || attr(rel, "Target")? != member
+                || !same_target
                 || !matches!(attr(rel, "TargetMode"), None | Some("Internal"))
             {
                 return None;
@@ -230,7 +248,7 @@ fn good_relationship(xml: &str, role: &str, member: &str) -> Option<()> {
     found.then_some(())
 }
 
-fn good_content_type(xml: &str, part: &str, mime: &str) -> Option<()> {
+pub(super) fn good_content_type(xml: &str, part: &str, mime: &str) -> Option<()> {
     let nodes = parse_xml(xml, TYPES, MAX_PART)?;
     let types = root(&nodes, "Types")?;
     let notes = types

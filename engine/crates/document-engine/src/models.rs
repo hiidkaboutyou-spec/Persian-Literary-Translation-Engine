@@ -70,6 +70,9 @@ pub struct SourceLocation {
     /// Native Word endnote recovered from a verified document-end story.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_endnote: bool,
+    /// Native main-story anchors in a verified engine-generated DOCX.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docx_local_note_anchors: Vec<DocxLocalNoteAnchor>,
     /// Generated Word caption style; its preceding shape is independently checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_figure_caption: bool,
@@ -107,6 +110,15 @@ pub struct EpubNoteReference {
     pub label: String,
 }
 
+/// Citation and backlink use the same local ID within one verified DOCX source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocxLocalNoteAnchor {
+    pub id: u16,
+    /// Citation numbers are exact and protected. A return label may be edited.
+    pub citation_label: Option<String>,
+    pub endnote: bool,
+}
+
 impl SourceLocation {
     pub fn new(path: impl Into<PathBuf>, format: DocumentFormat) -> Self {
         Self {
@@ -127,6 +139,7 @@ impl SourceLocation {
             publication_quote: false,
             docx_footnote: false,
             docx_endnote: false,
+            docx_local_note_anchors: Vec::new(),
             docx_figure_caption: false,
             epub_caption_dom_path: Vec::new(),
             epub_head_title_duplicates: None,

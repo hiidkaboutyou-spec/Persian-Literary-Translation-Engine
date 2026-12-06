@@ -50,6 +50,7 @@ pub use book_ir_adapter::{
 };
 pub use chapter::split_into_chapters;
 pub use docx::load_docx_file;
+pub use docx::local_note_graph::project_docx_local_note_markers;
 pub use epub::load_epub_file;
 pub use epub_export::{
     export_translated_epub, export_translated_epub_with_chapter_labels, EpubBlockTranslation,

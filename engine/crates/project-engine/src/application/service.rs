@@ -45,6 +45,8 @@ pub struct EditorChapterSnapshot {
     #[serde(flatten)]
     pub chapter: TranslatedChapter,
     pub generation: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protected_word_note_paragraph_ids: Vec<String>,
 }
 
 /// A manual edit based on the text and revision history rendered by an editor.
@@ -716,9 +718,19 @@ impl ApplicationService {
         let _lock = ProjectLock::acquire(&project.layout, "operator-chapter-snapshot")?;
         let generation = translation_ops::editor_generation(&project.layout, chapter_index)?;
         let chapter = translation_ops::get_translated_chapter(&project.layout, chapter_index)?;
+        let protected_word_note_paragraph_ids = super::analysis::load_manuscript(&project.layout)?
+            .chapters
+            .get(chapter_index)
+            .into_iter()
+            .flat_map(|c| &c.scenes)
+            .flat_map(|scene| &scene.paragraphs)
+            .filter(|p| !p.source.docx_local_note_anchors.is_empty())
+            .map(|p| p.id.clone())
+            .collect();
         Ok(EditorChapterSnapshot {
             chapter,
             generation,
+            protected_word_note_paragraph_ids,
         })
     }
 
