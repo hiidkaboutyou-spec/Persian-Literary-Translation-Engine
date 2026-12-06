@@ -646,6 +646,12 @@ Build on the existing Phase 20 round-trip implementation:
 - EPUBCheck as a blocking conformance gate;
 - re-import/round-trip fixture.
 
+Ordinary unambiguous English prose split by protected inline tokens keeps
+its left-to-right reading order inside the right-to-left web/print
+paragraph. This does not rewrite punctuation, change the text or its
+protected markers, infer a direction for mixed-script paragraphs, or
+change Word/EPUB output.
+
 ## PDF requirements
 
 Preferred architecture:
