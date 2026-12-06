@@ -470,7 +470,7 @@ fn verified_native_note_spans(
         scratch.push(START);
         scratch.push_str(label);
         scratch.push(END);
-        labels.push((id, label, endnote));
+        labels.push((id, label, endnote, insert));
         if insert {
             scratch.push_str("</w:t>");
         }
@@ -481,7 +481,7 @@ fn verified_native_note_spans(
     let mut plain = String::new();
     let mut foot = Vec::with_capacity(footnotes.len());
     let mut ends = Vec::with_capacity(endnotes.len());
-    for (id, label, endnote) in labels {
+    for (id, label, endnote, automatic) in labels {
         let (prefix, tail) = rest.split_once(START)?;
         if prefix.contains(END) {
             return None;
@@ -491,6 +491,7 @@ fn verified_native_note_spans(
         let start = plain.len();
         plain.push_str(label);
         (if endnote { &mut ends } else { &mut foot }).push(crate::models::DocxNativeNoteMark {
+            automatic_endnote: endnote && automatic,
             id,
             start,
             end: plain.len(),

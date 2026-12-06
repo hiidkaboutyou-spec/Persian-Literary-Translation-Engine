@@ -10,6 +10,7 @@ pub(super) struct Mark<'a> {
     pub end: usize,
     pub label: &'a str,
     pub automatic: bool,
+    pub endnote: bool,
 }
 
 pub(super) struct Notes<'a> {
@@ -17,28 +18,175 @@ pub(super) struct Notes<'a> {
     pub bodies: BTreeSet<&'a str>,
     pub xml: String,
     pub automatic_start: Option<u32>,
+    pub endnote_text: Vec<(String, String)>,
 }
 
 pub(super) const PART_TYPE: &str = r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#;
 pub(super) const PART_REL: &str = r#"<Relationship Id="rIdBookFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#;
 
+pub(super) const ENDNOTE_PART_TYPE: &str = r#"<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>"#;
+pub(super) const ENDNOTE_PART_REL: &str = r#"<Relationship Id="rIdBookEndnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/>"#;
+
 pub(super) const SETTINGS_TYPE: &str = r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>"#;
 pub(super) const SETTINGS_REL: &str = r#"<Relationship Id="rIdBookSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#;
 
-pub(super) fn automatic_properties(start: u32) -> String {
-    format!(
-        r#"<w:footnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:footnotePr>"#
-    )
-}
-
-pub(super) fn automatic_settings(start: u32) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}</w:settings>"#,
-        automatic_properties(start)
-    )
+pub(super) fn plain_run(run: &crate::InlineRun) -> bool {
+    run.strong_spans.is_empty()
+        && run.em_spans.is_empty()
+        && run.sup_spans.is_empty()
+        && run.sub_spans.is_empty()
 }
 
 impl<'a> Notes<'a> {
+    pub fn properties(&self) -> String {
+        let (kind, position) = if self.endnote_text.is_empty() {
+            ("footnotePr", "")
+        } else {
+            ("endnotePr", r#"<w:pos w:val="docEnd"/>"#)
+        };
+        self.automatic_start.map_or_else(String::new, |start| {
+            format!(
+                r#"<w:{kind}>{position}<w:numFmt w:val="decimal"/><w:numStart w:val="{start}"/><w:numRestart w:val="continuous"/></w:{kind}>"#
+            )
+        })
+    }
+
+    pub fn settings(&self) -> Option<String> {
+        self.automatic_start.map(|_| format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}</w:settings>"#,
+            self.properties()
+        ))
+    }
+
+    /// The caller has supplied only provenance-checked native endnote pairs
+    /// and has verified the synthetic chapter separately. Do not mix stories.
+    pub fn from_recovered_endnotes(book: &'a BookIr, nav: &DocxNavigation<'_>) -> Option<Self> {
+        use crate::docx::native_notes::{automatic_label, MAX_NOTES, MAX_PART};
+        let count = book.note_references.len();
+        if count == 0 || count > MAX_NOTES {
+            return None;
+        }
+        let paragraphs = book
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                BookBlock::Paragraph(p) => Some((p.id.as_str(), p)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut refs = BTreeMap::<&str, Vec<_>>::new();
+        for r in &book.note_references {
+            if !r.endnote || !r.separate_resource || r.return_span.is_some() {
+                return None;
+            }
+            refs.entry(&r.source_block_id).or_default().push(r);
+        }
+        let mut notes = Self {
+            marks: BTreeMap::new(),
+            bodies: BTreeSet::new(),
+            automatic_start: None,
+            endnote_text: Vec::with_capacity(count),
+            xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>"#.to_owned(),
+        };
+        for block in &book.blocks {
+            let Some(references) = refs.remove(block.id()) else {
+                continue;
+            };
+            let source = paragraphs.get(block.id())?;
+            let mut marks = Vec::new();
+            for r in references {
+                if !super::endnote_links::can_link(nav, source, r.span) {
+                    return None;
+                }
+                let index = u32::try_from(notes.endnote_text.len()).ok()?;
+                let label = automatic_label(&r.label)?;
+                let start = notes.automatic_start.get_or_insert(label);
+                if start.checked_add(index) != Some(label) {
+                    return None;
+                }
+                let body = paragraphs.get(r.target_block_id.as_str())?;
+                if !notes.bodies.insert(&body.id)
+                    || body
+                        .runs
+                        .iter()
+                        .any(|run| nav.relationship_id(run).is_some() || !plain_run(run))
+                {
+                    return None;
+                }
+                let text = body
+                    .runs
+                    .iter()
+                    .map(|r| r.text.as_str())
+                    .collect::<String>();
+                let prefix = format!("{}. ", r.label);
+                let unlabelled = text.strip_prefix(&prefix)?;
+                if unlabelled.len() > MAX_PART || unlabelled.contains(['\r', '\0']) {
+                    return None;
+                }
+                let id = notes.endnote_text.len() + 1;
+                let _ = write!(notes.xml, r#"<w:endnote w:id="{id}">"#);
+                let mut left = prefix.len();
+                for (i, paragraph) in unlabelled.split("\n\n").enumerate() {
+                    if i >= 8
+                        || paragraph.trim().is_empty()
+                        || paragraph.starts_with('\n')
+                        || paragraph.ends_with('\n')
+                    {
+                        return None;
+                    }
+                    notes.xml.push_str(
+                        r#"<w:p><w:pPr><w:pStyle w:val="BookFootnote"/><w:bidi/></w:pPr>"#,
+                    );
+                    if i == 0 {
+                        notes.xml.push_str(r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteRef/></w:r>"#);
+                    }
+                    let right = left.checked_add(paragraph.len())?;
+                    let mut offset = 0;
+                    let mut previous_cr = false;
+                    for run in &body.runs {
+                        let end = offset + run.text.len();
+                        let lo = left.max(offset);
+                        let hi = right.min(end);
+                        if lo < hi {
+                            let mut bounded = run.clone();
+                            bounded.text = run.text.get(lo - offset..hi - offset)?.to_owned();
+                            notes.xml.push_str(&directional_run_xml(
+                                &bounded,
+                                false,
+                                &mut previous_cr,
+                            ));
+                            if notes.xml.len() > MAX_PART {
+                                return None;
+                            }
+                        }
+                        offset = end;
+                    }
+                    notes.xml.push_str("</w:p>");
+                    left = right + 2;
+                }
+                notes.xml.push_str("</w:endnote>");
+                marks.push(Mark {
+                    id,
+                    start: r.span.start,
+                    end: r.span.end,
+                    label: &r.label,
+                    automatic: true,
+                    endnote: true,
+                });
+                notes
+                    .endnote_text
+                    .push((r.label.clone(), unlabelled.to_owned()));
+            }
+            notes.marks.insert(block.id(), marks);
+        }
+        notes.xml.push_str("</w:endnotes>");
+        (refs.is_empty() && notes.endnote_text.len() == count && notes.xml.len() <= MAX_PART)
+            .then_some(notes)
+    }
+
     pub fn from_book(book: &'a BookIr, nav: &DocxNavigation<'_>, expected: usize) -> Option<Self> {
         let footnotes = || {
             book.note_references
@@ -91,6 +239,7 @@ impl<'a> Notes<'a> {
             marks: BTreeMap::new(),
             bodies: BTreeSet::new(),
             automatic_start,
+            endnote_text: Vec::new(),
             xml: r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
@@ -134,6 +283,7 @@ impl<'a> Notes<'a> {
                     end: r.span.end,
                     label: &r.label,
                     automatic,
+                    endnote: false,
                 });
                 let _ = write!(
                     notes.xml,

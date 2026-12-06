@@ -119,6 +119,9 @@ pub struct EpubNoteReference {
 /// An exact native citation owned by the original paragraph and note story.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocxNativeNoteMark {
+    /// True only when the original Word endnote used genuine automatic numbering.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_endnote: bool,
     pub id: u32,
     pub start: usize,
     pub end: usize,
