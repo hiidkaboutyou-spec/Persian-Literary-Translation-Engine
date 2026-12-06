@@ -5836,3 +5836,91 @@ fn offline_v4_epub_titles_preserve_existing_heading_marker_roles() {
     assert_eq!(rebuilt.chapters[0].source.epub_sub_marker_ids.len(), 1);
     assert_eq!(std::fs::read(source).unwrap(), SOURCE);
 }
+
+#[test]
+fn recovered_endnotes_distinguish_native_paragraph_breaks_from_adjacent_soft_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("layout.docx");
+    let bytes = include_bytes!("fixtures/cycle14-word-endnote-break-topology.docx");
+    std::fs::write(&source, bytes).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Note layout", None, &mut sink).unwrap();
+    let source_layout = |book: &document_engine::Manuscript| {
+        book.translation_units()
+            .filter(|p| p.source.docx_endnote)
+            .map(|p| {
+                p.source
+                    .docx_native_endnote_paragraph_breaks
+                    .clone()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = document_engine::ingest_file(&source).unwrap();
+    let expected = [vec![2], vec![], vec![0, 2]];
+    assert_eq!(source_layout(&original), expected);
+    let original_text = original
+        .translation_units()
+        .filter(|p| p.source.docx_endnote)
+        .map(|p| p.original_text.split_once(". ").unwrap().1)
+        .collect::<Vec<_>>();
+    assert!(original_text.iter().all(|p| *p == original_text[0]));
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let section = original.chapters.last().unwrap().index;
+    let chapter = service.get_translated_chapter(&project, section).unwrap();
+    let updated = "98. متن ویرایش شد.\n\nسطرِ دوم با نیم‌فاصله.\n\nنوشته‌ی پایانی در کتاب.";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            section,
+            &chapter.paragraphs[0].paragraph_id,
+            updated,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    for contents in [false, true] {
+        let exported = if contents {
+            service
+                .export_project_with_word_contents(&project, &mut sink)
+                .unwrap()
+        } else {
+            service.export_project(&project, &mut sink).unwrap()
+        };
+        assert!(!exported.docx_endnotes_as_text);
+        let recovered =
+            document_engine::ingest_file(project.layout.export_dir.join(exported.relative_path))
+                .unwrap();
+        assert_eq!(source_layout(&recovered), expected);
+        assert!(recovered
+            .translation_units()
+            .any(|p| p.original_text == updated && p.source.docx_endnote));
+    }
+    let ambiguous = "98. متن ویرایش شد.\n\n\nسطرِ دوم با نیم‌فاصله.\n\nنوشته‌ی پایانی در کتاب.";
+    service
+        .apply_manual_translation_edit(
+            &project,
+            section,
+            &chapter.paragraphs[0].paragraph_id,
+            ambiguous,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let visible = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    assert!(visible.docx_endnotes_as_text);
+    let recovered =
+        document_engine::ingest_file(project.layout.export_dir.join(visible.relative_path))
+            .unwrap();
+    assert!(recovered
+        .translation_units()
+        .any(|p| p.original_text == ambiguous && !p.source.docx_endnote));
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+}

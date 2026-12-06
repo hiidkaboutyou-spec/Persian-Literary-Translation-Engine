@@ -76,6 +76,11 @@ pub struct SourceLocation {
     /// Native Word endnote recovered from a verified document-end story.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_endnote: bool,
+    /// In a recovered endnote containing adjacent LFs, which LF pairs were
+    /// true native paragraph boundaries (zero-based LF ordinals). An empty
+    /// known list means the pairs were all soft breaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docx_native_endnote_paragraph_breaks: Option<Vec<usize>>,
     /// Native main-story anchors in a verified engine-generated DOCX.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docx_local_note_anchors: Vec<DocxLocalNoteAnchor>,
@@ -159,6 +164,7 @@ impl SourceLocation {
             docx_native_footnote_marks: Vec::new(),
             docx_native_endnote_marks: Vec::new(),
             docx_endnote: false,
+            docx_native_endnote_paragraph_breaks: None,
             docx_local_note_anchors: Vec::new(),
             docx_figure_caption: false,
             epub_caption_dom_path: Vec::new(),

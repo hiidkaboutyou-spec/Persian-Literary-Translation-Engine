@@ -240,7 +240,12 @@ keep independently verified automatic decimal footnotes. The two stories
 keep separate Word settings and bodies, even when a paragraph cites both.
 If the endnote story cannot be verified, an otherwise valid footnote stays
 native and the endnote stays visible as text. It recreates the exact
-consecutive labels, paragraphs, and soft breaks; the Word copy is reopened
+consecutive labels, paragraphs, and soft breaks; adjacent soft breaks
+remain inside their original paragraph when the source records that
+distinction. If an older saved source does not record which blank lines
+were true paragraph breaks, or editing changes their order or length,
+the affected story stays visible as text rather than inventing structure.
+The Word copy is reopened
 before publication. If the original citation changes, a body is unverified,
 or the numbering or note story is outside this scope, the notes stay visible
 as text and the export notice records that fallback. For custom-number

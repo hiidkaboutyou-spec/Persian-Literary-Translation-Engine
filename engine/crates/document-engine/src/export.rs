@@ -115,7 +115,15 @@ fn export_canonical_book_with_assets(
     expected: usize,
     images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
 ) -> Result<bool, DocumentError> {
-    export_canonical_story(path, book, with_contents, expected, images, false)
+    export_canonical_story(
+        path,
+        book,
+        with_contents,
+        expected,
+        images,
+        false,
+        &Default::default(),
+    )
 }
 
 /// Retain a complete, provenance-checked Word endnote story. Refusing this
@@ -126,7 +134,14 @@ pub fn export_recovered_word_endnotes(
     with_contents: bool,
     synthetic_heading: &str,
 ) -> Result<bool, DocumentError> {
-    export_recovered_word_note_stories(path, book, with_contents, synthetic_heading, 0)
+    export_recovered_word_note_stories(
+        path,
+        book,
+        with_contents,
+        synthetic_heading,
+        0,
+        &Default::default(),
+    )
 }
 
 /// Keep both native Word stories when the complete recovered automatic
@@ -137,6 +152,7 @@ pub fn export_recovered_word_note_stories(
     with_contents: bool,
     synthetic_heading: &str,
     footnotes: usize,
+    endnote_layouts: &std::collections::BTreeMap<String, Vec<usize>>,
 ) -> Result<bool, DocumentError> {
     let count = book.note_references.iter().filter(|r| r.endnote).count();
     if book.note_references.len() != count + footnotes
@@ -177,6 +193,7 @@ pub fn export_recovered_word_note_stories(
         footnotes,
         &Default::default(),
         true,
+        endnote_layouts,
     )
 }
 
@@ -187,6 +204,7 @@ fn export_canonical_story(
     expected: usize,
     images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
     recovered_endnotes: bool,
+    endnote_layouts: &std::collections::BTreeMap<String, Vec<usize>>,
 ) -> Result<bool, DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
@@ -211,14 +229,16 @@ fn export_canonical_story(
         None
     };
     let mut notes = if recovered_endnotes {
-        notes::Notes::from_recovered_endnotes(book, &navigation).and_then(|endnotes| {
-            if expected == 0 {
-                Some(endnotes)
-            } else {
-                let footnotes = notes::Notes::from_book(book, &navigation, expected)?;
-                endnotes.with_automatic_footnotes(footnotes)
-            }
-        })
+        notes::Notes::from_recovered_endnotes(book, &navigation, endnote_layouts).and_then(
+            |endnotes| {
+                if expected == 0 {
+                    Some(endnotes)
+                } else {
+                    let footnotes = notes::Notes::from_book(book, &navigation, expected)?;
+                    endnotes.with_automatic_footnotes(footnotes)
+                }
+            },
+        )
     } else {
         notes::Notes::from_book(book, &navigation, expected)
     };
@@ -246,6 +266,7 @@ fn export_canonical_story(
                     &candidate.xml,
                     settings,
                     &candidate.endnote_text,
+                    &candidate.endnote_paragraph_layouts,
                     expected,
                 ) && if expected == 0 {
                     candidate.mixed_footnotes_xml.is_none()

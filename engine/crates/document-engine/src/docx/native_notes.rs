@@ -83,6 +83,7 @@ pub(crate) struct Note {
     pub text: String,
     pub automatic_label: Option<(usize, String)>,
     pub custom_label_slot: Option<(usize, String)>,
+    pub paragraph_breaks: Option<Vec<usize>>,
 }
 
 pub(super) fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<String> {
@@ -678,17 +679,23 @@ fn note_body(
     note: &Node,
     custom_label: Option<&str>,
     story: Story,
-) -> Option<String> {
+) -> Option<(String, Option<Vec<usize>>)> {
     let multiple_paragraphs = note.children.len() > 1;
     let mut paragraphs = note.children.iter().map(|&ix| &nodes[ix]);
     let first = paragraphs.next()?;
     let mut text = note_paragraph(nodes, first, custom_label, story, true, multiple_paragraphs)?;
+    let line_breaks = |part: &str| part.bytes().filter(|&b| b == b'\n').count();
+    let mut ordinal = line_breaks(&text);
+    let mut boundaries = Vec::new();
     for continuation in paragraphs {
         let next = note_paragraph(nodes, continuation, None, story, false, multiple_paragraphs)?;
+        boundaries.push(ordinal);
+        ordinal += 2 + line_breaks(&next);
         text.push_str("\n\n");
         text.push_str(&next);
     }
-    Some(text)
+    let layout = (story == Story::Endnote && text.contains("\n\n")).then_some(boundaries);
+    Some((text, layout))
 }
 
 pub(super) fn read_notes<R: Read + Seek>(
@@ -784,11 +791,17 @@ pub(crate) fn verify_generated_endnote_xml(
     notes: &str,
     settings: &str,
     expected: &[(String, String)],
+    layout: &[Option<Vec<usize>>],
     footnotes: usize,
 ) -> bool {
     reference_counts(document) == Some((footnotes, expected.len()))
-        && map_story_xml(document, notes, Some(settings), Story::Endnote)
-            .is_some_and(|map| exact_automatic_note_text(map, expected))
+        && map_story_xml(document, notes, Some(settings), Story::Endnote).is_some_and(|map| {
+            map.values()
+                .flatten()
+                .map(|note| &note.paragraph_breaks)
+                .eq(layout.iter())
+                && exact_automatic_note_text(map, expected)
+        })
 }
 
 pub(crate) fn verify_generated_automatic_footnote_xml(
@@ -957,11 +970,12 @@ fn map_story_xml(
         };
         let id = note_id(n)?;
         let body = bodies.remove(&id)?;
-        let text = note_body(&story_nodes, body, custom_label, story)?;
+        let (text, paragraph_breaks) = note_body(&story_nodes, body, custom_label, story)?;
         result.entry(paragraph.offset).or_default().push(Note {
             id,
             text,
             automatic_label,
+            paragraph_breaks,
             // The checked literal starts after the exact opening w:t.
             custom_label_slot: if let Some(label) = custom_label {
                 let tag_start = children.get(1)?.offset;

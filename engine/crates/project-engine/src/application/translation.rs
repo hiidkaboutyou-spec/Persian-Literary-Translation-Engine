@@ -2924,18 +2924,49 @@ fn try_export_native_word_endnotes(
         .count();
     let mut edition = book.clone();
     let verified = bind_recovered_word_endnotes(&mut edition, manuscript, true);
-    if count == 0
-        || verified.len() != count
-        || !document_engine::export::export_recovered_word_note_stories(
-            output,
-            &edition,
-            with_contents,
-            &document_engine::primary_heading_block_id(&chapter.id),
-            footnotes,
-        )
-        .map_err(|error| {
-            ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
-        })?
+    if count == 0 || verified.len() != count {
+        return Ok(false);
+    }
+    let rendered = edition
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            document_engine::BookBlock::Paragraph(p) if verified.contains(p.id.as_str()) => Some((
+                p.id.as_str(),
+                p.runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+            )),
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut layouts = BTreeMap::new();
+    for source in manuscript
+        .translation_units()
+        .filter(|p| p.source.docx_endnote)
+    {
+        let Some(target) = rendered.get(source.id.as_str()) else {
+            return Ok(false);
+        };
+        if source.original_text.contains("\n\n") || target.contains("\n\n") {
+            let Some(layout) = &source.source.docx_native_endnote_paragraph_breaks else {
+                // An older projection did not distinguish true paragraphs
+                // from adjacent soft breaks. Keep this note visible.
+                return Ok(false);
+            };
+            if note_break_signature(&source.original_text) != note_break_signature(target) {
+                return Ok(false);
+            }
+            layouts.insert(source.id.clone(), layout.clone());
+        }
+    }
+    if !document_engine::export::export_recovered_word_note_stories(
+        output,
+        &edition,
+        with_contents,
+        &document_engine::primary_heading_block_id(&chapter.id),
+        footnotes,
+        &layouts,
+    )
+    .map_err(|error| ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}")))?
     {
         return Ok(false);
     }
