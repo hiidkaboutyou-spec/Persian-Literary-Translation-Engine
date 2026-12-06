@@ -851,11 +851,22 @@ $("view-chapter-drafts").addEventListener("click", () => {
   }
 });
 
+// Browser/OS assistance is not needed for unpublished manuscript text.
+function disableManuscriptTextAssistance(input) {
+  input.setAttribute("translate", "no");
+  input.setAttribute("autocomplete", "off");
+  input.setAttribute("autocapitalize", "off");
+  input.setAttribute("autocorrect", "off");
+  input.setAttribute("spellcheck", "false");
+  input.setAttribute("writingsuggestions", "false");
+}
+
 function chapterDraftField(label, value) {
   const panel = textNode("div", "", "chapter-draft-item");
   const text = document.createElement("textarea");
   text.dir = "auto";
   text.readOnly = true;
+  disableManuscriptTextAssistance(text);
   text.value = value;
   text.setAttribute("aria-label", label);
   const select = textNode("button", "Select text");
@@ -1327,8 +1338,11 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
   chapter.paragraphs.forEach((paragraph) => {
     const block = document.createElement("div");
     block.className = paragraph.paragraph_id === focusParagraphId ? "paragraph pilot-focused" : "paragraph";
-    block.append(textNode("div", paragraph.source, "source-text"));
+    const source = textNode("div", paragraph.source, "source-text");
+    source.setAttribute("translate", "no");
+    block.append(source);
     const textarea = document.createElement("textarea");
+    disableManuscriptTextAssistance(textarea);
     textarea.className = "translation-text";
     textarea.dir = "rtl";
     textarea.value = paragraph.translated;

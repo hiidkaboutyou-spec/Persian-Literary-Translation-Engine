@@ -74,6 +74,11 @@ changes until you choose **Apply edits**. A replacement file cannot change
 what you reviewed, and any newly stale saved base stops the whole apply.
 Keep the HTML and the downloaded draft privately, since both contain
 manuscript text. Use a fresh chapter HTML file after applying a draft.
+The local editor asks browsers not to translate the manuscript or provide
+spelling, correction, autocomplete or writing suggestions in its text fields.
+These hints do not control installed extensions, operating-system keyboards
+or services you explicitly invoke. Use a trusted browser without remote
+writing aids for unpublished text.
 
 ### Canonical editing
 

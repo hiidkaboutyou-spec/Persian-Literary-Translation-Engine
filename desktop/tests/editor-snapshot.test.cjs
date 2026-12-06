@@ -922,3 +922,23 @@ test("applying choices refuses a new saved revision even when its visible text d
   assert.match(ui.status.textContent, /nothing was applied/);
   assert.equal(ui.refresh.disabled, false);
 });
+
+test("private manuscript fields opt out of browser text assistance without rewriting the draft", () => {
+  const {input, nodes, context} = harness(async () => {});
+  const fields = ["autocomplete", "autocapitalize", "autocorrect", "spellcheck", "writingsuggestions"];
+  const values = ["off", "off", "off", "false", "false"];
+  assert.equal(input.translate, "no");
+  assert.deepEqual(fields.map(name => input[name]), values);
+  assert.equal(input.value,"بازبینی");
+  assert.equal(nodes.get("paragraph-editor").children[0].children[0].translate, "no");
+  const readOnly = vm.runInContext('chapterDraftField("draft label", "پیش‌نویس").children[0].children[1]',context);
+  assert.equal(readOnly.readOnly,true);
+  assert.deepEqual(fields.map(name => readOnly[name]),values);
+  assert.equal(readOnly.value,"پیش‌نویس");
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  for (const id of ["editor-chapter-title","chapter-find-text"]) {
+    const field = html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))[0];
+    assert.match(field,/translate="no"/);
+    fields.forEach((name,index) => assert.ok(field.includes(`${name}="${values[index]}"`)));
+  }
+});
