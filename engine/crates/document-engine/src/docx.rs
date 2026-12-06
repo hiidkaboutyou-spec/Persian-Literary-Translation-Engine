@@ -8,6 +8,8 @@ use crate::parser::{base_source, file_stem_title, BlockKind, ParsedBlock, Parsed
 use crate::{load_document, Document, DocumentError};
 
 mod figures;
+pub(crate) mod local_note_graph;
+pub(crate) mod local_note_graph_profile;
 pub(crate) mod native_notes;
 
 pub(crate) const GENERATED_CONTENTS_TAG: &str = "PLTEBookContentsV1";
@@ -87,11 +89,14 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         .as_deref()
         .and_then(|value| extract_element(value, "cp:category"));
     let native_note_profile = is_native_note_profile(profile.as_deref());
+    // Separate profile avoids reinterpreting arbitrary incoming Word links.
+    // The local package marker alone is never authority for a graph.
+    let local_note_profile = local_note_graph_profile::package_has_profile(&mut archive).is_some();
     let mut xml = String::new();
     let mut entry = archive.by_name("word/document.xml").map_err(|error| {
         DocumentError::CorruptedFile(format!("DOCX is missing word/document.xml: {error}"))
     })?;
-    if native_note_profile {
+    if native_note_profile || local_note_profile {
         if entry.size() > native_notes::MAX_DOCUMENT as u64 {
             return Err(unsupported_native_notes());
         }
@@ -111,6 +116,13 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         None
     };
     let xml = without_generated_contents(&xml);
+    let mut linked_paragraphs = if local_note_profile {
+        local_note_graph::verified_paragraphs(&xml)
+            .filter(|p| !p.is_empty())
+            .ok_or_else(unsupported_local_notes)?
+    } else {
+        Default::default()
+    };
     let (native_footnote_count, native_endnote_count) = original_counts.unwrap_or_default();
     if native_endnote_count > 0 && native_notes::reference_counts(&xml) != original_counts {
         return Err(unsupported_native_endnotes());
@@ -173,7 +185,7 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
                 unsupported_native_notes()
             });
         }
-        let text = extract_docx_text_with_profile(
+        let mut text = extract_docx_text_with_profile(
             augmented.as_deref().unwrap_or(paragraph_xml),
             preserve_docx_soft_breaks,
         );
@@ -217,6 +229,17 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.docx_figure_caption = figures::is_caption_style(&style);
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
+        if let Some(graph) = linked_paragraphs.remove(&offset) {
+            if kind != BlockKind::Paragraph
+                || text != graph.visible
+                || notes.is_some()
+                || endnotes.is_some()
+            {
+                return Err(unsupported_local_notes());
+            }
+            text = graph.marked;
+            source.docx_local_note_anchors = graph.anchors;
+        }
         blocks.push(ParsedBlock { kind, text, source });
         if let Some(notes) = endnotes {
             if kind == BlockKind::SceneBreak || (verify_generated_cover && index < 2) {
@@ -242,6 +265,9 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
                 });
             }
         }
+    }
+    if !linked_paragraphs.is_empty() {
+        return Err(unsupported_local_notes());
     }
     if !native_notes.is_empty() {
         return Err(unsupported_native_notes());
@@ -309,6 +335,10 @@ fn read_docx_core(archive: &mut ZipArchive<File>) -> Option<String> {
     let mut entry = archive.by_name("docProps/core.xml").ok()?;
     let mut value = String::new();
     entry.read_to_string(&mut value).ok().map(|_| value)
+}
+
+fn unsupported_local_notes() -> DocumentError {
+    DocumentError::CorruptedFile("The generated Word file has note links that can no longer be verified. Keep the original and restore each complete local note link before importing again.".into())
 }
 
 fn is_native_note_profile(profile: Option<&str>) -> bool {

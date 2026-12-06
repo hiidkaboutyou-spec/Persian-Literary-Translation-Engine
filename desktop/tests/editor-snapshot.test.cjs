@@ -418,12 +418,15 @@ test("the selected split is a checked structural draft, not an implicit blank-li
     calls.push({name, args: JSON.parse(JSON.stringify(args))});
     return new Promise(resolve => { resolveSave = resolve; });
   });
-  const render = (format, split) => vm.runInContext(
+  const render = (format, split, protectedIds = []) => vm.runInContext(
     `state.snapshot = {project_id:"project-a",source:{format:${JSON.stringify(format)}}};
     renderChapter({generation:"split-generation",chapter_index:3,chapter_id:"chapter-a",source_fingerprint:"source-a",
     context_fingerprint:"context-a",translation_plan_fingerprint:"plan-a",title:"Test",
+    protected_word_note_paragraph_ids:${JSON.stringify(protectedIds)},
     paragraphs:[{paragraph_id:"stable-id",source:"One",translated:"اول\\n\\nدوم",publication_split:${split},revisions:[]}]},null,"/project/a");`,context);
   render("epub", false);
+  assert.equal(nodes.get("paragraph-editor").children[0].children.length, 4);
+  render("docx", false, ["stable-id"]);
   assert.equal(nodes.get("paragraph-editor").children[0].children.length, 4);
   render("md", false);
   let [, input, save, , label] = nodes.get("paragraph-editor").children[0].children;

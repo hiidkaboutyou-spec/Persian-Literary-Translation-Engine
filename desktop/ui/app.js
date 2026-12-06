@@ -1332,7 +1332,8 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
     restore.type = "button";
     restore.title = "Available when the paragraph has no unsaved changes";
     let layoutCheckbox = null;
-    if (["txt", "md", "markdown", "docx"].includes(state.snapshot?.source?.format)) {
+    const protectedWordNote = chapter.protected_word_note_paragraph_ids?.includes(paragraph.paragraph_id);
+    if (!protectedWordNote && ["txt", "md", "markdown", "docx"].includes(state.snapshot?.source?.format)) {
       layoutCheckbox = document.createElement("input");
       layoutCheckbox.type = "checkbox";
       layoutCheckbox.checked = Boolean(paragraph.publication_split);

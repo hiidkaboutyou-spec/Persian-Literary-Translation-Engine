@@ -4337,7 +4337,13 @@ fn cross_document_epub_note_protects_the_marker_and_keeps_its_notes_section() {
     let paragraphs = word_doc.translation_units().collect::<Vec<_>>();
     let prose_at = paragraphs
         .iter()
-        .position(|u| u.original_text.contains("کنارِ بندر1،"))
+        .position(|u| {
+            document_engine::project_docx_local_note_markers(
+                &u.original_text,
+                &u.source.docx_local_note_anchors,
+            )
+            .is_some_and(|(visible, _)| visible.contains("کنارِ بندر1،"))
+        })
         .unwrap();
     let note_at = paragraphs
         .iter()
@@ -4418,7 +4424,11 @@ fn mixed_epub_preserves_native_local_and_separate_in_flow_footnotes() {
                 .any(|p| p.original_text.contains("Under the wooden steps98")));
             assert!(paragraphs
                 .iter()
-                .any(|p| p.original_text.contains("Near the old pier1")));
+                .any(|p| document_engine::project_docx_local_note_markers(
+                    &p.original_text,
+                    &p.source.docx_local_note_anchors
+                )
+                .is_some_and(|(visible, _)| visible.contains("Near the old pier1"))));
         }
         let status = service.snapshot(&reopened).unwrap();
         assert_eq!(
@@ -4585,6 +4595,115 @@ fn ordered_cross_document_epub_endnote_protects_the_label_without_relocating_its
         .original_text
         .contains("این متن آزمایشیِ یادداشت پایان کتاب است.")
         && !u.source.docx_footnote));
+    for toc in [false, true] {
+        let input = if toc {
+            word_path.clone()
+        } else {
+            let item = service
+                .export_project_as(&reopened, "docx", &mut sink)
+                .unwrap();
+            reopened.layout.export_dir.join(item.relative_path)
+        };
+        let original = std::fs::read(&input).unwrap();
+        let second_root = dir
+            .path()
+            .join(if toc { "return-toc" } else { "return-plain" });
+        let second =
+            ApplicationService::create_project(&second_root, "Returned Word", None, &mut sink)
+                .unwrap();
+        service.import_book(&second, &input, &mut sink).unwrap();
+        run_analysis(&second);
+        start_echo_translation(&second, None);
+        let source = document_engine::ingest_file(&input).unwrap();
+        assert_eq!(
+            source
+                .translation_units()
+                .flat_map(|u| &u.source.docx_local_note_anchors)
+                .count(),
+            2
+        );
+        let find_unit = |sample: &str| {
+            (0..source.chapter_count())
+                .find_map(|index| {
+                    let found = service
+                        .get_translated_chapter(&second, index)
+                        .ok()?
+                        .paragraphs
+                        .into_iter()
+                        .find(|p| p.source.contains(sample))?;
+                    Some((index, found.paragraph_id, found.translated))
+                })
+                .unwrap()
+        };
+        let (from_index, from_id, from_saved) = find_unit("کنارِ بندر");
+        let (to_index, to_id, to_saved) = find_unit("این متن آزمایشیِ");
+        assert!(from_saved.contains("<m1>1</m1>"));
+        assert!(to_saved.contains("<m1>بازگشت</m1>"));
+        assert!(service
+            .get_editor_chapter_snapshot(&second, from_index)
+            .unwrap()
+            .protected_word_note_paragraph_ids
+            .contains(&from_id));
+        assert!(service
+            .get_editor_chapter_snapshot(&second, to_index)
+            .unwrap()
+            .protected_word_note_paragraph_ids
+            .contains(&to_id));
+        let history_path = second_root.join("history/history.json");
+        let history_before = std::fs::read(&history_path).unwrap();
+        for bad in [
+            "کنارِ بندر <m1>2</m1>، هوا آرام شد.",
+            "کنارِ بندر 1، هوا آرام شد.",
+        ] {
+            let error = service
+                .apply_manual_translation_edit(&second, from_index, &from_id, bad, None, &mut sink)
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                project_engine::application::ApplicationError::WordNoteStructureConflict
+            ));
+            assert_eq!(error.code(), "edit_structure_conflict");
+            assert!(error.to_string().contains("protected Word note"));
+            assert_eq!(std::fs::read(&history_path).unwrap(), history_before);
+        }
+        let cite_edit = "در مقدمه 1 آمده بود. کنارِ بندر <m1>1</m1> را دیدم و دوباره 1 آمد.";
+        let note_edit = "این متنِ تازه و دقیقِ یادداشت پایان کتاب است. <m1>بازگشت به بخش اول</m1>";
+        service
+            .apply_manual_translation_edit(
+                &second, from_index, &from_id, cite_edit, None, &mut sink,
+            )
+            .unwrap();
+        service
+            .apply_manual_translation_edit(&second, to_index, &to_id, note_edit, None, &mut sink)
+            .unwrap();
+        let second = ApplicationService::open_project(&second_root).unwrap();
+        let preview = service.render_book_preview_html(&second).unwrap();
+        assert_eq!(preview.matches(r#"role="doc-noteref""#).count(), 1);
+        assert_eq!(preview.matches(r#"role="doc-backlink""#).count(), 1);
+        assert!(preview.contains("این متنِ تازه و دقیقِ یادداشت پایان کتاب است."));
+        assert!(!preview.contains("&lt;m1&gt;"));
+        let regenerated = if toc {
+            service.export_project_with_word_contents(&second, &mut sink)
+        } else {
+            service.export_project_as(&second, "docx", &mut sink)
+        }
+        .unwrap();
+        let final_book =
+            document_engine::ingest_file(second.layout.export_dir.join(regenerated.relative_path))
+                .unwrap();
+        assert!(final_book
+            .translation_units()
+            .any(|u| u.original_text == cite_edit
+                && u.source.docx_local_note_anchors[0]
+                    .citation_label
+                    .as_deref()
+                    == Some("1")));
+        assert!(final_book
+            .translation_units()
+            .any(|u| u.original_text == note_edit
+                && u.source.docx_local_note_anchors[0].citation_label.is_none()));
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+    }
     assert_eq!(std::fs::read(source).unwrap(), fixture);
 }
 

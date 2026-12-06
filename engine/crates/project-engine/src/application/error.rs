@@ -58,6 +58,8 @@ pub enum ApplicationError {
     EditBasisConflict(&'static str),
     #[error("This edit changes EPUB markers or a source note label. Keep the markers and note numbers, and edit the surrounding prose.")]
     EditStructureConflict,
+    #[error("This edit changes a protected Word note link or number, or splits its paragraph. Keep both markers and the original note number, and edit the surrounding prose.")]
+    WordNoteStructureConflict,
     #[error("Publication metadata changed since you loaded it. Keep your draft and reload before saving.")]
     PublicationMetadataConflict,
     #[error("{0}")]
@@ -103,7 +105,9 @@ impl ApplicationError {
             Self::ProviderNotConfigured(_) => "provider_not_configured",
             Self::ProviderAuthenticationFailed(_) => "provider_authentication_failed",
             Self::EditConflict | Self::EditBasisConflict(_) => "edit_conflict",
-            Self::EditStructureConflict => "edit_structure_conflict",
+            Self::EditStructureConflict | Self::WordNoteStructureConflict => {
+                "edit_structure_conflict"
+            }
             Self::PublicationMetadataConflict => "publication_metadata_conflict",
             Self::PublicationMetadataUnavailable(_) => "publication_metadata_unavailable",
             Self::ReviewConflict(_) => "review_conflict",
@@ -138,6 +142,7 @@ impl ApplicationError {
             Self::EditConflict
             | Self::EditBasisConflict(_)
             | Self::EditStructureConflict
+            | Self::WordNoteStructureConflict
             | Self::PilotReviewUnavailable(_) => RecoveryHint::None,
             Self::NoCheckpoint | Self::ResumeIncompatible(_) => RecoveryHint::ResumeExistingRun,
             Self::ProjectLocked => RecoveryHint::UnlockProject,

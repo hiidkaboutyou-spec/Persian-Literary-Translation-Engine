@@ -198,6 +198,17 @@ parts to the exported document. Paper proofs retain plain in-flow content. EPUB
 keeps the source links, numbering and list.
 Ambiguous numbering or structure does not receive preview links.
 
+Re-import a newly generated Word copy with a complete verified pair to keep
+those links in local reading preview and future editable Word copies.
+Import checks the exact main-story bookmarks and relative links separately
+from the engine package marker. Edit the surrounding text or the wording of
+the return link, but keep the existing markers and citation number. A
+protected paragraph cannot be split. If the exact marked pair becomes
+ambiguous, the existing project is left untouched; restore the intact local
+links in a separate copy before importing again. This bounded profile does
+not adopt arbitrary unmarked Word links, move note bodies, add native endnotes,
+or change how mixed native Word note stories are read.
+
 An EPUB can repeat its browser-tab title as the first visible heading.
 When both are verified as the same simple source title and the separately
 stored head-title entry is unmodified or identical to the provider's body
