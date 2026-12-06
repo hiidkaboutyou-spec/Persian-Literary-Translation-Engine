@@ -7,6 +7,8 @@ const draft = byId("draft");
 const save = byId("download");
 const discard = byId("discard");
 const status = byId("status");
+const restore = byId("restore-file");
+const restoreStatus = byId("restore-status");
 const find = byId("find-text");
 const findNext = byId("find-next");
 const findPrevious = byId("find-previous");
@@ -16,6 +18,12 @@ const normalizeNewlines = (text) => text.replace(/\r\n?/g, "\n");
 const currentIndex = () => Number(picker.value);
 const current = () => snapshot.paragraphs[currentIndex()];
 const limit = 256 * 1024;
+const packetLimit = 2 * 1024 * 1024;
+const maxEdits = 64;
+const indexById = new Map(snapshot.paragraphs.map((entry, index) => [entry.paragraph_id, index]));
+const invalidText = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
+const validText = (text, bytes) =>
+  bytes <= limit && /[^\p{White_Space}]/u.test(text) && !invalidText.test(text);
 const encoder = new TextEncoder();
 const format = new Intl.NumberFormat("fa");
 byId("book").textContent = snapshot.project_name;
@@ -45,11 +53,11 @@ function updateLabel(index) {
   choices[index].textContent = `بند ${format.format(index + 1)}${marked ? " (ویرایش‌شده)" : ""}`;
 }
 
-function bundle() {
-  const edits = snapshot.paragraphs.filter(entry => drafts.has(entry.paragraph_id)).map(entry => ({
+function bundle(pending = drafts) {
+  const edits = snapshot.paragraphs.filter(entry => pending.has(entry.paragraph_id)).map(entry => ({
     paragraph_id: entry.paragraph_id,
     basis: entry.basis,
-    new_text: drafts.get(entry.paragraph_id).text,
+    new_text: pending.get(entry.paragraph_id).text,
   }));
   return {
     version: 2,
@@ -57,6 +65,68 @@ function bundle() {
     chapter_index: snapshot.chapter_index,
     edits,
   };
+}
+
+// Only accept packets produced by this editor. Requiring the canonical JSON
+// encoding also rejects duplicate keys, alternate escapes and hidden BOMs.
+function hasKeys(record, keys) {
+  return record !== null && typeof record === "object" && !Array.isArray(record) &&
+    Object.keys(record).join(" ") === keys;
+}
+
+function restorePacket(raw) {
+  const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
+  const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شدهٔ بندها هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
+  const conflict = "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.";
+  const overLimit = "پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.";
+  let packet;
+  try {
+    packet = JSON.parse(raw);
+  } catch {
+    return malformed;
+  }
+  if (!hasKeys(packet, "version project_id chapter_index edits") || packet.version !== 2 ||
+      !Array.isArray(packet.edits) || !packet.edits.length || packet.edits.length > maxEdits ||
+      JSON.stringify(packet) !== raw) {
+    return malformed;
+  }
+  if (packet.project_id !== snapshot.project_id || packet.chapter_index !== snapshot.chapter_index) {
+    return outdated;
+  }
+  const combined = new Map(drafts);
+  const added = [];
+  let previousIndex = -1;
+  for (const edit of packet.edits) {
+    if (!hasKeys(edit, "paragraph_id basis new_text") || typeof edit.new_text !== "string" ||
+        typeof edit.paragraph_id !== "string" || typeof edit.basis !== "string" ||
+        edit.new_text.includes("\r")) return malformed;
+    const index = indexById.get(edit.paragraph_id);
+    if (index === undefined || edit.basis !== snapshot.paragraphs[index].basis) return outdated;
+    // Downloaded packets have source order, no duplicates, and contain changes only.
+    const bytes = encoder.encode(edit.new_text).length;
+    if (index <= previousIndex || !validText(edit.new_text, bytes) ||
+        edit.new_text === normalizeNewlines(snapshot.paragraphs[index].translated)) return malformed;
+    previousIndex = index;
+    const existing = drafts.get(edit.paragraph_id);
+    if (existing && existing.text !== edit.new_text) return conflict;
+    if (!existing) {
+      combined.set(edit.paragraph_id, {text:edit.new_text, bytes});
+      added.push(index);
+    }
+  }
+  if (combined.size > maxEdits || encoder.encode(JSON.stringify(bundle(combined))).length > packetLimit) {
+    return overLimit;
+  }
+  for (const index of added) {
+    const id = snapshot.paragraphs[index].paragraph_id;
+    drafts.set(id, combined.get(id));
+    updateLabel(index);
+  }
+  if (filter.checked && added.length) redrawPicker(currentIndex());
+  show();
+  return added.length
+    ? `${format.format(added.length)} بند به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`
+    : "همهٔ بندهای فایل از قبل در پیش‌نویس باز بودند.";
 }
 
 // Search compares the exact Unicode text in the current view, including
@@ -97,12 +167,12 @@ function refreshControls() {
   filter.disabled = !drafts.size;
   discard.disabled = !drafts.has(current().paragraph_id);
   const pending = Array.from(drafts.values());
-  const invalid = pending.some(x => !x.text.trim() || x.bytes > limit);
-  const tooLarge = drafts.size > 64 ||
-    pending.reduce((total,x) => total + x.bytes, 0) > 2 * 1024 * 1024;
+  const invalid = pending.some(x => !validText(x.text, x.bytes));
+  const tooLarge = drafts.size > maxEdits ||
+    pending.reduce((total,x) => total + x.bytes, 0) > packetLimit;
   save.disabled = !drafts.size || invalid || tooLarge;
   status.textContent = invalid
-    ? "یکی از بندهای ویرایش‌شده خالی یا از حد مجاز ۲۵۶ کیبی‌بایت طولانی‌تر است."
+    ? "یکی از بندهای ویرایش‌شده خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است."
     : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
     : drafts.size ? `${format.format(drafts.size)} بند هنوز در پروژه ذخیره نشده.` : "";
 }
@@ -110,7 +180,8 @@ function refreshControls() {
 function show() {
   const paragraph = current();
   byId("source").textContent = paragraph.source;
-  draft.value = drafts.get(paragraph.paragraph_id)?.text ?? paragraph.translated;
+  const value = normalizeNewlines(drafts.get(paragraph.paragraph_id)?.text ?? paragraph.translated);
+  if (draft.value !== value) draft.value = value;
   refreshControls();
 }
 
@@ -118,6 +189,7 @@ if (snapshot.paragraphs.length) {
   picker.disabled = false;
   draft.disabled = false;
   find.disabled = false;
+  restore.disabled = false;
   redrawPicker(0);
   show();
 } else {
@@ -167,7 +239,7 @@ discard.addEventListener("click", () => {
 
 save.addEventListener("click", () => {
   const packet = JSON.stringify(bundle());
-  if (encoder.encode(packet).length > 2 * 1024 * 1024) {
+  if (encoder.encode(packet).length > packetLimit) {
     status.textContent = "فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.";
     return;
   }
@@ -182,6 +254,27 @@ save.addEventListener("click", () => {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   status.textContent = "فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.";
+});
+
+restore.addEventListener("change", async () => {
+  const file = restore.files[0];
+  restore.value = "";
+  if (!file || restore.disabled) return;
+  if (file.size === 0 || file.size > packetLimit) {
+    restoreStatus.textContent = "فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.";
+    return;
+  }
+  restore.disabled = true;
+  try {
+    const content = await file.arrayBuffer();
+    if (content.byteLength !== file.size) throw new Error("file changed while reading");
+    const raw = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(content);
+    restoreStatus.textContent = restorePacket(raw);
+  } catch {
+    restoreStatus.textContent = "خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.";
+  } finally {
+    restore.disabled = false;
+  }
 });
 
 window.addEventListener("beforeunload", (event) => {

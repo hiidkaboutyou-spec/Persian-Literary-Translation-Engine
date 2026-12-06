@@ -43,6 +43,12 @@
 <button type="button" id="discard" disabled>حذف تغییرِ این بند</button>
 </div>
 <p id="status" role="status"></p>
+<section class="restore-drafts" aria-label="باز کردن پیش‌نویس">
+<label for="restore-file">باز کردن فایل پیش‌نویس این فصل</label>
+<p id="restore-help">فایلی را که قبلاً از همین ویرایشگر دانلود کردی انتخاب کن. بندها فقط به‌صورت پیش‌نویس باز می‌شوند؛ چیزی در پروژه ذخیره نمی‌شود.</p>
+<input type="file" id="restore-file" accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>
+<p id="restore-status" role="status"></p>
+</section>
 </main>
 <script id="snapshot" type="application/json">__SNAPSHOT__</script>
 <script>__SCRIPT__</script>
