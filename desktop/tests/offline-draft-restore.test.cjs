@@ -10,12 +10,13 @@ const asset = path.resolve(__dirname,
   "../../engine/crates/project-engine/src/application/offline_editor_html/editor.js");
 const editor = fs.readFileSync(asset, "utf8");
 
-function stage(count = 4, models = {}) {
+function stage(count = 4, models = {}, heading = null) {
   const snapshot = {
     project_id: "synthetic-project",
     chapter_index: 0,
     project_name: "کتاب",
     title: "فصل",
+    ...(heading ? {title_edit_basis:heading} : {}),
     paragraphs: Array.from({length:count}, (_, index) => ({
       paragraph_id: `paragraph-${index}`, basis:`${index}`.padStart(64,"0"),
       source:`English ${index}`, translated:`اصل ${index}`, ...models[index],
@@ -219,4 +220,77 @@ test("join is layout-only and text-only drafts still use version 2 from a saved 
   split.events.change();
   assert.equal(s.captured().version,3);
   assert.deepEqual(s.pending(),[{...s.edits([[0,text]])[0],publication_split:false}]);
+});
+
+test("exports and restores an exact title plus layout and paragraph edits in one v4 packet", async () => {
+  const basis = "b".repeat(64);
+  const a = stage(4,{0:{can_change_publication_split:true}},basis);
+  const title = a.byId("title-draft");
+  assert.equal(title.disabled,false);
+  title.value = "سرآغاز؛ نامِ می‌رود";
+  title.events.input();
+  assert.equal(a.captured().version,4);
+  assert.deepEqual(a.captured().title,{basis,new_title:title.value});
+  assert.deepEqual(a.pending(),[]);
+  assert.equal(a.byId("download").disabled,false);
+  a.edit(0,"خط اول.\n\nخط دوم.");
+  const split = a.byId("split-output");
+  split.checked = true;
+  split.events.change();
+  a.edit(2,"پیش‌نویس متن");
+  assert.equal(a.captured().version,4);
+  assert.equal(a.pending()[0].publication_split,true);
+  const b = stage(4,{0:{can_change_publication_split:true}},basis);
+  b.edit(3,"پیش‌نویس مستقل");
+  assert.match(await b.load(JSON.stringify(a.captured())),/عنوان و .* پیش‌نویس باز شد/);
+  assert.equal(b.byId("title-draft").value,title.value);
+  assert.equal(b.pending().length,3);
+  assert.equal(b.captured().title.new_title,title.value);
+  const stale = stage(4,{0:{can_change_publication_split:true}},"c".repeat(64));
+  assert.match(await stale.load(JSON.stringify(a.captured())),/هم‌خوان نیست/);
+  assert.equal(stale.byId("title-draft").value,"فصل");
+  assert.deepEqual(stale.pending(),[]);
+});
+
+test("title-only works without any prose and protects the unsaved title on close", async () => {
+  const basis = "d".repeat(64);
+  const a = stage(0,{},basis);
+  const title = a.byId("title-draft");
+  title.value = "نوبتِ تازه";
+  title.events.input();
+  assert.equal(a.byId("download").disabled,false);
+  let blocked = false;
+  a.eventHandlers.beforeunload({preventDefault() { blocked = true; }});
+  assert.equal(blocked,true);
+  const b = stage(0,{},basis);
+  assert.match(await b.load(JSON.stringify(a.captured())),/عنوان فصل به‌صورت پیش‌نویس/);
+  assert.equal(b.byId("title-draft").value,title.value);
+  title.value = "\u0007";
+  title.events.input();
+  assert.equal(a.byId("download").disabled,true);
+  title.value = "فصل";
+  title.events.input();
+  assert.equal(a.captured().version,2);
+  assert.equal(a.byId("download").disabled,true);
+});
+
+test("a single title or paragraph clash blocks mixed restoration with no partial application", async () => {
+  const basis = "e".repeat(64);
+  const incoming = stage(3,{},basis);
+  const input = incoming.byId("title-draft");
+  input.value = "عنوان دیگر";
+  input.events.input();
+  incoming.edit(0,"یک متن");
+  const branch = stage(3,{},basis);
+  const own = branch.byId("title-draft");
+  own.value = "عنوان باز";
+  own.events.input();
+  assert.match(await branch.load(JSON.stringify(incoming.captured())),/فرق دارد/);
+  assert.deepEqual(branch.pending(),[]);
+  assert.equal(own.value,"عنوان باز");
+  const clash = stage(3,{},basis);
+  clash.edit(0,"متن من");
+  assert.match(await clash.load(JSON.stringify(incoming.captured())),/فرق دارد/);
+  assert.equal(clash.byId("title-draft").value,"فصل");
+  assert.deepEqual(clash.pending(),clash.edits([[0,"متن من"]]));
 });

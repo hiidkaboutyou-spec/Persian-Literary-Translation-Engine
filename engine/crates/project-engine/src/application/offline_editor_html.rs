@@ -1,5 +1,7 @@
 //! A private standalone chapter editor shared by native and CLI entry points.
-use super::book_editor::{BookEditDraft, OfflineLayoutEditBundle};
+use super::book_editor::{
+    BookEditDraft, OfflineLayoutEditBundle, OfflineTitleEdit, OfflineTitleEditBundle,
+};
 use super::{ApplicationError, BookEditorChapter, OfflineBookEdit, OfflineBookEditBundle};
 use std::fs::File;
 use std::io::Read;
@@ -9,8 +11,8 @@ const TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
 const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-S1SkL1a+lnFPSZlqRa7jsAs0S/JPhL6wsbV3wwrD7RA=";
-const STYLE_SHA: &str = "sha256-3r05JphSkwzbmOcWPh2osG7qjxLd5jRpRrzG4sOLc48=";
+const SCRIPT_SHA: &str = "sha256-fIKtlesZ9vporP32I3d5F1LcXy0fN6VrPO/XDwACXq8=";
+const STYLE_SHA: &str = "sha256-FqTz3DFtaYkK6aVrBjZv2aSzqBsUgPz+Tj/QnuQeeYk=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -42,6 +44,7 @@ pub(super) enum EditPacket {
     Paragraph(OfflineBookEdit),
     Chapter(OfflineBookEditBundle),
     Layout(OfflineLayoutEditBundle),
+    Title(OfflineTitleEditBundle),
 }
 
 impl EditPacket {
@@ -50,6 +53,14 @@ impl EditPacket {
             Self::Paragraph(edit) => (&edit.project_id, edit.chapter_index),
             Self::Chapter(bundle) => (&bundle.project_id, bundle.chapter_index),
             Self::Layout(bundle) => (&bundle.project_id, bundle.chapter_index),
+            Self::Title(bundle) => (&bundle.project_id, bundle.chapter_index),
+        }
+    }
+
+    pub(super) fn title(&self) -> Option<&OfflineTitleEdit> {
+        match self {
+            Self::Title(bundle) => Some(&bundle.title),
+            _ => None,
         }
     }
 
@@ -66,6 +77,7 @@ impl EditPacket {
             }
             Self::Chapter(bundle) => bundle.validated_edits(),
             Self::Layout(bundle) => bundle.validated_edits(),
+            Self::Title(bundle) => bundle.validated_edits(),
         }
     }
 }
@@ -88,6 +100,10 @@ impl PreparedOfflineEditorImport {
         self.paragraphs
     }
 
+    pub fn changes_title(&self) -> bool {
+        self.packet.title().is_some()
+    }
+
     pub fn layout_changes(&self) -> usize {
         self.layout_changes
     }
@@ -97,6 +113,8 @@ impl PreparedOfflineEditorImport {
 pub struct OfflineEditorImport {
     pub chapter_index: usize,
     pub saved_paragraphs: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saved_title: bool,
     pub plain_text_refreshed: bool,
 }
 

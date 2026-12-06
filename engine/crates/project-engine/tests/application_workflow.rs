@@ -5603,3 +5603,170 @@ fn offline_file_review_keeps_the_exact_selected_bytes_and_rechecks_after_user_wa
     );
     assert_eq!(service.history(&project).unwrap().len(), before);
 }
+
+#[test]
+fn offline_v4_title_and_paragraphs_use_one_checked_revision_without_touching_source() {
+    use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edition.md");
+    let source_text =
+        "# Fictional chapter\n\nThe fictional garden opened.\n\nThe imagined birds sang.\n";
+    std::fs::write(&path, source_text).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project = ApplicationService::create_project(&root, "Local", None, &mut sink).unwrap();
+    service.import_book(&project, &path, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let before = service.get_translated_chapter(&project, 0).unwrap();
+    let snap = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(snap.title_edit_basis.is_some() && snap.paragraphs.len() == 2);
+    let initial_record = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let before_export = project.layout.export_dir.join(initial_record.relative_path);
+    let before_bytes = std::fs::read(&before_export).unwrap();
+    let packet = dir.path().join("mixed-edits.json");
+    let apply = |value: &Value, sink: &mut project_engine::application::VecEventSink| {
+        std::fs::write(&packet, serde_json::to_vec(&value).unwrap()).unwrap();
+        service.apply_offline_book_edit_file(&project, &packet, sink)
+    };
+    let title = "باغِ خیالی";
+    let title_only = json!({"version":4,"project_id":snap.project_id,"chapter_index":0,
+        "title":{"basis":snap.title_edit_basis,"new_title":title},"edits":[]});
+    let mirror_path = std::fs::read_dir(&project.layout.chapters_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "txt"))
+        .unwrap();
+    let mirror_before = std::fs::read(&mirror_path).unwrap();
+    let history_before = service.history(&project).unwrap().len();
+    let review = {
+        std::fs::write(&packet, serde_json::to_vec(&title_only).unwrap()).unwrap();
+        service
+            .prepare_offline_book_edit_file(&project, &packet)
+            .unwrap()
+    };
+    assert!(review.changes_title());
+    assert_eq!(review.paragraphs(), 0);
+    assert_eq!(review.layout_changes(), 0);
+    assert_eq!(service.history(&project).unwrap().len(), history_before);
+    let result = service
+        .apply_prepared_offline_book_edit(&project, review, &mut sink)
+        .unwrap();
+    assert!(result.saved_title && result.plain_text_refreshed);
+    assert_eq!(result.saved_paragraphs, 0);
+    assert_eq!(std::fs::read(&mirror_path).unwrap(), mirror_before);
+    let after_title = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(after_title.translated_title.as_deref(), Some(title));
+    assert_eq!(after_title.paragraphs, before.paragraphs);
+    let after_snap = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert_eq!(after_snap.paragraphs[0].basis, snap.paragraphs[0].basis);
+    assert_ne!(after_snap.title_edit_basis, snap.title_edit_basis);
+
+    let both = json!({"version":4,"project_id":snap.project_id,"chapter_index":0,
+        "title":{"basis":after_snap.title_edit_basis,"new_title":"فصلِ بعد"},
+        "edits":[{"basis":after_snap.paragraphs[0].basis,"paragraph_id":after_snap.paragraphs[0].paragraph_id,
+            "new_text":"شیرین می‌رود.\n\nاو می‌ماند.","publication_split":true}]});
+    let n = service.history(&project).unwrap().len();
+    let mut invalid = both.clone();
+    invalid["edits"][0]["new_text"] = json!("بدون سطر خالی");
+    assert!(apply(&invalid, &mut sink).is_err());
+    assert_eq!(
+        service.get_translated_chapter(&project, 0).unwrap(),
+        after_title
+    );
+    assert_eq!(service.history(&project).unwrap().len(), n);
+    let success = apply(&both, &mut sink).unwrap();
+    assert!(success.saved_title && success.plain_text_refreshed);
+    assert_eq!(success.saved_paragraphs, 1);
+    assert_eq!(service.history(&project).unwrap().len(), n + 2);
+    let preview = service.render_book_preview_html(&project).unwrap();
+    assert!(
+        preview.contains("فصلِ بعد")
+            && preview.contains("شیرین می‌رود.")
+            && preview.contains("او می‌ماند.")
+    );
+    let target = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    let native =
+        document_engine::ingest_file(project.layout.export_dir.join(target.relative_path)).unwrap();
+    assert_eq!(native.chapters[0].title, "فصلِ بعد");
+    assert_eq!(std::fs::read(path).unwrap(), source_text.as_bytes());
+    assert_eq!(std::fs::read(before_export).unwrap(), before_bytes);
+
+    let fresh = service.offline_book_editor_chapter(&project, 0).unwrap();
+    let pending = json!({"version":4,"project_id":snap.project_id,"chapter_index":0,
+        "title":{"basis":fresh.title_edit_basis,"new_title":"پیش‌نویس قدیمی"},"edits":[]});
+    for changed in ["فصل موقت", "فصلِ بعد"] {
+        let current = service.offline_book_editor_chapter(&project, 0).unwrap();
+        let edit = json!({"version":4,"project_id":snap.project_id,"chapter_index":0,
+            "title":{"basis":current.title_edit_basis,"new_title":changed},"edits":[]});
+        apply(&edit, &mut sink).unwrap();
+    }
+    let count = service.history(&project).unwrap().len();
+    assert!(matches!(
+        apply(&pending, &mut sink),
+        Err(project_engine::application::ApplicationError::EditConflict)
+    ));
+    assert_eq!(service.history(&project).unwrap().len(), count);
+}
+
+#[test]
+fn offline_v4_epub_titles_preserve_existing_heading_marker_roles() {
+    const SOURCE: &[u8] = include_bytes!("fixtures/cycle14-chapter-title-edit.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.epub");
+    std::fs::write(&source, SOURCE).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project =
+        ApplicationService::create_project(dir.path().join("project"), "Local", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let snap = service.offline_book_editor_chapter(&project, 0).unwrap();
+    assert!(snap.title_edit_basis.is_some());
+    let n = service.history(&project).unwrap().len();
+    let path = dir.path().join("epub-title.json");
+    let mut packet = serde_json::json!({"version":4,"project_id":snap.project_id,"chapter_index":0,
+        "title":{"basis":snap.title_edit_basis,"new_title":"نشانه‌های لازم حذف شدند."},"edits":[]});
+    std::fs::write(&path, serde_json::to_vec(&packet).unwrap()).unwrap();
+    assert!(matches!(
+        service.prepare_offline_book_edit_file(&project, &path),
+        Err(project_engine::application::ApplicationError::EditStructureConflict)
+    ));
+    assert!(service
+        .apply_offline_book_edit_file(&project, &path, &mut sink)
+        .is_err());
+    assert_eq!(service.history(&project).unwrap().len(), n);
+    let new_title = "H<m4>۲</m4>O، <m2>شبِ آرام</m2> و <m1>باغ</m1> الف<m3>۳</m3>";
+    packet["title"]["new_title"] = serde_json::json!(new_title);
+    std::fs::write(&path, serde_json::to_vec(&packet).unwrap()).unwrap();
+    let review = service
+        .prepare_offline_book_edit_file(&project, &path)
+        .unwrap();
+    assert!(
+        service
+            .apply_prepared_offline_book_edit(&project, review, &mut sink)
+            .unwrap()
+            .saved_title
+    );
+    let preview = service.render_book_preview_html(&project).unwrap();
+    assert!(
+        preview.contains("H<sub>۲</sub>O، <em>شبِ آرام</em> و <strong>باغ</strong> الف<sup>۳</sup>")
+    );
+    assert!(!preview.contains("<m1>"));
+    let edition = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let rebuilt =
+        document_engine::ingest_file(project.layout.export_dir.join(edition.relative_path))
+            .unwrap();
+    assert_eq!(rebuilt.chapters[0].source.epub_sup_marker_ids.len(), 1);
+    assert_eq!(rebuilt.chapters[0].source.epub_sub_marker_ids.len(), 1);
+    assert_eq!(std::fs::read(source).unwrap(), SOURCE);
+}

@@ -61,6 +61,14 @@ snapshot before carrying the selections and unrelated drafts to it. If
 anything changed meanwhile, the original editor is untouched. Applying
 choices never writes a revision; only the next explicit checked save does.
 
+The standalone chapter editor can also draft the published chapter title
+when its source heading can be edited safely. The title alone, or the title
+and edited paragraphs, travel in a version 4 packet and save together after
+the usual checked apply. Older text and split packets still work. A title
+that changed and then changed back is still stale. For source EPUB, keep
+the original heading markers and anchors. The browser does not save a
+title while you type.
+
 In the standalone browser chapter editor, **Open this chapter’s draft
 file** restores a packet previously downloaded from that editor. Select it
 locally in a page for the same project and chapter. If any addressed saved

@@ -1884,11 +1884,11 @@ pub(super) fn apply_chapter_title(
     Ok(artifact.title_revisions.len())
 }
 
-fn prepare_chapter_title(
+pub(super) fn validate_chapter_title(
     chapter: &ManuscriptChapter,
-    artifact: &mut TranslatedChapter,
+    artifact: &TranslatedChapter,
     input: &super::service::CheckedChapterTitle,
-) -> Result<String, ApplicationError> {
+) -> Result<(), ApplicationError> {
     if chapter.index != input.chapter_index
         || chapter.id != input.chapter_id
         || artifact.chapter_index != input.chapter_index
@@ -1926,6 +1926,19 @@ fn prepare_chapter_title(
     {
         return Err(ApplicationError::EditStructureConflict);
     }
+    Ok(())
+}
+
+fn prepare_chapter_title(
+    chapter: &ManuscriptChapter,
+    artifact: &mut TranslatedChapter,
+    input: &super::service::CheckedChapterTitle,
+) -> Result<String, ApplicationError> {
+    validate_chapter_title(chapter, artifact, input)?;
+    let previous = artifact
+        .translated_title
+        .as_deref()
+        .unwrap_or(&artifact.title);
     let revision_id = content_fingerprint(
         format!(
             "chapter-title\0{}\0{}\0{}\0{}",
@@ -1953,8 +1966,7 @@ pub(super) struct ManualTranslationDraft<'a> {
     pub publication_split: Option<bool>,
 }
 
-/// Simulate the edits in memory; no chapter write or history event is emitted
-/// unless every paragraph passes the existing stale-text and structure checks.
+/// Validate paragraph drafts together and write the canonical chapter once.
 pub(super) fn apply_manual_translation_edits_with_expected(
     layout: &ProjectLayout,
     chapter_index: usize,
@@ -1974,7 +1986,7 @@ pub(super) fn apply_manual_chapter_edits(
     drafts: &[ManualTranslationDraft<'_>],
     sink: &mut dyn ProjectEventSink,
 ) -> Result<(Option<usize>, super::book_editor::OfflineBookEditCommit), ApplicationError> {
-    if drafts.is_empty() {
+    if drafts.is_empty() && title.is_none() {
         return Err(ApplicationError::Internal(
             "no manual edits requested".into(),
         ));
@@ -2012,10 +2024,12 @@ pub(super) fn apply_manual_chapter_edits(
     artifact.quality_stale = true;
     write_chapter_artifact(layout, &artifact, &stem)?;
     let txt_path = layout.chapters_dir.join(format!("{stem}.txt"));
-    let mirror_result = super::project::atomic_write_bytes(
-        &txt_path,
-        join_translated(&artifact.paragraphs).as_bytes(),
-    );
+    let plain_text_refreshed = drafts.is_empty()
+        || super::project::atomic_write_bytes(
+            &txt_path,
+            join_translated(&artifact.paragraphs).as_bytes(),
+        )
+        .is_ok();
     let title_count = title_revision.map(|revision_id| {
         emit_and_history(
             layout,
@@ -2047,7 +2061,7 @@ pub(super) fn apply_manual_chapter_edits(
         title_count,
         super::book_editor::OfflineBookEditCommit {
             revisions,
-            plain_text_refreshed: mirror_result.is_ok(),
+            plain_text_refreshed,
         },
     ))
 }

@@ -290,3 +290,12 @@ test("outer page numbers are only offered and sent for physical Book layout", as
   await element("save-book-preview").events.click();
   assert.deepEqual(calls[1][1].printAppearance, { margins: "binding" });
 });
+
+test("a title-only offline receipt says what was saved without claiming any prose revision", async () => {
+  const { element } = harness(async () => ({
+    chapter_index:0, saved_title:true, saved_paragraphs:0, plain_text_refreshed:true,
+  }));
+  await element("apply-editor-packet").events.click();
+  assert.match(element("notice").textContent, /Title saved in chapter 1/);
+  assert.doesNotMatch(element("notice").textContent, /0 paragraphs/);
+});

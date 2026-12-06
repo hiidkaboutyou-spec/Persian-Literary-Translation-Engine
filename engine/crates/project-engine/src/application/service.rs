@@ -1047,6 +1047,9 @@ impl ApplicationService {
         let (source, chapter) =
             book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
         Self::verified_book_drafts(&manifest, &source.chapters[chapter_index], &chapter, &edits)?;
+        if let Some(title) = packet.title() {
+            Self::verified_book_title(&manifest, &source.chapters[chapter_index], &chapter, title)?;
+        }
         let paragraphs = edits.len();
         let layout_changes = edits
             .iter()
@@ -1077,10 +1080,18 @@ impl ApplicationService {
     ) -> Result<super::OfflineEditorImport, ApplicationError> {
         let edits = packet.validated_edits()?;
         let (project_id, chapter_index) = packet.target();
-        let saved = Self::apply_book_drafts(project, project_id, chapter_index, &edits, sink)?;
+        let (title, saved) = Self::apply_book_drafts(
+            project,
+            project_id,
+            chapter_index,
+            &edits,
+            packet.title(),
+            sink,
+        )?;
         Ok(super::OfflineEditorImport {
             chapter_index,
             saved_paragraphs: saved.revisions.len(),
+            saved_title: title.is_some(),
             plain_text_refreshed: saved.plain_text_refreshed,
         })
     }
@@ -1133,8 +1144,10 @@ impl ApplicationService {
             &bundle.project_id,
             bundle.chapter_index,
             &edits,
+            None,
             sink,
         )
+        .map(|(_, saved)| saved)
     }
 
     fn apply_book_drafts(
@@ -1142,8 +1155,9 @@ impl ApplicationService {
         project_id: &str,
         chapter_index: usize,
         edits: &[BookEditDraft<'_>],
+        title: Option<&book_editor::OfflineTitleEdit>,
         sink: &mut dyn ProjectEventSink,
-    ) -> Result<OfflineBookEditCommit, ApplicationError> {
+    ) -> Result<(Option<usize>, OfflineBookEditCommit), ApplicationError> {
         Self::with_manual_edit_lock(project, sink, |sink| {
             let manifest = load_manifest(&project.layout)?;
             if manifest.project_id != project_id {
@@ -1157,13 +1171,55 @@ impl ApplicationService {
                 &chapter,
                 edits,
             )?;
-            translation_ops::apply_manual_translation_edits_with_expected(
+            let title = title
+                .map(|change| {
+                    Self::verified_book_title(
+                        &manifest,
+                        &source.chapters[chapter_index],
+                        &chapter,
+                        change,
+                    )
+                })
+                .transpose()?;
+            translation_ops::apply_manual_chapter_edits(
                 &project.layout,
                 chapter_index,
+                title.as_ref(),
                 &drafts,
                 sink,
             )
         })
+    }
+
+    fn verified_book_title(
+        manifest: &super::models::ProjectFile,
+        source: &document_engine::Chapter,
+        chapter: &TranslatedChapter,
+        edit: &book_editor::OfflineTitleEdit,
+    ) -> Result<CheckedChapterTitle, ApplicationError> {
+        if book_editor::title_basis(manifest, source, chapter)?.as_deref()
+            != Some(edit.basis.as_str())
+        {
+            return Err(ApplicationError::EditConflict);
+        }
+        let checked = CheckedChapterTitle {
+            project_id: manifest.project_id.clone(),
+            chapter_index: chapter.chapter_index,
+            chapter_id: chapter.chapter_id.clone(),
+            source_fingerprint: chapter.source_fingerprint.clone(),
+            context_fingerprint: chapter.context_fingerprint.clone(),
+            translation_plan_fingerprint: chapter.translation_plan_fingerprint.clone(),
+            expected_title: chapter
+                .translated_title
+                .clone()
+                .unwrap_or_else(|| chapter.title.clone()),
+            expected_revision_count: chapter.title_revisions.len(),
+            new_title: edit.new_title.clone(),
+            reviewer: None,
+        };
+        checked.validate()?;
+        translation_ops::validate_chapter_title(source, chapter, &checked)?;
+        Ok(checked)
     }
 
     fn verified_book_drafts<'a>(
