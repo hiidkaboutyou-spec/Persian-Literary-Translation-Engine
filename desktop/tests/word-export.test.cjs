@@ -250,3 +250,21 @@ test("Word reports recovered endnotes as text now and after reopening", async ()
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"old.docx"})', ctx), /endnotes/i);
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",docx_endnotes_as_text:true})', ctx), /endnotes/i);
 });
+
+test("Word reports recovered native footnotes without changing the EPUB notice", async () => {
+  const record = { format: "docx", relative_path: "manuscript.docx", docx_footnotes_as_text: true };
+  const { ctx, element } = harness(async (command) => {
+    if (command === "export_project") return record;
+    assert.equal(command, "open_project");
+    return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [], export: record };
+  });
+  element("export-format").value = "docx";
+  await element("export-project").events.click();
+  const notice = element("notice");
+  assert.match(notice.textContent, /Recovered Word footnotes are plain text.*Keep the original Word file/);
+  assert.doesNotMatch(notice.textContent, /Export EPUB/);
+  assert.match(notice.className, /warning/);
+  assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Recovered Word footnotes are plain text/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"old.docx"})', ctx), /Recovered Word footnotes/);
+  assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",docx_footnotes_as_text:true})', ctx), /Recovered Word footnotes/);
+});

@@ -169,6 +169,9 @@ pub struct ExportRecord {
     /// Recovered Word endnotes are visible text, not native notes in this new copy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_endnotes_as_text: bool,
+    /// Recovered Word footnotes are visible paragraphs, not native footnotes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_footnotes_as_text: bool,
     /// Confirmed local EPUB images omitted from this Word output.
     #[serde(default, skip_serializing_if = "no_omitted_images")]
     pub epub_figures_omitted: usize,
@@ -373,6 +376,9 @@ pub struct ExportSummary {
     /// Recovered Word endnotes are visible text, not native notes in this new copy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docx_endnotes_as_text: bool,
+    /// Recovered Word footnotes are visible paragraphs, not native footnotes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docx_footnotes_as_text: bool,
     /// Confirmed local EPUB images omitted from this Word output.
     #[serde(default, skip_serializing_if = "no_omitted_images")]
     pub epub_figures_omitted: usize,

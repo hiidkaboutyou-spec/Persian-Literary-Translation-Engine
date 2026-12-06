@@ -46,6 +46,7 @@ fn word_contents_export_is_opt_in_and_does_not_replace_plain_docx() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains(outlined.to_str().unwrap()));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("recovered Word footnotes"));
     assert_eq!(std::fs::read(&plain).unwrap(), initial);
     assert_eq!(
         document_engine::load_docx_file(&plain).unwrap().text,
@@ -54,7 +55,7 @@ fn word_contents_export_is_opt_in_and_does_not_replace_plain_docx() {
 }
 
 #[test]
-fn cli_discloses_plain_text_for_recovered_word_endnotes() {
+fn cli_discloses_plain_text_for_both_recovered_word_note_stories() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("mixed.docx");
     let fixture = include_bytes!(
@@ -87,9 +88,14 @@ fn cli_discloses_plain_text_for_recovered_word_endnotes() {
     let exported = cli(&["export", pr, "--word-contents"]);
     assert!(String::from_utf8_lossy(&exported.stderr)
         .contains("endnotes are plain text in this Word copy; keep the original Word file"));
+    assert!(String::from_utf8_lossy(&exported.stderr).contains(
+        "recovered Word footnotes are plain text in this Word copy; keep the original Word file"
+    ));
     let status = cli(&["status", pr]);
     assert!(String::from_utf8_lossy(&status.stdout)
         .contains("endnotes are plain text in this Word copy"));
+    assert!(String::from_utf8_lossy(&status.stdout)
+        .contains("recovered Word footnotes are plain text in this Word copy"));
     let parsed =
         document_engine::ingest_file(project.join("exports/manuscript-with-contents.docx"))
             .unwrap();
@@ -99,5 +105,13 @@ fn cli_discloses_plain_text_for_recovered_word_endnotes() {
             .any(|u| u.original_text == "98. متنِ ثبت‌شدهٔ یادداشتِ پایان کتاب."
                 && !u.source.docx_endnote)
     );
+    assert!(parsed
+        .translation_units()
+        .any(|u| u.original_text == "توضیحِ ثبت‌شده. بازگشت" && !u.source.docx_footnote));
+    let json = cli(&["status", pr, "--format", "json"]);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let exports = json["exports"].as_array().unwrap();
+    let docx = exports.iter().find(|e| e["format"] == "docx").unwrap();
+    assert_eq!(docx["docx_footnotes_as_text"], true);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }

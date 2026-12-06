@@ -4859,12 +4859,13 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
         .export_project_with_word_contents(&reopened, &mut sink)
         .unwrap();
     assert!(copy.docx_endnotes_as_text);
+    assert!(copy.docx_footnotes_as_text);
     let waited = ApplicationService::open_project(&root).unwrap();
     let snapshot = service.snapshot(&waited).unwrap();
     assert!(snapshot
         .exports
         .iter()
-        .any(|e| e.format == "docx" && e.docx_endnotes_as_text));
+        .any(|e| e.format == "docx" && e.docx_endnotes_as_text && e.docx_footnotes_as_text));
     let export =
         document_engine::ingest_file(reopened.layout.export_dir.join(copy.relative_path)).unwrap();
     let after = export
@@ -4872,5 +4873,10 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
         .find(|p| p.original_text == edited)
         .unwrap();
     assert!(!after.source.docx_endnote); // Regenerated Word keeps the endnote as visible text.
+    let footnote = export
+        .translation_units()
+        .find(|p| p.original_text == "توضیحِ ثبت‌شده. بازگشت")
+        .unwrap();
+    assert!(!footnote.source.docx_footnote);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }
