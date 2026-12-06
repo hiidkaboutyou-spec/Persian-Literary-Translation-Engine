@@ -61,6 +61,16 @@ snapshot before carrying the selections and unrelated drafts to it. If
 anything changed meanwhile, the original editor is untouched. Applying
 choices never writes a revision; only the next explicit checked save does.
 
+In the standalone browser chapter editor, **Open this chapter’s draft
+file** restores a packet previously downloaded from that editor. Select it
+locally in a page for the same project and chapter. If any addressed saved
+paragraph changed or a pending local draft disagrees, the whole file is
+rejected without overwriting any draft. Nonoverlapping local drafts are
+kept. Reopening does not use browser storage or perform any saves; the
+existing checked `project editor-apply` command still owns persistence.
+Keep the HTML and the downloaded draft privately, since both contain
+manuscript text. Use a fresh chapter HTML file after applying a draft.
+
 ### Canonical editing
 
 All substantive editing happens against the persisted Book IR in the web app. Any edit to translated text, headings, notes, names, paragraph structure, or publication settings can regenerate every export format.
