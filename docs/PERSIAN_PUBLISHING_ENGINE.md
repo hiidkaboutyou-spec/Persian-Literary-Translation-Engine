@@ -201,7 +201,11 @@ It recreates the exact
 consecutive labels, paragraphs, and soft breaks; the Word copy is reopened
 before publication. If the original citation changes, a body is unverified,
 or the numbering or note story is outside this scope, the notes stay visible
-as text and the export notice records that fallback. Keep the original file
+as text and the export notice records that fallback. For custom-number
+stories without native footnotes, a complete source-verified set can add
+one-way links to the existing notes without writing custom Word marks. If
+a writing app has resaved a duplicate beside the original custom mark,
+the text stays unchanged and no Word links are guessed. Keep the original file
 when native notes matter. The offline reading preview can move from an
 unchanged, verified Word citation to its recovered endnote and back without
 adding a duplicate number. If either the citation text or the note number
