@@ -112,7 +112,7 @@ impl<'a> EndnoteLinks<'a> {
     }
 }
 
-fn can_link(
+pub(super) fn can_link(
     navigation: &DocxNavigation<'_>,
     paragraph: &crate::ParagraphBlock,
     span: InlineSpan,

@@ -5120,3 +5120,155 @@ fn literal_https_runs_do_not_disable_adjacent_reciprocal_word_endnotes() {
     }
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }
+
+#[test]
+fn word_export_reopens_complete_automatic_decimal_endnotes_as_native() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.docx");
+    std::fs::write(
+        &source,
+        include_bytes!("fixtures/cycle14-decimal-multiline-native-word-endnotes.docx"),
+    )
+    .unwrap();
+    let parsed = document_engine::ingest_file(&source).unwrap();
+    let last = parsed.chapters.last().unwrap();
+    assert_eq!(last.title, "یادداشت‌های پایانی");
+    let pair = |book: &document_engine::Manuscript| {
+        book.translation_units()
+            .flat_map(|p| &p.source.docx_native_endnote_marks)
+            .map(|r| (r.automatic_endnote, r.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pair(&parsed),
+        [
+            (true, "98".into()),
+            (true, "99".into()),
+            (true, "100".into())
+        ]
+    );
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Persian Native Endnotes", None, &mut sink)
+            .unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let chapter = service
+        .get_translated_chapter(&project, last.index)
+        .unwrap();
+    let note = &chapter.paragraphs[1];
+    let edited = note.translated.replace(
+        "THIRD-BETA بخش سومِ یادداشت.",
+        "این بند را ویرایش کردم؛ نیم‌فاصله باقی ماند.",
+    );
+    assert_ne!(edited, note.translated);
+    service
+        .apply_manual_translation_edit(
+            &project,
+            last.index,
+            &note.paragraph_id,
+            &edited,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    for contents in [false, true] {
+        let copy = if contents {
+            service
+                .export_project_with_word_contents(&project, &mut sink)
+                .unwrap()
+        } else {
+            service.export_project(&project, &mut sink).unwrap()
+        };
+        assert!(!copy.docx_endnotes_as_text);
+        let path = project.layout.export_dir.join(&copy.relative_path);
+        let reopened = document_engine::ingest_file(&path).unwrap();
+        assert_eq!(pair(&reopened), pair(&parsed));
+        assert_eq!(reopened.chapters.len(), parsed.chapters.len());
+        let shown = reopened
+            .translation_units()
+            .filter(|p| p.source.docx_endnote)
+            .map(|p| p.original_text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(shown.len(), 3);
+        assert_eq!(shown[1], edited);
+        assert!(shown[1].contains("\n\n") && shown[1].contains("\nSOFT-BETA"));
+        let citation = reopened
+            .translation_units()
+            .find(|p| p.original_text.contains("ALPHA-CITE"))
+            .unwrap();
+        let mark = &citation.source.docx_native_endnote_marks[0];
+        assert!(citation.original_text[..mark.start].contains("98 یک شماره"));
+        assert_eq!(&citation.original_text[mark.start..mark.end], "98");
+    }
+    let old = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    let path = project.layout.export_dir.join(old.relative_path);
+    let old_bytes = std::fs::read(&path).unwrap();
+    let body = service.get_translated_chapter(&project, 0).unwrap();
+    let citation = body
+        .paragraphs
+        .iter()
+        .find(|p| p.translated.contains("ALPHA-CITE"))
+        .unwrap();
+    service
+        .apply_manual_translation_edit(
+            &project,
+            0,
+            &citation.paragraph_id,
+            &format!("متن ویرایش شد. {}", citation.translated),
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let fallback = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    assert!(fallback.docx_endnotes_as_text);
+    assert_eq!(std::fs::read(path).unwrap(), old_bytes);
+    let reopened =
+        document_engine::ingest_file(project.layout.export_dir.join(fallback.relative_path))
+            .unwrap();
+    assert!(pair(&reopened).is_empty());
+    assert!(reopened
+        .translation_units()
+        .any(|p| p.original_text == edited));
+}
+
+#[test]
+fn a_custom_ordinal_that_matches_decimal_sequence_is_not_silently_renumbered() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.docx");
+    std::fs::write(
+        &source,
+        include_bytes!("fixtures/cycle14-custom-decimal-word-endnote.docx"),
+    )
+    .unwrap();
+    let input = document_engine::ingest_file(&source).unwrap();
+    assert!(input
+        .translation_units()
+        .flat_map(|p| &p.source.docx_native_endnote_marks)
+        .any(|mark| mark.label == "100" && !mark.automatic_endnote));
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let root = dir.path().join("project");
+    let project =
+        ApplicationService::create_project(&root, "Custom Endnote Proof", None, &mut sink).unwrap();
+    service.import_book(&project, &source, &mut sink).unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let word = service
+        .export_project_with_word_contents(&project, &mut sink)
+        .unwrap();
+    assert!(word.docx_endnotes_as_text);
+    let result =
+        document_engine::ingest_file(project.layout.export_dir.join(word.relative_path)).unwrap();
+    assert!(result.translation_units().all(|p| !p.source.docx_endnote));
+    assert!(result
+        .translation_units()
+        .any(|p| p.original_text.starts_with("100. CJ-LANTERN-END ")));
+}

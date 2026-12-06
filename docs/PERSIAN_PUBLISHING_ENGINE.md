@@ -194,10 +194,14 @@ each note body is sent separately to the configured provider and must return
 its existing break pattern. One editor record remains tied to each note.
 Its original number is also recovered at the citation, independently of any
 footnotes. More complex or unverified endnote stories in that profile stop the
-import rather than silently dropping note text. Regenerated Word keeps the
-recovered text visible without writing a native endnote story. The Word
-export notice and its saved status disclose this; keep your original Word
-file for native endnotes. The offline reading preview can move from an
+import rather than silently dropping note text. Word can now keep a complete
+native endnote story made entirely of verified automatic decimal endnotes
+(numbered 1–9999, no mixed native footnotes). It recreates the exact
+consecutive labels, paragraphs, and soft breaks; the Word copy is reopened
+before publication. If the original citation changes, a body is unverified,
+or the numbering or note story is outside this scope, the notes stay visible
+as text and the export notice records that fallback. Keep the original file
+when native notes matter. The offline reading preview can move from an
 unchanged, verified Word citation to its recovered endnote and back without
 adding a duplicate number. If either the citation text or the note number
 changes, the preview keeps both as ordinary text rather than guessing.

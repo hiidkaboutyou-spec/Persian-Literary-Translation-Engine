@@ -2351,7 +2351,7 @@ pub(super) fn render_book_preview_html_with_options(
     let mut book = load_translated_book_ir(layout, &manuscript, &manifest)?;
     let mut prelabelled = BTreeSet::new();
     if options.print_profile.is_none() && manuscript.source.format == DocumentFormat::Docx {
-        prelabelled = add_recovered_word_endnotes_to_preview(&mut book, &manuscript);
+        prelabelled = bind_recovered_word_endnotes(&mut book, &manuscript, false);
     }
     let figures = read_verified_publication_figures(&manuscript, &manifest)?;
     document_engine::book_html::render_persian_book_html_with_prelabelled_endnotes(
@@ -2365,9 +2365,10 @@ pub(super) fn render_book_preview_html_with_options(
 
 /// Derive navigation only from the positively identified Word ID pair. Never
 /// infer association from adjacent text, repeated ordinals, or a button title.
-fn add_recovered_word_endnotes_to_preview(
+fn bind_recovered_word_endnotes(
     book: &mut document_engine::BookIr,
     manuscript: &document_engine::Manuscript,
+    automatic_only: bool,
 ) -> BTreeSet<String> {
     use document_engine::{BookBlock, BookNoteReference};
     let mut targets = BTreeMap::<&str, Option<&str>>::new();
@@ -2411,6 +2412,9 @@ fn add_recovered_word_endnotes_to_preview(
             continue;
         }
         for mark in &p.source.docx_native_endnote_marks {
+            if automatic_only && !mark.automatic_endnote {
+                continue;
+            }
             let key = format!("word-endnote-{}", mark.id);
             let Some(Some(target)) = targets.get(key.as_str()) else {
                 continue;
@@ -2586,13 +2590,18 @@ fn export_publication(
         }
     };
     let mut native_word_notes = false;
+    let mut native_word_endnotes = false;
     let mut epub_figures_omitted = 0;
     let (relative_path, content) = super::publication_file::write_publication_file(
         &layout.export_dir,
         basename,
         |candidate| match normalized.as_str() {
             "docx" => {
-                (native_word_notes, epub_figures_omitted) = export_docx(
+                (
+                    native_word_notes,
+                    native_word_endnotes,
+                    epub_figures_omitted,
+                ) = export_docx(
                     layout,
                     &manifest,
                     &manuscript,
@@ -2629,6 +2638,7 @@ fn export_publication(
                 .translation_units()
                 .any(|unit| unit.source.docx_footnote),
         docx_endnotes_as_text: normalized == "docx"
+            && !native_word_endnotes
             && manuscript
                 .translation_units()
                 .any(|unit| unit.source.docx_endnote),
@@ -2777,7 +2787,7 @@ fn export_docx(
     manuscript: &document_engine::Manuscript,
     with_contents: bool,
     output: &Path,
-) -> Result<(bool, usize), ApplicationError> {
+) -> Result<(bool, bool, usize), ApplicationError> {
     let book = load_translated_book_ir(layout, manuscript, manifest)?;
     let total = manuscript
         .translation_units()
@@ -2793,6 +2803,14 @@ fn export_docx(
         .count();
     let expected = total.checked_sub(separate).unwrap_or(total);
     let images = read_verified_publication_figures(manuscript, manifest)?;
+    if manuscript.source.format == DocumentFormat::Docx
+        && total == 0
+        && book.note_references.is_empty()
+        && images.figures.is_empty()
+        && try_export_native_word_endnotes(output, &book, manuscript, with_contents)?
+    {
+        return Ok((false, true, images.omitted_local_images));
+    }
     let native = document_engine::export_book_ir_persian_docx_with_verified_assets(
         output,
         &book,
@@ -2819,7 +2837,64 @@ fn export_docx(
             return Err(unverified_word_note_links());
         }
     }
-    Ok((native && separate == 0, images.omitted_local_images))
+    Ok((native && separate == 0, false, images.omitted_local_images))
+}
+
+/// Only a complete, unchanged auto-numbered source story may switch from
+/// the visible fallback into native Word endnotes.
+fn try_export_native_word_endnotes(
+    output: &Path,
+    book: &document_engine::BookIr,
+    manuscript: &document_engine::Manuscript,
+    with_contents: bool,
+) -> Result<bool, ApplicationError> {
+    let Some(chapter) = manuscript.chapters.last().filter(|chapter| {
+        chapter.source.resource.as_deref() == Some("word/endnotes.xml")
+            && chapter.source.block_id.as_deref() == Some("word-endnotes-section")
+    }) else {
+        return Ok(false);
+    };
+    let count = manuscript
+        .translation_units()
+        .filter(|p| p.source.docx_endnote)
+        .count();
+    let mut edition = book.clone();
+    let verified = bind_recovered_word_endnotes(&mut edition, manuscript, true);
+    if count == 0
+        || verified.len() != count
+        || !document_engine::export::export_recovered_word_endnotes(
+            output,
+            &edition,
+            with_contents,
+            &document_engine::primary_heading_block_id(&chapter.id),
+        )
+        .map_err(|error| {
+            ApplicationError::ExportUnavailable(format!("DOCX export failed: {error}"))
+        })?
+    {
+        return Ok(false);
+    }
+    let reopen_error = || {
+        ApplicationError::ExportUnavailable(
+            "The staged Word copy could not reopen with all native endnotes.".into(),
+        )
+    };
+    let reopened = document_engine::ingest_file(output).map_err(|_| reopen_error())?;
+    if reopened
+        .translation_units()
+        .filter(|p| p.source.docx_endnote)
+        .count()
+        != count
+        || reopened
+            .translation_units()
+            .flat_map(|p| &p.source.docx_native_endnote_marks)
+            .filter(|note| note.automatic_endnote)
+            .count()
+            != count
+    {
+        return Err(reopen_error());
+    }
+    Ok(true)
 }
 
 fn export_epub(

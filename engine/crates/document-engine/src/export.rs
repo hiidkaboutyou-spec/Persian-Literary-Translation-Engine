@@ -28,7 +28,7 @@ enum WordLayout<'a> {
         with_cover_credit: bool,
         has_quotes: bool,
         has_in_flow_note_links: bool,
-        native_notes: Option<&'a str>,
+        native_notes: Option<(&'a str, bool)>,
         note_settings: Option<&'a str>,
         figures: &'a figures::WordFigures<'a>,
     },
@@ -115,6 +115,59 @@ fn export_canonical_book_with_assets(
     expected: usize,
     images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
 ) -> Result<bool, DocumentError> {
+    export_canonical_story(path, book, with_contents, expected, images, false)
+}
+
+/// Retain a complete, provenance-checked Word endnote story. Refusing this
+/// profile leaves the candidate path untouched so the caller can retain text.
+pub fn export_recovered_word_endnotes(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    synthetic_heading: &str,
+) -> Result<bool, DocumentError> {
+    let count = book.note_references.len();
+    if count == 0 || count > crate::docx::native_notes::MAX_NOTES {
+        return Ok(false);
+    }
+    let Some(endnotes) = book.blocks.len().checked_sub(count + 1) else {
+        return Ok(false);
+    };
+    let tail = &book.blocks[endnotes..];
+    if endnotes == 0
+        || !matches!(&tail[0], BookBlock::ChapterHeading(h) if h.id == synthetic_heading
+            && h.runs.iter().all(notes::plain_run)
+            && h.runs.iter().map(|r| r.text.as_str()).collect::<String>() == "یادداشت‌های پایانی")
+        || tail[1..].iter().any(|b| {
+            !matches!(b, BookBlock::Paragraph(_))
+                || !book
+                    .note_references
+                    .iter()
+                    .any(|r| r.target_block_id == b.id())
+        })
+    {
+        return Ok(false);
+    }
+    let mut edition = book.clone();
+    edition.blocks.remove(endnotes);
+    export_canonical_story(
+        path,
+        &edition,
+        with_contents,
+        count,
+        &Default::default(),
+        true,
+    )
+}
+
+fn export_canonical_story(
+    path: impl AsRef<Path>,
+    book: &BookIr,
+    with_contents: bool,
+    expected: usize,
+    images: &std::collections::BTreeMap<String, crate::epub_figures::PublicationFigure>,
+    recovered_endnotes: bool,
+) -> Result<bool, DocumentError> {
     book.validate()
         .map_err(|error| DocumentError::InvalidStructure(format!("invalid Book IR: {error:?}")))?;
     if book.blocks.is_empty() {
@@ -137,7 +190,14 @@ fn export_canonical_book_with_assets(
     } else {
         None
     };
-    let mut notes = notes::Notes::from_book(book, &navigation, expected);
+    let mut notes = if recovered_endnotes {
+        notes::Notes::from_recovered_endnotes(book, &navigation)
+    } else {
+        notes::Notes::from_book(book, &navigation, expected)
+    };
+    if recovered_endnotes && notes.is_none() {
+        return Ok(false);
+    }
     let figures = figures::WordFigures::from_book(book, images);
     let mut document = book_ir_document_xml_with_figures(
         book,
@@ -147,21 +207,33 @@ fn export_canonical_book_with_assets(
         notes.as_ref(),
         &figures,
     );
-    let proposed_settings = notes
-        .as_ref()
-        .and_then(|n| n.automatic_start)
-        .map(notes::automatic_settings);
+    let proposed_settings = notes.as_ref().and_then(notes::Notes::settings);
     if let Some(candidate) = notes.as_ref() {
         // Use the reader's exact bounded profile before writing the package.
         // Leave the old in-flow representation intact if it cannot be read.
-        if crate::docx::native_notes::verify_generated_xml(
-            &crate::docx::without_generated_contents(&document),
-            &candidate.xml,
-            proposed_settings.as_deref(),
-            expected,
-        )
-        .is_none()
-        {
+        let prose = crate::docx::without_generated_contents(&document);
+        let valid = if recovered_endnotes {
+            proposed_settings.as_deref().is_some_and(|settings| {
+                crate::docx::native_notes::verify_generated_endnote_xml(
+                    &prose,
+                    &candidate.xml,
+                    settings,
+                    &candidate.endnote_text,
+                )
+            })
+        } else {
+            crate::docx::native_notes::verify_generated_xml(
+                &prose,
+                &candidate.xml,
+                proposed_settings.as_deref(),
+                expected,
+            )
+            .is_some()
+        };
+        if !valid {
+            if recovered_endnotes {
+                return Ok(false);
+            }
             notes = None;
             document = book_ir_document_xml_with_figures(
                 book,
@@ -187,7 +259,7 @@ fn export_canonical_book_with_assets(
                 .note_references
                 .iter()
                 .any(|r| r.endnote || r.separate_resource),
-            native_notes: notes.as_ref().map(|n| n.xml.as_str()),
+            native_notes: notes.as_ref().map(|n| (n.xml.as_str(), recovered_endnotes)),
             note_settings: proposed_settings.as_deref().filter(|_| notes.is_some()),
             figures: &figures,
         },
@@ -263,15 +335,17 @@ fn write_docx_package(
             .replace("</w:styles>", &format!("{}\n</w:styles>", figures::STYLES))
             .into();
     }
-    if native_notes.is_some() {
+    if let Some((_, is_endnote)) = native_notes {
+        let (part_type, part_rel) = if is_endnote {
+            (notes::ENDNOTE_PART_TYPE, notes::ENDNOTE_PART_REL)
+        } else {
+            (notes::PART_TYPE, notes::PART_REL)
+        };
         types = types
-            .replace("</Types>", &format!("{}\n</Types>", notes::PART_TYPE))
+            .replace("</Types>", &format!("{part_type}\n</Types>"))
             .into();
         relationships = relationships
-            .replace(
-                "</Relationships>",
-                &format!("{}\n</Relationships>", notes::PART_REL),
-            )
+            .replace("</Relationships>", &format!("{part_rel}\n</Relationships>"))
             .into();
         styles = styles.replace("</w:styles>", r#"<w:style w:type="paragraph" w:styleId="BookFootnote"><w:name w:val="Book Footnote"/><w:basedOn w:val="Normal"/><w:pPr><w:bidi/><w:spacing w:after="80" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style></w:styles>"#).into();
     }
@@ -356,8 +430,13 @@ fn write_docx_package(
         )?;
     }
 
-    if let Some(xml) = native_notes {
-        write_part(&mut archive, crate::docx::native_notes::PART, xml, deflated)?;
+    if let Some((xml, is_endnote)) = native_notes {
+        let part = if is_endnote {
+            crate::docx::native_notes::ENDNOTE_PART
+        } else {
+            crate::docx::native_notes::PART
+        };
+        write_part(&mut archive, part, xml, deflated)?;
     }
     if let Some(xml) = note_settings {
         write_part(
@@ -680,10 +759,7 @@ fn book_ir_document_xml_with_figures(
         }
     }
 
-    let note_properties = notes
-        .and_then(|n| n.automatic_start)
-        .map(notes::automatic_properties)
-        .unwrap_or_default();
+    let note_properties = notes.map(notes::Notes::properties).unwrap_or_default();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -751,14 +827,14 @@ struct WordMarks<'a> {
 }
 
 enum WordMark<'a> {
-    Footnote(&'a notes::Mark<'a>),
+    NativeNote(&'a notes::Mark<'a>),
     EndnoteLink(&'a endnote_links::Link),
 }
 
 impl WordMark<'_> {
     fn span(&self) -> crate::InlineSpan {
         match self {
-            Self::Footnote(mark) => crate::InlineSpan {
+            Self::NativeNote(mark) => crate::InlineSpan {
                 start: mark.start,
                 end: mark.end,
             },
@@ -859,7 +935,7 @@ fn directional_run_xml_with_marks(
             xml.push_str("</w:r>");
         };
         let mut last = 0;
-        let mut native = marks.native.iter().map(WordMark::Footnote).peekable();
+        let mut native = marks.native.iter().map(WordMark::NativeNote).peekable();
         let mut links = marks.links.iter().map(WordMark::EndnoteLink).peekable();
         while let Some(mark) = match (native.peek(), links.peek()) {
             (Some(a), Some(b)) if a.span().start <= b.span().start => native.next(),
@@ -873,11 +949,12 @@ fn directional_run_xml_with_marks(
             let (start, end) = (span.start - offset, span.end - offset);
             if start > last { emit(&mut xml, &text[last..start], link_style, previous_cr); }
             match mark {
-                WordMark::Footnote(mark) => {
+                WordMark::NativeNote(mark) => {
                     let id = mark.id;
                     let label = escape_xml(mark.label);
                     if mark.automatic {
-                        let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}"/></w:r>"#);
+                        let kind = if mark.endnote { "endnoteReference" } else { "footnoteReference" };
+                        let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:{kind} w:id="{id}"/></w:r>"#);
                     } else {
                         let _ = write!(xml, r#"<w:r><w:rPr>{bold}{italic}<w:vertAlign w:val="superscript"/>{properties}</w:rPr><w:footnoteReference w:id="{id}" w:customMarkFollows="1"/><w:t>{label}</w:t></w:r>"#);
                     }

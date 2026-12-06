@@ -12,7 +12,7 @@ const TYPES: &[u8] = b"http://schemas.openxmlformats.org/package/2006/content-ty
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
 const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
 pub(crate) const PART: &str = "word/footnotes.xml";
-pub(super) const ENDNOTE_PART: &str = "word/endnotes.xml";
+pub(crate) const ENDNOTE_PART: &str = "word/endnotes.xml";
 const ENDNOTE_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
 const ENDNOTE_MIME: &str =
@@ -324,6 +324,7 @@ enum AutomaticFormat {
 struct AutomaticSequence {
     format: AutomaticFormat,
     start: u32,
+    section_end: bool,
 }
 
 impl AutomaticSequence {
@@ -382,7 +383,7 @@ fn automatic_properties(
     let mut start = None;
     let mut format = None;
     let mut restart = false;
-    let mut document_end = false;
+    let mut placement = None;
     let mut specials = BTreeSet::new();
     for &ix in &props.children {
         let c = &nodes[ix];
@@ -400,10 +401,12 @@ fn automatic_properties(
             }
             "numStart" if start.is_none() => start = Some(automatic_label(attr(c, "val")?)?),
             "numRestart" if !restart && attr(c, "val") == Some("continuous") => restart = true,
-            "pos"
-                if story == Story::Endnote && !document_end && attr(c, "val") == Some("docEnd") =>
-            {
-                document_end = true;
+            "pos" if story == Story::Endnote && placement.is_none() => {
+                placement = Some(match attr(c, "val")? {
+                    "docEnd" => false,
+                    "sectEnd" => true,
+                    _ => return None,
+                });
             }
             name if name == item && document_wide && specials.len() < 2 => {
                 let id = attr(c, "id")?;
@@ -419,6 +422,7 @@ fn automatic_properties(
     Some(AutomaticSequence {
         format: format?,
         start: start.unwrap_or(1),
+        section_end: placement.unwrap_or(false),
     })
 }
 
@@ -448,6 +452,9 @@ fn automatic_sequence(
     {
         return None;
     }
+    // Writer may save docEnd as sectEnd. Those locations are equivalent
+    // only because the sole unsuppressed section ends the document, and
+    // the local and document settings must still agree.
     let local = automatic_properties(nodes, section, false, story)?;
     let settings = parse_xml(settings_xml, WORD, MAX_PART)?;
     let global = automatic_properties(&settings, root(&settings, "settings")?, true, story)?;
@@ -713,6 +720,31 @@ pub(crate) fn verify_generated_xml(
 ) -> Option<()> {
     let notes = map_note_xml(document, notes, settings)?;
     (notes.values().map(Vec::len).sum::<usize>() == expected).then_some(())
+}
+
+pub(crate) fn verify_generated_endnote_xml(
+    document: &str,
+    notes: &str,
+    settings: &str,
+    expected: &[(String, String)],
+) -> bool {
+    if reference_counts(document) != Some((0, expected.len())) {
+        return false;
+    }
+    map_story_xml(document, notes, Some(settings), Story::Endnote).is_some_and(|map| {
+        map.values()
+            .flatten()
+            .map(|note| {
+                let label = note
+                    .automatic_label
+                    .as_ref()
+                    .map(|(_, label)| label.as_str());
+                (label, note.text.as_str())
+            })
+            .eq(expected
+                .iter()
+                .map(|(label, text)| (Some(label.as_str()), text.as_str())))
+    })
 }
 
 fn map_note_xml(
@@ -1311,18 +1343,21 @@ mod tests {
         let lower = AutomaticSequence {
             start: 4,
             format: AutomaticFormat::LowerRoman,
+            section_end: false,
         };
         assert_eq!(lower.label(0).as_deref(), Some("iv"));
         assert_eq!(lower.label(5).as_deref(), Some("ix"));
         let upper = AutomaticSequence {
             start: 3999,
             format: AutomaticFormat::UpperRoman,
+            section_end: false,
         };
         assert_eq!(upper.label(0).as_deref(), Some("MMMCMXCIX"));
         assert_eq!(upper.label(1), None);
         let decimal = AutomaticSequence {
             start: 9999,
             format: AutomaticFormat::Decimal,
+            section_end: false,
         };
         assert_eq!(decimal.label(0).as_deref(), Some("9999"));
         assert_eq!(decimal.label(1), None);
