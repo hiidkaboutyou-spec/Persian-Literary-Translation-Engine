@@ -320,17 +320,28 @@ pub fn render_persian_book_html_with_figures(
     options: BookHtmlOptions,
     figures: &BTreeMap<String, crate::epub_figures::PublicationFigure>,
 ) -> Result<String, BookIrError> {
-    render_html_with_figures(book, options, figures)
+    render_html_with_figures(book, options, figures, &Default::default())
 }
 
 fn render_html(book: &BookIr, options: BookHtmlOptions) -> Result<String, BookIrError> {
-    render_html_with_figures(book, options, &BTreeMap::new())
+    render_html_with_figures(book, options, &BTreeMap::new(), &Default::default())
+}
+
+/// Render checked imported Word endnotes whose number is already present in the text.
+pub fn render_persian_book_html_with_prelabelled_endnotes(
+    book: &BookIr,
+    options: BookHtmlOptions,
+    figures: &BTreeMap<String, crate::epub_figures::PublicationFigure>,
+    prelabelled: &std::collections::BTreeSet<String>,
+) -> Result<String, BookIrError> {
+    render_html_with_figures(book, options, figures, prelabelled)
 }
 
 fn render_html_with_figures(
     book: &BookIr,
     options: BookHtmlOptions,
     figures: &BTreeMap<String, crate::epub_figures::PublicationFigure>,
+    prelabelled: &std::collections::BTreeSet<String>,
 ) -> Result<String, BookIrError> {
     book.validate()?;
     let profile = options.print_profile;
@@ -583,7 +594,7 @@ fn render_html_with_figures(
         if note_wrapper {
             html.push_str("<p>");
         }
-        if let Some(note) = note.filter(|note| note.endnote) {
+        if let Some(note) = note.filter(|note| note.endnote && !prelabelled.contains(block.id())) {
             html.push_str(r#"<bdi dir="ltr" class="book-endnote-ordinal" aria-hidden="true">"#);
             escape(&mut html, &note.label);
             html.push_str(".</bdi>");

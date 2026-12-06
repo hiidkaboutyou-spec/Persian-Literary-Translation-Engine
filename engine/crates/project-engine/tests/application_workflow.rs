@@ -4818,6 +4818,13 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
         .find(|p| p.original_text.contains("در همان سطر"))
         .unwrap();
     assert!(prose.original_text.contains("1 در همان سطر 98"));
+    let [end_mark] = prose.source.docx_native_endnote_marks.as_slice() else {
+        panic!("one checked native endnote citation expected");
+    };
+    assert_eq!(
+        prose.original_text.get(end_mark.start..end_mark.end),
+        Some("98")
+    );
     let [mark] = prose.source.docx_native_footnote_marks.as_slice() else {
         panic!("one checked native citation expected");
     };
@@ -4879,6 +4886,21 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
             &mut sink,
         )
         .unwrap();
+    let preview = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(preview.matches(r#"role="doc-noteref""#).count(), 2);
+    assert_eq!(preview.matches(r#"role="doc-backlink""#).count(), 2);
+    assert!(preview.contains(r#"aria-label="یادداشت پایانی 98""#));
+    assert!(preview.contains("متن یادداشتِ پایان کتاب را ویرایش کردم."));
+    assert!(!preview.contains(r#"class="book-endnote-ordinal""#));
+    let paper = service
+        .render_book_preview_html_with_profile(
+            &reopened,
+            Some(document_engine::BookPrintProfile::CompactPaperback),
+        )
+        .unwrap();
+    assert!(paper.contains("متن یادداشتِ پایان کتاب را ویرایش کردم."));
+    assert!(!paper.contains(r#"role="doc-noteref""#));
+    assert!(!paper.contains(r#"role="doc-backlink""#));
     let copy = service
         .export_project_with_word_contents(&reopened, &mut sink)
         .unwrap();
@@ -4935,6 +4957,37 @@ fn resupplied_generated_word_keeps_mixed_notes_after_edit_and_reopen() {
     assert!(next
         .translation_units()
         .any(|u| u.original_text == edited_footnote && !u.source.docx_footnote));
+    let after_citation_edit = service.render_book_preview_html(&reopened).unwrap();
+    assert!(!after_citation_edit.contains(r#"role="doc-noteref""#));
+    assert!(after_citation_edit.contains(edited.replace("98. ", "").as_str()));
+    service
+        .apply_manual_translation_edit(
+            &reopened,
+            0,
+            &citation.paragraph_id,
+            &citation.source,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let renumbered = "۹۹. کاربر عنوان این یادداشت را تغییر داده است.";
+    service
+        .apply_manual_translation_edit(
+            &reopened,
+            index,
+            &chapter.paragraphs[0].paragraph_id,
+            renumbered,
+            None,
+            &mut sink,
+        )
+        .unwrap();
+    let after_body_change = service.render_book_preview_html(&reopened).unwrap();
+    assert_eq!(
+        after_body_change.matches(r#"role="doc-noteref""#).count(),
+        1
+    );
+    assert!(!after_body_change.contains(r#"aria-label="یادداشت پایانی 98""#));
+    assert!(after_body_change.contains("کاربر عنوان این یادداشت را تغییر داده است."));
     assert_eq!(std::fs::read(&native_path).unwrap(), native_bytes);
     assert_eq!(std::fs::read(&source).unwrap(), fixture);
 }

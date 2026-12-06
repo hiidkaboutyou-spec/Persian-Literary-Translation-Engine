@@ -2247,14 +2247,122 @@ pub(super) fn render_book_preview_html_with_options(
 ) -> Result<String, ApplicationError> {
     let manifest = super::project::load_manifest(layout)?;
     let manuscript = load_publication_manuscript(layout, &manifest)?;
-    let book = load_translated_book_ir(layout, &manuscript, &manifest)?;
+    let mut book = load_translated_book_ir(layout, &manuscript, &manifest)?;
+    let mut prelabelled = BTreeSet::new();
+    if options.print_profile.is_none() && manuscript.source.format == DocumentFormat::Docx {
+        prelabelled = add_recovered_word_endnotes_to_preview(&mut book, &manuscript);
+    }
     let figures = read_verified_publication_figures(&manuscript, &manifest)?;
-    document_engine::book_html::render_persian_book_html_with_figures(
+    document_engine::book_html::render_persian_book_html_with_prelabelled_endnotes(
         &book,
         options,
         &figures.figures,
+        &prelabelled,
     )
     .map_err(|error| ApplicationError::ExportUnavailable(format!("HTML preview failed: {error:?}")))
+}
+
+/// Derive navigation only from the positively identified Word ID pair. Never
+/// infer association from adjacent text, repeated ordinals, or a button title.
+fn add_recovered_word_endnotes_to_preview(
+    book: &mut document_engine::BookIr,
+    manuscript: &document_engine::Manuscript,
+) -> BTreeSet<String> {
+    use document_engine::{BookBlock, BookNoteReference};
+    let mut targets = BTreeMap::<&str, Option<&str>>::new();
+    for p in manuscript.translation_units().filter(|p| {
+        p.source.docx_endnote && p.source.resource.as_deref() == Some("word/endnotes.xml")
+    }) {
+        if let Some(id) = p.source.block_id.as_deref() {
+            targets
+                .entry(id)
+                .and_modify(|p| *p = None)
+                .or_insert(Some(&p.id));
+        }
+    }
+    if targets.is_empty() {
+        return BTreeSet::new();
+    }
+    let paragraphs = book
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            BookBlock::Paragraph(p) => Some((p.id.as_str(), p)),
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut proposed = Vec::new();
+    for p in manuscript.translation_units().filter(|p| {
+        p.source.resource.as_deref() == Some("word/document.xml")
+            && !p.source.docx_native_endnote_marks.is_empty()
+    }) {
+        let Some(rendered) = paragraphs.get(p.id.as_str()) else {
+            continue;
+        };
+        let text = rendered
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>();
+        if text != p.original_text
+            || paragraphs.contains_key(format!("{}:publication-part-2", p.id).as_str())
+        {
+            continue;
+        }
+        for mark in &p.source.docx_native_endnote_marks {
+            let key = format!("word-endnote-{}", mark.id);
+            let Some(Some(target)) = targets.get(key.as_str()) else {
+                continue;
+            };
+            let Some(body) = paragraphs.get(target) else {
+                continue;
+            };
+            let text_body = body
+                .runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>();
+            if paragraphs.contains_key(format!("{target}:publication-part-2").as_str())
+                || text.get(mark.start..mark.end) != Some(mark.label.as_str())
+                || !text_body
+                    .strip_prefix(&format!("{}. ", mark.label))
+                    .is_some_and(|body| !body.trim().is_empty())
+            {
+                continue;
+            }
+            proposed.push(BookNoteReference {
+                source_block_id: p.id.clone(),
+                target_block_id: (*target).to_owned(),
+                span: InlineSpan {
+                    start: mark.start,
+                    end: mark.end,
+                },
+                label: mark.label.clone(),
+                endnote: true,
+                separate_resource: true,
+                return_span: None,
+            });
+        }
+    }
+    if proposed.is_empty() {
+        return BTreeSet::new();
+    }
+    let previous = book.note_references.clone();
+    if book
+        .set_verified_note_references(previous.iter().chain(&proposed).cloned().collect())
+        .is_err()
+        || !previous
+            .iter()
+            .all(|note| book.note_references.contains(note))
+    {
+        book.note_references = previous;
+        return BTreeSet::new();
+    }
+    proposed
+        .into_iter()
+        .filter(|note| book.note_references.contains(note))
+        .map(|note| note.target_block_id)
+        .collect()
 }
 
 fn read_verified_publication_figures(

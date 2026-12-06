@@ -227,16 +227,21 @@ pub(crate) fn parse_docx(path: &Path) -> Result<ParsedDocument, DocumentError> {
         source.resource = Some("word/document.xml".into());
         source.paragraph = Some(index + 1);
         source.docx_figure_caption = figures::is_caption_style(&style);
-        if let Some(footnotes) = &notes {
-            source.docx_native_footnote_marks = verified_native_footnote_spans(
+        let native_spans = if notes.is_some() || endnotes.is_some() {
+            verified_native_note_spans(
                 paragraph_xml,
                 offset,
-                footnotes,
+                notes.as_deref().unwrap_or_default(),
                 endnotes.as_deref().unwrap_or_default(),
                 preserve_docx_soft_breaks,
                 &text,
             )
-            .unwrap_or_default();
+        } else {
+            None
+        };
+        if let Some(marks) = native_spans {
+            source.docx_native_footnote_marks = marks.footnotes;
+            source.docx_native_endnote_marks = marks.endnotes;
         }
         source.publication_quote = kind == BlockKind::Paragraph
             && matches!(style.as_str(), "bookquote" | "quote" | "intensequote");
@@ -390,16 +395,21 @@ fn restore_automatic_labels<'a>(
     Some(view)
 }
 
+struct NativeNoteSpans {
+    footnotes: Vec<crate::models::DocxNativeNoteMark>,
+    endnotes: Vec<crate::models::DocxNativeNoteMark>,
+}
+
 /// Derive spans using the very same text projection as the original import.
 /// The scratch XML is never stored, sent to a provider, or used as prose.
-fn verified_native_footnote_spans(
+fn verified_native_note_spans(
     paragraph: &str,
     offset: usize,
     footnotes: &[native_notes::Note],
     endnotes: &[native_notes::Note],
     preserve_soft_breaks: bool,
     exact_text: &str,
-) -> Option<Vec<crate::models::DocxNativeFootnoteMark>> {
+) -> Option<NativeNoteSpans> {
     const START: char = '\u{e712}';
     const END: char = '\u{e713}';
     if exact_text.contains([START, END]) {
@@ -412,17 +422,17 @@ fn verified_native_footnote_spans(
         } else {
             (note.custom_label_slot.as_ref()?, false)
         };
-        edits.push((*offset, label.as_str(), insert, Some(note.id)));
+        edits.push((*offset, label.as_str(), insert, note.id, false));
     }
     for note in endnotes {
         let (offset, label) = note.automatic_label.as_ref()?;
-        edits.push((*offset, label.as_str(), true, None));
+        edits.push((*offset, label.as_str(), true, note.id, true));
     }
     edits.sort_by_key(|e| e.0);
     let mut scratch = String::new();
     let mut last = 0;
-    let mut labels = Vec::with_capacity(footnotes.len());
-    for (position, label, insert, id) in edits {
+    let mut labels = Vec::with_capacity(edits.len());
+    for (position, label, insert, id, endnote) in edits {
         let index = position.checked_sub(offset)?;
         let prefix = paragraph.get(last..index)?;
         scratch.push_str(prefix);
@@ -438,14 +448,10 @@ fn verified_native_footnote_spans(
                 return None;
             }
         }
-        if let Some(id) = id {
-            scratch.push(START);
-            scratch.push_str(label);
-            scratch.push(END);
-            labels.push((id, label));
-        } else {
-            scratch.push_str(label);
-        }
+        scratch.push(START);
+        scratch.push_str(label);
+        scratch.push(END);
+        labels.push((id, label, endnote));
         if insert {
             scratch.push_str("</w:t>");
         }
@@ -454,8 +460,9 @@ fn verified_native_footnote_spans(
     let projected = extract_docx_text_with_profile(&scratch, preserve_soft_breaks);
     let mut rest = projected.as_str();
     let mut plain = String::new();
-    let mut result = Vec::with_capacity(labels.len());
-    for (id, label) in labels {
+    let mut foot = Vec::with_capacity(footnotes.len());
+    let mut ends = Vec::with_capacity(endnotes.len());
+    for (id, label, endnote) in labels {
         let (prefix, tail) = rest.split_once(START)?;
         if prefix.contains(END) {
             return None;
@@ -464,7 +471,7 @@ fn verified_native_footnote_spans(
         plain.push_str(prefix);
         let start = plain.len();
         plain.push_str(label);
-        result.push(crate::models::DocxNativeFootnoteMark {
+        (if endnote { &mut ends } else { &mut foot }).push(crate::models::DocxNativeNoteMark {
             id,
             start,
             end: plain.len(),
@@ -475,7 +482,10 @@ fn verified_native_footnote_spans(
         return None;
     }
     plain.push_str(rest);
-    (plain == exact_text).then_some(result)
+    (plain == exact_text).then_some(NativeNoteSpans {
+        footnotes: foot,
+        endnotes: ends,
+    })
 }
 
 fn unsupported_native_notes() -> DocumentError {
@@ -656,7 +666,7 @@ mod tests {
 
     #[test]
     fn verified_footnote_offsets_keep_repeated_numbers_and_other_native_story_distinct() {
-        use super::{native_notes::Note, verified_native_footnote_spans};
+        use super::{native_notes::Note, verified_native_note_spans, NativeNoteSpans};
         let p = "<w:p><w:r><w:t>  سر 1 </w:t><w:footnoteReference w:id=\"8\"/>                 <w:t>1</w:t><w:t> A 7 </w:t><w:endnoteReference w:id=\"8\"/>                 <w:t> میان 17 </w:t><w:footnoteReference w:id=\"2\"/><w:t>17</w:t></w:r></w:p>";
         let custom = |id, found: &str, label: &str| Note {
             id,
@@ -676,14 +686,21 @@ mod tests {
             custom_label_slot: None,
         }];
         let actual = "سر 1 1 A 7 7 میان 17 17";
-        let marks = verified_native_footnote_spans(p, 0, &foot, &end, false, actual).unwrap();
+        let NativeNoteSpans {
+            footnotes: marks,
+            endnotes: ends,
+        } = verified_native_note_spans(p, 0, &foot, &end, false, actual).unwrap();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0].id, 8);
+        assert_eq!(ends[0].start, "سر 1 1 A 7 ".len());
+        assert_eq!(&actual[ends[0].start..ends[0].end], "7");
         assert_eq!(marks.len(), 2);
         assert_eq!(marks[0].id, 8);
         assert_eq!(marks[0].start, "سر 1 ".len());
         assert_eq!(marks[1].id, 2);
         assert_eq!(marks[1].start, "سر 1 1 A 7 7 میان 17 ".len());
         assert_eq!(marks[1].end, actual.len());
-        assert!(verified_native_footnote_spans(
+        assert!(verified_native_note_spans(
             p,
             0,
             &foot,
@@ -693,7 +710,7 @@ mod tests {
         )
         .is_none());
         let collided = format!("{actual}\u{e712}");
-        assert!(verified_native_footnote_spans(p, 0, &foot, &end, false, &collided).is_none());
+        assert!(verified_native_note_spans(p, 0, &foot, &end, false, &collided).is_none());
     }
 
     #[test]

@@ -185,7 +185,11 @@ footnotes. More complex or unverified endnote stories in that profile stop the
 import rather than silently dropping note text. Regenerated Word keeps the
 recovered text visible without writing a native endnote story. The Word
 export notice and its saved status disclose this; keep your original Word
-file for native endnotes. Regenerated Word can retain recovered native
+file for native endnotes. The offline reading preview can move from an
+unchanged, verified Word citation to its recovered endnote and back without
+adding a duplicate number. If either the citation text or the note number
+changes, the preview keeps both as ordinary text rather than guessing.
+Regenerated Word can retain recovered native
 footnotes when their original citation paragraphs are unchanged and a
 complete consecutive ASCII numbering sequence still verifies. The footnote text itself can be edited. If a
 citation paragraph changes or the complete exact story cannot be bound,
