@@ -67,7 +67,11 @@ locally in a page for the same project and chapter. If any addressed saved
 paragraph changed or a pending local draft disagrees, the whole file is
 rejected without overwriting any draft. Nonoverlapping local drafts are
 kept. Reopening does not use browser storage or perform any saves; the
-existing checked `project editor-apply` command still owns persistence.
+existing checked `project editor-apply` command still owns CLI persistence.
+In the local desktop app, **Review offline edit** shows the chapter number,
+paragraph count and layout-change count from the selected file. Nothing
+changes until you choose **Apply edits**. A replacement file cannot change
+what you reviewed, and any newly stale saved base stops the whole apply.
 Keep the HTML and the downloaded draft privately, since both contain
 manuscript text. Use a fresh chapter HTML file after applying a draft.
 

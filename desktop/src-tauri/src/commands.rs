@@ -14,7 +14,7 @@ use project_engine::application::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 type CommandResult<T> = Result<T, ApplicationErrorPayload>;
 
@@ -369,9 +369,30 @@ pub async fn apply_local_editor_packet(
         .into_path()
         .map_err(|_| internal("The selected edit must be a local file."))?;
     blocking(move || {
+        let service = ApplicationService;
+        let pending = service.prepare_offline_book_edit_file(&project, &path)?;
+        let detail = format!(
+            "Chapter: {}\nParagraphs to revise: {}\nParagraph layout changes: {}\n\nSaving marks the current exports as previous copies.",
+            pending.chapter_index() + 1,
+            pending.paragraphs(),
+            pending.layout_changes(),
+        );
+        let apply_label = "Apply edits";
+        let decision = app
+            .dialog()
+            .message(detail)
+            .title("Review offline chapter edits")
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                apply_label.to_string(),
+                "Cancel".to_string(),
+            ))
+            .blocking_show_with_result();
+        if !matches!(decision, MessageDialogResult::Custom(ref selected) if selected == apply_label) {
+            return Ok(None);
+        }
         let mut sink = VecEventSink::new();
-        ApplicationService
-            .apply_offline_book_edit_file(&project, &path, &mut sink)
+        service
+            .apply_prepared_offline_book_edit(&project, pending, &mut sink)
             .map(Some)
     })
     .await
