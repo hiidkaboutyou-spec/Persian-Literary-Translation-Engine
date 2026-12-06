@@ -76,8 +76,11 @@ paragraph changed or a pending local draft disagrees, the whole file is
 rejected without overwriting any draft. Nonoverlapping local drafts are
 kept. Reopening does not use browser storage or perform any saves; the
 existing checked `project editor-apply` command still owns CLI persistence.
-In the local desktop app, **Review offline edit** shows the chapter number,
-paragraph count and layout-change count from the selected file. Nothing
+Run `project editor-review <dir> <edit.json>` to check the whole packet
+without saving. It lists only the chapter number and edit counts, not text.
+The desktop **Review offline edit** uses that same check before showing the
+confirmation. A stale base, changed EPUB marker, or invalid split is
+rejected before confirmation. Nothing
 changes until you choose **Apply edits**. A replacement file cannot change
 what you reviewed, and any newly stale saved base stops the whole apply.
 Keep the HTML and the downloaded draft privately, since both contain

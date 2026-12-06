@@ -1046,10 +1046,21 @@ impl ApplicationService {
         }
         let (source, chapter) =
             book_editor::read_chapter(&project.layout, &manifest, chapter_index)?;
-        Self::verified_book_drafts(&manifest, &source.chapters[chapter_index], &chapter, &edits)?;
-        if let Some(title) = packet.title() {
-            Self::verified_book_title(&manifest, &source.chapters[chapter_index], &chapter, title)?;
-        }
+        let source = &source.chapters[chapter_index];
+        let drafts = Self::verified_book_drafts(&manifest, source, &chapter, &edits)?;
+        let title = packet
+            .title()
+            .map(|change| Self::verified_book_title(&manifest, source, &chapter, change))
+            .transpose()?;
+        // Exercise the same structural checks as the atomic apply. Working on
+        // a clone keeps the reviewed snapshot exact and writes no draft data.
+        let mut rehearsal = chapter.clone();
+        translation_ops::rehearse_manual_chapter_edits(
+            source,
+            &mut rehearsal,
+            title.as_ref(),
+            &drafts,
+        )?;
         let paragraphs = edits.len();
         let layout_changes = edits
             .iter()
@@ -1218,7 +1229,6 @@ impl ApplicationService {
             reviewer: None,
         };
         checked.validate()?;
-        translation_ops::validate_chapter_title(source, chapter, &checked)?;
         Ok(checked)
     }
 
