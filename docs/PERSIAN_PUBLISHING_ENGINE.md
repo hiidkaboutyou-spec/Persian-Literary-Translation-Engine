@@ -70,10 +70,13 @@ the original heading markers and anchors. The browser does not save a
 title while you type.
 
 In the standalone browser chapter editor, **Open this chapter’s draft
-file** restores a packet previously downloaded from that editor. Select it
-locally in a page for the same project and chapter. If any addressed saved
-paragraph changed or a pending local draft disagrees, the whole file is
-rejected without overwriting any draft. For a conflicting local draft,
+files** restores one or more packets previously downloaded from that
+editor. Select them locally in a page for the same project and chapter.
+If any addressed saved paragraph changed, a draft disagrees, or a file
+cannot be read, the entire selection is rejected without overwriting a
+draft. Matching duplicate changes are counted once. You can select up to
+64 files totaling 4 MiB; the combined draft still has the original
+64-paragraph and 2 MiB packet limits. For a conflicting local draft,
 the browser offers to focus the first affected title or paragraph without
 switching focus automatically or importing part of the file.
 Nonoverlapping local drafts are kept. The browser checks the exact encoded

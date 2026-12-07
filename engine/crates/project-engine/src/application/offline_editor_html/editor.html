@@ -57,9 +57,9 @@
 <p id="status" role="status"></p>
 <button type="button" id="fix-draft" aria-describedby="status" hidden></button>
 <section class="restore-drafts" aria-label="باز کردن پیش‌نویس">
-<label for="restore-file">باز کردن فایل پیش‌نویس این فصل</label>
-<p id="restore-help">فایلی را که قبلاً از همین ویرایشگر دانلود کردی انتخاب کن. بندها فقط به‌صورت پیش‌نویس باز می‌شوند؛ چیزی در پروژه ذخیره نمی‌شود.</p>
-<input type="file" id="restore-file" accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>
+<label for="restore-file">باز کردن فایل‌های پیش‌نویس این فصل</label>
+<p id="restore-help">یک یا چند فایل از همین ویرایشگر و همین فصل انتخاب کن. اگر یکی باز نشود، هیچ‌کدام اضافه نمی‌شود. چیزی در پروژه ذخیره نمی‌شود.</p>
+<input type="file" id="restore-file" multiple accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>
 <p id="restore-status" role="status"></p>
 <button type="button" id="restore-conflict-target" aria-describedby="restore-status" hidden></button>
 </section>
