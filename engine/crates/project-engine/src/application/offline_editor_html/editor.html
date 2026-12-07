@@ -21,6 +21,7 @@
 <label for="title-draft">عنوان فصل در نسخهٔ منتشرشده</label>
 <input type="text" id="title-draft" lang="fa" dir="auto" maxlength="2048" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="title-help" disabled>
 <p id="title-help">عنوان را در یک سطر بنویس و نشان‌های موجود را نگه دار. عنوان فقط پس از اعمال فایل در پروژه ذخیره می‌شود.</p>
+<button type="button" id="download-title" aria-describedby="title-help" disabled>دانلود فقط عنوان فصل</button>
 </section>
 <label for="paragraph">انتخاب بند</label>
 <select id="paragraph" disabled></select>
@@ -50,6 +51,7 @@
 </div>
 <div class="actions">
 <button type="button" id="download" disabled>دانلود تغییرهای فصل</button>
+<button type="button" id="download-paragraph" aria-describedby="status" disabled>دانلود فقط این بند</button>
 <button type="button" id="discard" disabled>حذف تغییرِ این بند</button>
 </div>
 <p id="status" role="status"></p>

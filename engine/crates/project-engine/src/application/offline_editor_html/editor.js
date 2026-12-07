@@ -10,6 +10,8 @@ let pendingTitle = null;
 const splitOutput = byId("split-output");
 const splitOptions = byId("split-options");
 const save = byId("download");
+const saveParagraph = byId("download-paragraph");
+const saveTitle = byId("download-title");
 const discard = byId("discard");
 const status = byId("status");
 const restore = byId("restore-file");
@@ -258,6 +260,10 @@ function moveToMatch(direction) {
   show();
 }
 
+function validDraft(item) {
+  return Boolean(item && validText(item.text, item.bytes) && (!item.split || validSplit(item.text)));
+}
+
 function refreshControls() {
   updateFind();
   filter.disabled = !drafts.size;
@@ -273,6 +279,8 @@ function refreshControls() {
     ...(drafts.size ? [`${format.format(drafts.size)} بند`] : []),
   ];
   save.disabled = !changed.length || invalid || invalidSplit || invalidTitle || tooLarge;
+  saveParagraph.disabled = !validDraft(drafts.get(current()?.paragraph_id));
+  saveTitle.disabled = !titleChanged || invalidTitle;
   status.textContent = invalidTitle
     ? "عنوان فصل باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد."
     : invalid
@@ -363,8 +371,8 @@ discard.addEventListener("click", () => {
   draft.focus();
 });
 
-save.addEventListener("click", () => {
-  const packet = JSON.stringify(bundle());
+function downloadPacket(packetValue, filename, message) {
+  const packet = JSON.stringify(packetValue);
   if (encoder.encode(packet).length > packetLimit) {
     status.textContent = "فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.";
     return;
@@ -374,12 +382,31 @@ save.addEventListener("click", () => {
   }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `book-edits-c${snapshot.chapter_index + 1}.json`;
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  status.textContent = "فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.";
+  status.textContent = message;
+}
+
+const filePrefix = `book-edits-c${snapshot.chapter_index + 1}`;
+save.addEventListener("click", () => {
+  if (save.disabled) return;
+  downloadPacket(bundle(), `${filePrefix}.json`,
+    "فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.");
+});
+saveParagraph.addEventListener("click", () => {
+  const id = current()?.paragraph_id;
+  const item = drafts.get(id);
+  if (!validDraft(item)) return;
+  downloadPacket(bundle(new Map([[id, item]]), null), `${filePrefix}-p${currentIndex() + 1}.json`,
+    "دانلود همین بند درخواست شد. بقیهٔ پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.");
+});
+saveTitle.addEventListener("click", () => {
+  if (pendingTitle === null || !validTitle(pendingTitle)) return;
+  downloadPacket(bundle(new Map(), pendingTitle), `${filePrefix}-title.json`,
+    "دانلود فقط عنوان درخواست شد. پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.");
 });
 
 restore.addEventListener("change", async () => {

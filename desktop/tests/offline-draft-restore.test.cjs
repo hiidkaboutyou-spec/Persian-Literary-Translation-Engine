@@ -22,6 +22,8 @@ function stage(count = 4, models = {}, heading = null) {
       source:`English ${index}`, translated:`اصل ${index}`, ...models[index],
     })),
   };
+  const downloads = [];
+  const urls = new Map();
   class Element {
     constructor() {
       this.children = [];
@@ -38,6 +40,8 @@ function stage(count = 4, models = {}, heading = null) {
     addEventListener(event, callback) { this.events[event] = callback; }
     replaceChildren() { this.children = []; }
     focus() { this.focused = true; }
+    click() { downloads.push({name:this.download,blob:urls.get(this.href)}); }
+    remove() {}
   }
   const elements = new Map();
   const byId = id => {
@@ -46,10 +50,13 @@ function stage(count = 4, models = {}, heading = null) {
   };
   byId("snapshot").textContent = JSON.stringify(snapshot);
   const eventHandlers = {};
-  const context = vm.createContext({ TextEncoder, TextDecoder, window:{
+  const context = vm.createContext({ TextEncoder, TextDecoder, Blob, setTimeout() {}, URL:{
+    createObjectURL(blob) { const url = `blob:synthetic-${urls.size}`; urls.set(url,blob); return url; },
+    revokeObjectURL(url) { urls.delete(url); },
+  }, window:{
     addEventListener(event,callback) { eventHandlers[event] = callback; },
   }, document:{
-    getElementById:byId, createElement:() => new Element(),
+    body:new Element(), getElementById:byId, createElement:() => new Element(),
     createDocumentFragment:() => Object.assign(new Element(),{fragment:true}),
   } });
   vm.runInContext(editor,context,{filename:asset});
@@ -81,7 +88,7 @@ function stage(count = 4, models = {}, heading = null) {
     byId("draft").value = text;
     byId("draft").events.input();
   }
-  return {byId, packet, raw, captured, pending, file, field, load, edit, edits, eventHandlers};
+  return {byId, packet, raw, captured, pending, file, field, load, edit, edits, eventHandlers, downloads};
 }
 
 test("restores local packets exactly, keeps disjoint work, and reopens the same packet idempotently", async () => {
@@ -377,4 +384,49 @@ test("download availability follows escaped UTF-8 JSON bytes at the exact packet
   assert.match(await restore.load(recoverable),/به‌صورت پیش‌نویس/);
   assert.equal(restore.byId("download").disabled,false);
   assert.deepEqual(restore.captured(),s.captured());
+});
+
+test("independent title and paragraph downloads preserve all pending work, including an invalid neighbor", async () => {
+  const s=stage(4,{0:{can_change_publication_split:true}},"heading-basis");
+  const title=s.byId("title-draft");
+  title.value='عنوانِ نیم‌فاصله "آزمون"';
+  title.events.input();
+  s.edit(0,"بخش اول\n\nبخش دوم");
+  s.byId("split-output").checked=true;
+  s.byId("split-output").events.change();
+  s.edit(1,"\t");
+  assert.equal(s.byId("download").disabled,true);
+  assert.equal(s.byId("download-paragraph").disabled,true);
+  assert.equal(s.byId("download-title").disabled,false);
+  s.byId("download-paragraph").events.click();
+  assert.equal(s.downloads.length,0);
+  s.byId("download-title").events.click();
+  const t=s.downloads[0];
+  assert.equal(t.name,"book-edits-c1-title.json");
+  assert.deepEqual(JSON.parse(await t.blob.text()), {...s.captured(),edits:[]});
+  s.byId("paragraph").value="0";
+  s.byId("paragraph").events.change();
+  assert.equal(s.byId("download-paragraph").disabled,false);
+  const before=s.captured();
+  s.byId("download-paragraph").events.click();
+  const p=s.downloads[1];
+  assert.equal(p.name,"book-edits-c1-p1.json");
+  const sub=JSON.parse(await p.blob.text());
+  assert.equal(sub.version,3);
+  assert.equal(Object.hasOwn(sub,"title"),false);
+  assert.deepEqual(sub.edits,[before.edits[0]]);
+  assert.equal(s.byId("download").disabled,true);
+  assert.deepEqual(s.captured(),before);
+  let warn=false;
+  s.eventHandlers.beforeunload({preventDefault(){warn=true;}});
+  assert.equal(warn,true);
+  const fresh=stage(4,{0:{can_change_publication_split:true}},"heading-basis");
+  assert.match(await fresh.load(await p.blob.text()),/به‌صورت پیش‌نویس/);
+  assert.match(await fresh.load(await t.blob.text()),/به‌صورت پیش‌نویس/);
+  assert.equal(fresh.captured().title.new_title,title.value);
+  assert.deepEqual(fresh.captured().edits,sub.edits);
+  title.value="";
+  title.events.input();
+  assert.equal(s.byId("download-title").disabled,true);
+  assert.equal(s.byId("download-paragraph").disabled,false);
 });
