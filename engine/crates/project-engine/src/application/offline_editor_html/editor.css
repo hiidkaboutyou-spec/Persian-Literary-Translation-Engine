@@ -109,3 +109,106 @@ textarea { resize: vertical; }
 .workspace-chapters a span { font-size: .75rem; font-weight: 700; }
 .workspace-chapters a bdi { font-weight: 650; }
 .workspace-chapters a:hover bdi { text-decoration: underline; }
+
+#workspace-leave-dialog {
+  box-sizing: border-box;
+  inline-size: min(27rem, calc(100% - 2rem));
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--card); color: var(--ink);
+  border: 1px solid var(--control-line); border-radius: .75rem;
+}
+#workspace-leave-dialog::backdrop { background: rgb(0 0 0 / .55); }
+#workspace-keep-editing {
+  color: var(--accent-text); background: var(--accent); border-color: var(--accent);
+}
+
+/* The studio uses the pacing of a book interior: cover, contents, facing pages. */
+body:is(.atelier-index,.atelier-editor) {
+  --paper: #f7f3eb; --card: #fffdf8; --ink: #292136; --soft: #63596d;
+  --line: #ded4d4; --control-line: #807786; --accent: #6b3652; --accent-text: #fff;
+  --cover: #2c2039; --cover-text: #fff4e5; --folio: #ed996e; --folio-dark: #9f452d;
+  box-sizing: border-box; max-inline-size: 88rem; padding: 0 clamp(16px,4vw,64px) 2rem;
+  color: var(--ink); background: var(--paper); min-block-size: 100vh;
+}
+:root:has(.atelier-index,.atelier-editor) { background: #f7f3eb; }
+@media (prefers-color-scheme: dark) {
+  :root:has(.atelier-index,.atelier-editor) { background: #191420; }
+  body:is(.atelier-index,.atelier-editor) {
+    --paper:#191420; --card:#251e2f; --ink:#f7ecf7; --soft:#cbbacb;
+    --line:#54485e; --control-line:#96859d; --accent:#ecabca; --accent-text:#221424;
+    --cover:#34233f; --cover-text:#fff4e5; --folio:#efa782; --folio-dark:#f2a585;
+  }
+}
+.atelier-sr-only { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.atelier-mast { display:flex; flex-wrap:wrap; align-items:center; gap: .65rem; min-block-size: 4.5rem; border-block-end: 1px solid var(--line); margin-block-end: clamp(1rem,3vw,2.4rem); }
+.atelier-mast strong { font-family:Georgia,serif; font-size:1.13rem; }
+.atelier-seal { display:grid; place-items:center; inline-size:2rem; block-size:2rem; background:var(--ink); color:var(--paper); font:italic 1.22rem Georgia,serif; border-radius:50%; }
+.atelier-local { margin-inline-start:auto; color:var(--soft); font-size:.72rem; }
+.atelier-local::before { content:""; display:inline-block; inline-size:.45rem; block-size:.45rem; border-radius:50%; background:var(--folio-dark); margin-inline-end:.4rem; }
+:root[lang=en] .atelier-cover { display:grid; grid-template-columns: minmax(0,1.15fr) minmax(15rem,.85fr); padding:0; border-radius: 2px; min-block-size:23rem; overflow:hidden; }
+.atelier-cover-copy { padding:clamp(1.3rem,5vw,4.6rem); align-self:center; min-inline-size:0; }
+.atelier-eyebrow { font-size:.67rem; font-weight:750; letter-spacing:.14em; color:var(--folio-dark); margin:0 0 .45rem; }
+.atelier-cover .atelier-eyebrow { color:var(--folio); }
+.atelier-cover #book { opacity:1; font-family:Georgia,serif; font-size:clamp(2.5rem,6vw,5.75rem); line-height:.97; letter-spacing:-.055em; margin:.25rem 0 1.4rem; overflow-wrap:anywhere; }
+.atelier-cover-note { max-inline-size:32ch; color:#e4cddd; margin:0; font-size:.91rem; }
+.atelier-art { display:grid; min-block-size:13rem; place-items:center; position:relative; isolation:isolate; overflow:hidden; background:radial-gradient(ellipse at 99% 5%,#725068 0%,transparent 55%),#432e50; }
+.atelier-art span { position:absolute; inline-size:min(77%,21rem); aspect-ratio:.86; inset-block-end:-14%; border:1px solid #c98179; border-radius:50% 50% 0 0 / 40% 40% 0 0; box-shadow:0 0 0 15px #432e50,0 0 0 16px #a36a78,0 0 0 31px #432e50,0 0 0 32px #81566f,0 0 0 47px #432e50,0 0 0 48px #6b4c66; opacity:.86; }
+.atelier-art i { position:absolute; inset:0; background:linear-gradient(145deg,transparent 50%,#251832 100%); opacity:.5; }
+.atelier-art b { z-index:1; font-family:Georgia,"Geeza Pro",serif; font-weight:400; font-size:clamp(3rem,9vw,7.5rem); color:#f0a879; direction:rtl; }
+.atelier-contents { display:grid; grid-template-columns:minmax(8rem,.4fr) minmax(0,1.6fr); gap:1rem clamp(1rem,6vw,6rem); margin-block:clamp(1.6rem,6vw,4rem); }
+.atelier-contents h2 { font:400 clamp(1.65rem,3vw,2.5rem) Georgia,serif; margin:0; }
+.atelier-contents .workspace-chapters { display:block; margin:0; border-block-start:1px solid var(--control-line); }
+.atelier-contents .workspace-chapters a { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.3rem 1rem; position:relative; padding:1rem .25rem; border:0; border-block-end:1px solid var(--line); border-radius:0; background:transparent; min-block-size:44px; }
+.atelier-contents .workspace-chapters a span { grid-column:1; color:var(--soft); font-weight:600; }
+.atelier-contents .workspace-chapters a bdi { grid-column:1; font:400 1.3rem Georgia,serif; text-align:start; }
+.atelier-contents .workspace-chapters a::after { content:""; grid-column:2; grid-row:1 / span 2; inline-size:.5rem; block-size:.5rem; margin-inline: .5rem; border-block-start:2px solid var(--folio-dark); border-inline-end:2px solid var(--folio-dark); transform:rotate(45deg); }
+.atelier-contents .workspace-chapters a:hover { background:var(--card); }
+.atelier-footer { border-block-start:1px solid var(--line); padding-block-start:1rem; color:var(--soft); font-size:.84rem; }
+:root[lang=en] .atelier-chapter-head { background:transparent; color:var(--ink); padding:0; border-radius:0; margin-block-end:1.5rem; }
+.atelier-chapter-head #chapter { font:400 clamp(2.25rem,5vw,5rem)/.97 Georgia,serif; letter-spacing:-.045em; overflow-wrap:anywhere; margin:.3rem 0; }
+.atelier-chapter-head #book { color:var(--soft); margin:.1rem 0 .35rem; }
+.atelier-editor .workspace-return,.atelier-editor .editor-jump { color:var(--folio-dark); }
+.atelier-workbench { display:grid; grid-template-columns:minmax(13rem,.62fr) minmax(0,2fr); gap:clamp(.8rem,2.4vw,2.25rem); }
+.atelier-tools { min-inline-size:0; border-block-start:2px solid var(--ink); padding-block-start:.8rem; }
+.atelier-tools .title-draft { border-block-end:1px solid var(--line); margin-block-end:.9rem; padding-block-end:.9rem; }
+.atelier-tools #title-help { font-size:.77rem; color:var(--soft); }
+.atelier-tools #find-text { min-inline-size:0; max-inline-size:100%; }
+.atelier-writing { min-inline-size:0; }
+.atelier-writing .content { margin:0; gap:1px; background:var(--line); border:1px solid var(--line); }
+.atelier-writing .content > section { min-inline-size:0; background:var(--card); padding:clamp(.85rem,2vw,1.5rem); }
+.atelier-writing .field-title { font:400 1.45rem Georgia,serif; margin:0 0 .55rem; }
+.atelier-writing .field-title label { font-weight:400; }
+:root[lang=en] .atelier-writing #source { border:0; border-radius:0; font:1.03rem/1.7 Georgia,serif; padding:.75rem 0; background:transparent; }
+.atelier-writing #draft { min-block-size:16rem; font-family:"Geeza Pro",Tahoma,system-ui,sans-serif; font-size:1.1rem; line-height:1.95; }
+.atelier-draft-bar { border-block-end:1px solid var(--line); padding-block: .7rem; }
+.atelier-draft-bar > p { font-size:.83rem; color:var(--soft); margin:.4rem 0; }
+.atelier-draft-bar #status:empty { min-block-size:0; margin:0; }
+.atelier-editor .restore-drafts { border:0; padding-block:.7rem; }
+@media(max-width:57rem) {
+  .atelier-workbench { grid-template-columns:1fr; }
+  .atelier-tools .title-draft { padding-block-end:.65rem; }
+}
+@media(max-width:39rem) {
+  :root[lang=en] .atelier-cover,.atelier-contents { grid-template-columns:1fr; }
+  :root[lang=en] .atelier-cover { min-block-size:0; }
+  .atelier-cover #book { font-size:clamp(2.25rem,10vw,4rem); }
+  .atelier-art { min-block-size:8.5rem; }
+  .atelier-art span { inline-size:50%; }
+  .atelier-art b { font-size:3.5rem; }
+}
+
+.atelier-details { margin-block: .55rem .85rem; border-block-end: 1px solid var(--line); }
+.atelier-details summary { color:var(--folio-dark); cursor:pointer; padding-block:.55rem; font-size:.87rem; font-weight:650; }
+.atelier-details summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.atelier-details[open] summary { margin-block-end:.45rem; }
+.atelier-title-tools:has(#title-draft-panel[hidden]) { display:none; }
+.atelier-tools .atelier-details .title-draft { border:0; padding-block-end:.5rem; margin-block-end:0; }
+.atelier-editor #restore-file::file-selector-button {
+  appearance:none; padding:.48rem .7rem; margin-inline-end:.65rem; font:inherit; color:var(--ink);
+  background:var(--card); border:1px solid var(--control-line); border-radius:.45rem; cursor:pointer;
+}
+@media(max-width:39rem) {
+  .atelier-mast { min-block-size:3.5rem; }
+  :root[lang=en] .atelier-chapter-head { margin-block-end:.75rem; }
+  .atelier-writing #draft { min-block-size:12rem; }
+}

@@ -8,17 +8,23 @@
 <title>Offline chapter editor</title>
 <style>__STYLE__</style>
 </head>
-<body>
+<body class="atelier-editor">
 <main>
-<header>
+<div class="atelier-mast"><span class="atelier-seal" aria-hidden="true">L</span><strong>Literary Engine</strong><span class="atelier-local">Private workspace</span></div>
+<header class="atelier-chapter-head">
 __WORKSPACE_RETURN__
-<h1>Offline chapter editor</h1>
+<h1 class="atelier-sr-only">Offline chapter editor</h1>
+<p class="atelier-eyebrow">THE CHAPTER STUDIO</p>
 <p id="book" dir="auto"></p>
 <h2 id="chapter" dir="auto"></h2>
 <p class="editor-jump-row"><a class="editor-jump" href="#draft">Jump to Persian text</a></p>
-<p>Edit the Persian text here, then download your chapter edits. Keep existing link and emphasis markers. Downloading does not save to the project. These files contain manuscript text. Keep them private.</p>
+
 <noscript>This page needs JavaScript to run locally in your browser.</noscript>
 </header>
+<div class="atelier-workbench">
+<div class="atelier-tools"><p class="atelier-eyebrow">CHAPTER TOOLS</p>
+<details class="atelier-details atelier-title-tools">
+<summary>Edit the chapter title</summary>
 <section class="title-draft" id="title-draft-panel" hidden>
 <label for="title-draft">Chapter title</label>
 <input type="text" id="title-draft" lang="fa" dir="auto" maxlength="2048" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="title-help title-field-error" disabled>
@@ -26,10 +32,12 @@ __WORKSPACE_RETURN__
 <p id="title-field-error" hidden></p>
 <button type="button" id="download-title" aria-describedby="title-help" disabled>Download title only</button>
 </section>
+</details>
 <label for="paragraph">Choose a paragraph</label>
 <select id="paragraph" disabled></select>
 <label class="view-filter"><input type="checkbox" id="dirty-only" disabled> Show edited paragraphs only</label>
-<section class="chapter-find" aria-label="Find in chapter">
+<details class="chapter-find atelier-details">
+<summary>Find in chapter</summary>
 <label for="find-text">Search source and Persian text in this chapter</label>
 <div class="find-controls">
 <input type="search" id="find-text" dir="auto" maxlength="256" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="find-result" disabled>
@@ -37,13 +45,17 @@ __WORKSPACE_RETURN__
 <button type="button" id="find-next" aria-label="Next matching paragraph" disabled>Next</button>
 </div>
 <p id="find-result" role="status"></p>
-</section>
+</details>
+</div>
+<div class="atelier-writing">
 <div class="content">
 <section>
+<p class="atelier-eyebrow">01 / ENGLISH</p>
 <h2 class="field-title">Source text</h2>
 <p id="source" lang="en" dir="auto"></p>
 </section>
 <section>
+<p class="atelier-eyebrow">02 / PERSIAN</p>
 <h2 class="field-title"><label for="draft">Persian text</label></h2>
 <textarea id="draft" lang="fa" dir="rtl" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="draft-field-error" disabled></textarea>
 <p id="draft-field-error" hidden></p>
@@ -54,12 +66,14 @@ __WORKSPACE_RETURN__
 </div>
 </section>
 </div>
+<div class="atelier-draft-bar"><p>Download your edits to keep a draft. The project is unchanged until you apply the file.</p>
 <div class="actions">
 <button type="button" id="download" disabled>Download chapter edits</button>
 <button type="button" id="download-paragraph" aria-describedby="status" disabled>Download this paragraph only</button>
 <button type="button" id="discard" disabled>Discard this paragraph edit</button>
 </div>
 <p id="status" role="status"></p>
+</div>
 <button type="button" id="fix-draft" aria-describedby="status" hidden></button>
 <section class="restore-drafts" aria-label="Restore drafts">
 <label for="restore-file">Open draft files for this chapter</label>
@@ -68,6 +82,8 @@ __WORKSPACE_RETURN__
 <p id="restore-status" role="status"></p>
 <button type="button" id="restore-conflict-target" aria-describedby="restore-status" hidden></button>
 </section>
+</div>
+</div>
 </main>
 <script id="snapshot" type="application/json">__SNAPSHOT__</script>
 <script>__SCRIPT__</script>

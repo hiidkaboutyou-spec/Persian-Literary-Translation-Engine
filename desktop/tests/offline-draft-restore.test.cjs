@@ -10,7 +10,7 @@ const asset = path.resolve(__dirname,
   "../../engine/crates/project-engine/src/application/offline_editor_html/editor.js");
 const editor = fs.readFileSync(asset, "utf8");
 
-function stage(count = 4, models = {}, heading = null, locale = 'fa') {
+function stage(count = 4, models = {}, heading = null, locale = 'fa', workspace = false) {
   const snapshot = {
     project_id: "synthetic-project",
     chapter_index: 0,
@@ -23,6 +23,8 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa') {
     })),
   };
   const downloads = [];
+  const navigation = [];
+  const timers = [];
   const urls = new Map();
   class Element {
     constructor() {
@@ -51,13 +53,21 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa') {
     if (!elements.has(id)) elements.set(id,new Element());
     return elements.get(id);
   };
+  if (workspace) {
+    byId("workspace-return").href = "file:///synthetic/index.html";
+    const dialog = byId("workspace-leave-dialog");
+    dialog.open = false;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; dialog.events.close(); };
+  }
   byId("snapshot").textContent = JSON.stringify(snapshot);
   const eventHandlers = {};
-  const context = vm.createContext({ TextEncoder, TextDecoder, Blob, setTimeout() {}, URL:{
+  const context = vm.createContext({ TextEncoder, TextDecoder, Blob, setTimeout(callback) { timers.push(callback); }, URL:{
     createObjectURL(blob) { const url = `blob:synthetic-${urls.size}`; urls.set(url,blob); return url; },
     revokeObjectURL(url) { urls.delete(url); },
   }, window:{
     addEventListener(event,callback) { eventHandlers[event] = callback; },
+    location: { assign(url) { navigation.push(url); } },
   }, document:{
     documentElement:{lang:locale},
     body:new Element(), getElementById:byId, createElement:() => new Element(),
@@ -93,7 +103,7 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa') {
     byId("draft").value = text;
     byId("draft").events.input();
   }
-  return {byId, packet, raw, captured, pending, file, field, load, loadFiles, edit, edits, eventHandlers, downloads};
+  return {byId, packet, raw, captured, pending, file, field, load, loadFiles, edit, edits, eventHandlers, downloads, navigation, timers};
 }
 
 test("restores local packets exactly, keeps disjoint work, and reopens the same packet idempotently", async () => {
@@ -671,4 +681,41 @@ test("English controls report the next action without changing Persian transfer 
   assert.deepEqual(clean.captured(), en.captured());
   clean.edit(0, "");
   assert.equal(clean.byId("draft-field-error").textContent, "Enter some text for this paragraph.");
+});
+
+test("workspace navigation protects drafts while keeping real local link behavior", () => {
+  const s = stage(4, {}, null, "en", true);
+  const a = s.byId("workspace-return");
+  const dialog = s.byId("workspace-leave-dialog");
+  const click = (props = {}) => {
+    const event = {button:0, defaultPrevented:false, preventDefault() { this.defaultPrevented = true; }, ...props};
+    a.events.click(event);
+    return event.defaultPrevented;
+  };
+  const nativeWarning = () => {
+    let prompted = false;
+    s.eventHandlers.beforeunload({preventDefault() { prompted = true; }});
+    return prompted;
+  };
+  assert.equal(click(), false);
+  assert.equal(dialog.open, false);
+  s.edit(0, "پیش‌نویس");
+  assert.equal(click({ctrlKey:true}), false);
+  assert.equal(click({button:1}), false);
+  assert.equal(click(), true);
+  assert.equal(dialog.open, true);
+  s.byId("workspace-keep-editing").events.click();
+  assert.equal(dialog.open, false);
+  assert.equal(a.focused, true);
+  assert.deepEqual(s.pending(), s.edits([[0, "پیش‌نویس"]]));
+  assert.equal(nativeWarning(), true);
+  assert.equal(click(), true);
+  s.byId("workspace-leave-chapter").events.click();
+  assert.deepEqual(s.navigation, ["file:///synthetic/index.html"]);
+  assert.equal(nativeWarning(), false, "confirmed navigation consumes one native warning");
+  assert.equal(nativeWarning(), true);
+  assert.equal(click(), true);
+  s.byId("workspace-leave-chapter").events.click();
+  s.timers.at(-1)();
+  assert.equal(nativeWarning(), true, "failed navigation rearms the native warning");
 });
