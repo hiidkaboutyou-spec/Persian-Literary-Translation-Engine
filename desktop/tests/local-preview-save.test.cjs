@@ -353,5 +353,42 @@ test("the private browser workspace sends only the selected book and shares the 
   finish(true);
   await stale;
   assert.equal(button.disabled, true);
+  assert.equal(element("browser-workspace-status").textContent, "");
   assert.equal(element("notice").textContent, "");
+});
+
+test("the browser handoff explains the local folder, then retains next steps after a successful save", async () => {
+  let finish;
+  const { ctx, element } = harness(() => new Promise(resolve => { finish = resolve; }));
+  const status = element("browser-workspace-status");
+  const button = element("save-browser-workspace");
+  vm.runInContext('state.snapshot = { translation: { state:"completed", completed_chapters:2, total_chapters:2 } }; updateBrowserWorkspaceControl();',ctx);
+  assert.match(element("browser-workspace-help").textContent, /choose a folder/i);
+  const pending = button.events.click();
+  assert.match(status.textContent, /choose.*folder/i);
+  finish(true);
+  await pending;
+  assert.match(status.textContent, /saved.*literary-browser-workspace.*index\.html/i);
+  assert.match(status.textContent, /Review offline edit/);
+  vm.runInContext("updateBrowserWorkspaceControl();", ctx);
+  assert.match(status.textContent, /saved/i);
+  vm.runInContext("state.projectSelectionEpoch++; updateBrowserWorkspaceControl();", ctx);
+  assert.equal(status.textContent, "");
+});
+
+test("cancel and failure never claim that a private copy was saved", async () => {
+  let failure = false;
+  const { ctx, element } = harness(async () => {
+    if (failure) throw new Error("The folder already exists.");
+    return false;
+  });
+  const button = element("save-browser-workspace");
+  const status = element("browser-workspace-status");
+  vm.runInContext('state.snapshot = { translation: { state:"completed", completed_chapters:1, total_chapters:1 } }; updateBrowserWorkspaceControl();',ctx);
+  await button.events.click();
+  assert.equal(status.textContent, "");
+  failure = true;
+  await button.events.click();
+  assert.match(status.textContent, /could not save.*folder already exists/i);
+  assert.equal(button.disabled, false);
 });
