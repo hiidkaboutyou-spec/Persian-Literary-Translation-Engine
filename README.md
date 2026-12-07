@@ -252,7 +252,8 @@ The OpenAI provider disables response storage in its API requests. Secrets are n
 
 ### Private offline browser editing
 
-For a completed translation, export a private workspace with a chapter list:
+For a completed translation, use **Save private browser workspace** in the
+desktop Workflow view, or export the same private chapter list from the CLI:
 
 ~~~bash
 literary-engine project workspace-html ./my-book ./book-browser
