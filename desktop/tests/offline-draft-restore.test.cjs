@@ -546,3 +546,33 @@ test("rejects unbounded selection before reading and compares files to edits mad
   assert.match(await pending,/پیش‌نویس‌های باز فرق دارد/);
   assert.deepEqual(s.pending(),s.edits([[1,"تغییر تازه‌ای که هنوز باز است"]]));
 });
+
+test("reports batch errors by selection number without revealing local names or staging edits", async () => {
+  const s = stage(5, {}, "a".repeat(64));
+  s.edit(4,"کار محلی");
+  const start=s.captured();
+  const secretName="PRIVATE-FILE-WITH-PERSON-NAME.json";
+  const make=raw=>({...s.file(raw),name:secretName});
+  const two=make(s.raw([[1,"بند دوم"]]));
+  const title=raw=>make(JSON.stringify({version:4,project_id:"synthetic-project",chapter_index:0,
+    title:{basis:"a".repeat(64),new_title:raw},edits:[]}));
+  const wrong=s.packet([[0,"متن دیگر"]]);wrong.chapter_index=42;
+  const cases=[
+    [[two,make("{")],/^فایل ۲:.*دانلودشده/],
+    [[two,make(JSON.stringify(wrong))],/^فایل ۲:.*هم‌خوان نیست/],
+    [[two,make(new Uint8Array(0))],/^فایل ۲:.*۲ میبی‌بایت/],
+    [[two,make(Uint8Array.from([0xc3,0x28]))],/^فایل ۲:.*خواندن فایل/],
+    [[two,title("قبلی"),title("قبلی"),title("بعدی")],/فایل‌های ۲ و ۴ برای عنوان فصل/],
+    [[title("عنوان"),two,two,make(s.raw([[1,"متعارض"]]))],/فایل‌های ۲ و ۴ برای بند ۲/],
+    [[two,make(s.raw([[4,"متعارض"]]))],/^فایل ۲:.*پیش‌نویس‌های باز فرق دارد/],
+  ];
+  for (const [files, pattern] of cases) {
+    const message=await s.loadFiles(...files);
+    assert.match(message,pattern);
+    assert.ok(!message.includes(secretName));
+    assert.deepEqual(s.captured(),start);
+  }
+  assert.equal(s.byId("restore-conflict-target").hidden,false);
+  assert.equal(s.byId("paragraph").value,"4");
+  assert.equal(s.field.disabled,false);
+});

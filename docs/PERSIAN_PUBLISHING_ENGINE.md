@@ -76,7 +76,9 @@ If any addressed saved paragraph changed, a draft disagrees, or a file
 cannot be read, the entire selection is rejected without overwriting a
 draft. Matching duplicate changes are counted once. You can select up to
 64 files totaling 4 MiB; the combined draft still has the original
-64-paragraph and 2 MiB packet limits. For a conflicting local draft,
+64-paragraph and 2 MiB packet limits. A failed selection identifies
+the affected file by its selection order, or both file numbers when
+drafts disagree, without exposing file names or adding partial edits. For a conflicting local draft,
 the browser offers to focus the first affected title or paragraph without
 switching focus automatically or importing part of the file.
 Nonoverlapping local drafts are kept. The browser checks the exact encoded
