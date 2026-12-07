@@ -8,17 +8,18 @@
 <title>Offline chapter editor</title>
 <style>__STYLE__</style>
 </head>
-<body>
+<body class="document-editor">
 <main>
 <header>
 __WORKSPACE_RETURN__
-<h1>Offline chapter editor</h1>
+<h1 class="document-sr">Offline chapter editor</h1>
 <p id="book" dir="auto"></p>
 <h2 id="chapter" dir="auto"></h2>
 <p class="editor-jump-row"><a class="editor-jump" href="#draft">Jump to Persian text</a></p>
-<p>Edit the Persian text here, then download your chapter edits. Keep existing link and emphasis markers. Downloading does not save to the project. These files contain manuscript text. Keep them private.</p>
+<p class="document-help">Download edits to apply them later. Keep the manuscript files private and leave link and emphasis markers intact.</p>
 <noscript>This page needs JavaScript to run locally in your browser.</noscript>
 </header>
+<details class="document-title-tools"><summary>Edit chapter title</summary>
 <section class="title-draft" id="title-draft-panel" hidden>
 <label for="title-draft">Chapter title</label>
 <input type="text" id="title-draft" lang="fa" dir="auto" maxlength="2048" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="title-help title-field-error" disabled>
@@ -26,10 +27,14 @@ __WORKSPACE_RETURN__
 <p id="title-field-error" hidden></p>
 <button type="button" id="download-title" aria-describedby="title-help" disabled>Download title only</button>
 </section>
+</details>
+<div class="paragraph-bar">
 <label for="paragraph">Choose a paragraph</label>
 <select id="paragraph" disabled></select>
 <label class="view-filter"><input type="checkbox" id="dirty-only" disabled> Show edited paragraphs only</label>
-<section class="chapter-find" aria-label="Find in chapter">
+</div>
+<details class="chapter-find">
+<summary>Find in chapter</summary>
 <label for="find-text">Search source and Persian text in this chapter</label>
 <div class="find-controls">
 <input type="search" id="find-text" dir="auto" maxlength="256" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="find-result" disabled>
@@ -37,7 +42,7 @@ __WORKSPACE_RETURN__
 <button type="button" id="find-next" aria-label="Next matching paragraph" disabled>Next</button>
 </div>
 <p id="find-result" role="status"></p>
-</section>
+</details>
 <div class="content">
 <section>
 <h2 class="field-title">Source text</h2>
@@ -61,7 +66,8 @@ __WORKSPACE_RETURN__
 </div>
 <p id="status" role="status"></p>
 <button type="button" id="fix-draft" aria-describedby="status" hidden></button>
-<section class="restore-drafts" aria-label="Restore drafts">
+<details class="restore-drafts" aria-label="Restore drafts">
+<summary>Open a draft file</summary>
 <label for="restore-file">Open draft files for this chapter</label>
 <p id="restore-help">Choose one or more draft files for this chapter. If any file cannot open, none are added. Nothing is saved to the project.</p>
 <input type="file" id="restore-file" multiple accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>

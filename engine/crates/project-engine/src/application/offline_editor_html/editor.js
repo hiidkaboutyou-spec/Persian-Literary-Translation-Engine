@@ -63,6 +63,11 @@ const choices = snapshot.paragraphs.map((_, index) => {
   return option;
 });
 
+function revealTitleTools() {
+  const panel = titleInput.closest?.(".document-title-tools");
+  if (panel) panel.open = true;
+}
+
 function redrawPicker(preferred) {
   if (!drafts.size) filter.checked = false;
   const visible = filter.checked
@@ -136,6 +141,7 @@ function showConflictTarget(location) {
 
 conflictTarget.addEventListener("click", () => {
   if (conflictLocation === "title") {
+    revealTitleTools();
     titleInput.focus();
   } else if (conflictLocation !== null) {
     const index = conflictLocation;
@@ -358,6 +364,7 @@ function refreshControls() {
 
 fixDraft.addEventListener("click", () => {
   if (invalidLocation === "title") {
+    revealTitleTools();
     titleInput.focus();
   } else if (invalidLocation !== null) {
     // The invalid paragraph is a draft and is already present in either view.
@@ -381,6 +388,8 @@ function show() {
 }
 
 byId("title-draft-panel").hidden = titleInput.disabled = !canEditTitle;
+const titleTools = titleInput.closest?.(".document-title-tools");
+if (titleTools) titleTools.hidden = !canEditTitle;
 if (canEditTitle) {
   titleInput.value = snapshot.title;
   titleInput.addEventListener("input", () => {
