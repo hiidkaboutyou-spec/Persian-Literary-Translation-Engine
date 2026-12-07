@@ -1028,6 +1028,16 @@ impl ApplicationService {
         super::offline_editor_html::render(&snapshot, language)
     }
 
+    /// Capture one browser workspace from a coherent, saved book state.
+    pub fn render_offline_book_workspace(
+        &self,
+        project: &Project,
+    ) -> Result<super::OfflineBookWorkspace, ApplicationError> {
+        let _lock = ProjectLock::acquire(&project.layout, "offline-book-workspace")?;
+        let manifest = load_manifest(&project.layout)?;
+        super::offline_editor_html::render_workspace(&project.layout, &manifest)
+    }
+
     /// Apply a locally selected file through the canonical checked save.
     /// The receipt carries only counts and freshness, never manuscript text.
     pub fn apply_offline_book_edit_file(

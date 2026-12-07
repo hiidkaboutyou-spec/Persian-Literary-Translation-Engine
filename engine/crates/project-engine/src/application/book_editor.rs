@@ -264,7 +264,20 @@ pub(super) fn read_chapter(
 ) -> Result<(Manuscript, TranslatedChapter), ApplicationError> {
     // Match the exact persisted source/plan eligibility used by preview and export.
     let manuscript = translation::load_publication_manuscript(layout, manifest)?;
-    let chapter = translation::get_translated_chapter(layout, chapter_index)?;
+    let source = manuscript
+        .chapters
+        .get(chapter_index)
+        .ok_or(ApplicationError::EditConflict)?;
+    let chapter = read_chapter_for_source(layout, source, chapter_index)?;
+    Ok((manuscript, chapter))
+}
+
+pub(super) fn read_chapter_for_source(
+    layout: &ProjectLayout,
+    source: &Chapter,
+    chapter_index: usize,
+) -> Result<TranslatedChapter, ApplicationError> {
+    let chapter = translation::get_translated_chapter_for_source(layout, source)?;
     let mut ids = std::collections::BTreeSet::new();
     if chapter.chapter_index != chapter_index
         || !chapter.paragraphs.iter().all(|paragraph| {
@@ -275,10 +288,7 @@ pub(super) fn read_chapter(
             "saved chapter identities do not match the offline editor target".into(),
         ));
     }
-    if manuscript.chapters.get(chapter_index).is_none() {
-        return Err(ApplicationError::EditConflict);
-    }
-    Ok((manuscript, chapter))
+    Ok(chapter)
 }
 
 // Browser layout editing deliberately admits only plain, exactly mapped

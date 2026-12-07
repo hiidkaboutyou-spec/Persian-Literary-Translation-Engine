@@ -85,3 +85,21 @@ textarea { resize: vertical; }
 :root[lang=en] :is(#title-field-error, #draft-field-error, #split-field-error) {
   padding-inline-start: .55rem; border-inline-start: 2px solid currentColor;
 }
+
+.workspace-caption { font-size: .75rem; letter-spacing: .12em; font-weight: 700; }
+:root[lang=en] .workspace-return { color: inherit; }
+:root[lang=en] :is(.workspace-return, .workspace-chapters a):focus-visible {
+  outline: 2px solid currentColor; outline-offset: 3px;
+}
+.workspace-chapters {
+  display: grid; gap: .6rem; list-style: none; padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+}
+.workspace-chapters a {
+  display: grid; gap: .25rem; padding: .8rem 1rem; text-decoration: none;
+  border: 1px solid var(--line); color: var(--ink); background: var(--card); border-radius: .65rem;
+  overflow-wrap: anywhere;
+}
+.workspace-chapters a span { font-size: .75rem; font-weight: 700; }
+.workspace-chapters a bdi { font-weight: 650; }
+.workspace-chapters a:hover bdi { text-decoration: underline; }
