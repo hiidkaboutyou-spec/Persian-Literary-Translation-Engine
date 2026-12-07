@@ -21,6 +21,7 @@ const state = {
   pilotSelectionEpoch: 0,
   editorLoadEpoch: 0,
   previewSaving: false,
+  browserWorkspaceStatus: null,
   publicationBusy: false,
   exportCopyCheckBusy: false,
   publicationMetadata: null,
@@ -206,8 +207,13 @@ function updateBrowserWorkspaceControl() {
   const ready = browserWorkspaceReady();
   $("save-browser-workspace").disabled = !ready || state.previewSaving || state.publicationMetadataBusy;
   $("browser-workspace-help").textContent = ready
-    ? "Open index.html in the new literary-browser-workspace folder. In Translation Editor, choose Review offline edit to apply a downloaded draft."
+    ? "Choose a folder for the private copy. The app creates a new literary-browser-workspace folder there."
     : "Finish or refresh the saved translation before saving a browser workspace.";
+  const status = $("browser-workspace-status");
+  const operation = state.browserWorkspaceStatus;
+  const message = operation?.selection.current() ? operation.message : "";
+  if (status.textContent !== message) status.textContent = message;
+  if (operation && !message) state.browserWorkspaceStatus = null;
 }
 
 function updateBookPreviewControls(enabled) {
@@ -2010,14 +2016,19 @@ $("save-browser-workspace").addEventListener("click", async () => {
   const selection = captureProjectSelection();
   if (!selection || !browserWorkspaceReady() || state.previewSaving || state.publicationMetadataBusy) return;
   state.previewSaving = true;
+  state.browserWorkspaceStatus = { selection, message: "Choose a folder in the save dialog." };
   updateBookPreviewControls(true);
   try {
     const saved = await invoke("save_local_browser_workspace", { projectRoot: selection.projectRoot });
-    if (saved && selection.current()) {
-      showNotice("Private browser workspace saved. Open index.html in the literary-browser-workspace folder.");
+    if (selection.current()) {
+      state.browserWorkspaceStatus = saved
+        ? { selection, message: "Private workspace saved. In literary-browser-workspace, open index.html in your browser. To bring back a downloaded draft, use Review offline edit in Translation Editor." }
+        : null;
     }
   } catch (error) {
-    if (selection.current()) showNotice(errorMessage(error), "error");
+    if (selection.current()) {
+      state.browserWorkspaceStatus = { selection, message: "Could not save the private workspace. " + errorMessage(error) };
+    }
   } finally {
     state.previewSaving = false;
     updateBookPreviewControls(Boolean(state.projectRoot));

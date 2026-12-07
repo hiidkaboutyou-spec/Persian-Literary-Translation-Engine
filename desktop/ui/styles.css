@@ -115,6 +115,8 @@ main { padding: 24px 30px 60px; min-width: 0; overflow-wrap: anywhere; }
 .empty-state { color: var(--muted); padding: 18px; text-align: center; }
 .list { display: grid; gap: 8px; max-height: 520px; overflow: auto; }
 .list-row { border: 1px solid var(--border); border-radius: 10px; padding: 11px; background: var(--panel-2); }
+.browser-workspace-status { overflow-wrap: anywhere; }
+.browser-workspace-status:empty { margin: 0; }
 .list-row .meta { color: var(--muted); font-size: 12px; margin-top: 5px; }
 .list-row .actions { display: flex; gap: 6px; margin-top: 8px; }
 .list.compact .list-row { padding: 8px 10px; }
