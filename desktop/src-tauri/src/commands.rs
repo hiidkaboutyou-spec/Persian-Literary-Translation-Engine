@@ -337,6 +337,33 @@ pub async fn save_local_book_preview(
 }
 
 #[tauri::command]
+pub async fn save_local_browser_workspace(
+    app: AppHandle,
+    project_root: String,
+) -> CommandResult<bool> {
+    let Some(parent) = app
+        .dialog()
+        .file()
+        .set_title("Choose where to create the private browser workspace folder")
+        .blocking_pick_folder()
+    else {
+        return Ok(false);
+    };
+    let folder = parent
+        .into_path()
+        .map_err(|_| internal("The selected destination must be a local folder."))?
+        .join("literary-browser-workspace");
+    blocking(move || {
+        let project = load_project(project_root)?;
+        ApplicationService
+            .render_offline_book_workspace(&project)?
+            .write_new_directory(&folder)
+    })
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
 pub async fn save_local_chapter_editor(
     app: AppHandle,
     project_root: String,

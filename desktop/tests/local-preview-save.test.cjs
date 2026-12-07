@@ -322,3 +322,36 @@ test("a title-only offline receipt says what was saved without claiming any pros
   assert.match(element("notice").textContent, /Title saved in chapter 1/);
   assert.doesNotMatch(element("notice").textContent, /0 paragraphs/);
 });
+
+test("the private browser workspace sends only the selected book and shares the native save dialog guard", async () => {
+  const calls = [];
+  let finish;
+  const { ctx, element } = harness((command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const button = element("save-browser-workspace");
+  assert.equal(button.disabled, true);
+  await button.events.click();
+  assert.equal(calls.length, 0);
+  vm.runInContext('state.snapshot = { translation: { state:"completed", completed_chapters:2, total_chapters:2, context_stale:true } }; updateBrowserWorkspaceControl();',ctx);
+  assert.equal(button.disabled, true);
+  vm.runInContext('state.snapshot.translation.context_stale = false; updateBrowserWorkspaceControl();',ctx);
+  assert.equal(button.disabled, false);
+  const pending = button.events.click();
+  assert.equal(button.disabled, true);
+  assert.equal(element("save-book-preview").disabled, true);
+  await element("save-book-preview").events.click();
+  await button.events.click();
+  assert.deepEqual(calls, [["save_local_browser_workspace",{projectRoot:"/project/book"}]]);
+  finish(false);
+  await pending;
+  assert.equal(button.disabled, false);
+  assert.equal(element("notice").textContent, "");
+  const stale = button.events.click();
+  vm.runInContext('state.projectRoot = "/other/book"; state.projectSelectionEpoch++; state.snapshot = null;',ctx);
+  finish(true);
+  await stale;
+  assert.equal(button.disabled, true);
+  assert.equal(element("notice").textContent, "");
+});

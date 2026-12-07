@@ -195,7 +195,23 @@ function previewHasPaper(profile) {
   return profile === "compact-paperback" || profile === "large-reading";
 }
 
+function browserWorkspaceReady() {
+  const translation = state.snapshot?.translation;
+  return Boolean(state.projectRoot && !state.translationRunning &&
+    translation?.state === "completed" && !translation.context_stale &&
+    translation.total_chapters > 0 && translation.completed_chapters === translation.total_chapters);
+}
+
+function updateBrowserWorkspaceControl() {
+  const ready = browserWorkspaceReady();
+  $("save-browser-workspace").disabled = !ready || state.previewSaving || state.publicationMetadataBusy;
+  $("browser-workspace-help").textContent = ready
+    ? "Open index.html in the new literary-browser-workspace folder. In Translation Editor, choose Review offline edit to apply a downloaded draft."
+    : "Finish or refresh the saved translation before saving a browser workspace.";
+}
+
 function updateBookPreviewControls(enabled) {
+  updateBrowserWorkspaceControl();
   const disabled = !enabled || state.previewSaving || state.publicationMetadataBusy;
   updatePublicationMetadataControls();
   const paper = $("preview-print-profile").value;
@@ -312,6 +328,7 @@ function renderSnapshot(snapshot) {
     $("export-copy-results").replaceChildren();
   }
   state.snapshot = snapshot;
+  updateBrowserWorkspaceControl();
   refreshChapterNavigationControls();
   updatePublicationControls(Boolean(state.projectRoot));
   updateExportCopyCheck();
@@ -499,6 +516,7 @@ async function runTranslation(command) {
   const selection = captureProjectSelection();
   if (!selection || state.translationRunning) return;
   state.translationRunning = selection;
+  updateBrowserWorkspaceControl();
   startProgressPolling(selection);
   try {
     await withProjectResponse(command, { input: translationInput() }, async (progress) => {
@@ -510,6 +528,7 @@ async function runTranslation(command) {
     }, selection);
   } finally {
     state.translationRunning = false;
+    updateBrowserWorkspaceControl();
     stopProgressPolling();
   }
 }
@@ -1963,6 +1982,24 @@ $("save-book-preview").addEventListener("click", async () => {
     const saved = await invoke("save_local_book_preview", args);
     if (saved && selection.current()) {
       showNotice("Private HTML preview saved. Open the file locally to view it.");
+    }
+  } catch (error) {
+    if (selection.current()) showNotice(errorMessage(error), "error");
+  } finally {
+    state.previewSaving = false;
+    updateBookPreviewControls(Boolean(state.projectRoot));
+  }
+});
+
+$("save-browser-workspace").addEventListener("click", async () => {
+  const selection = captureProjectSelection();
+  if (!selection || !browserWorkspaceReady() || state.previewSaving || state.publicationMetadataBusy) return;
+  state.previewSaving = true;
+  updateBookPreviewControls(true);
+  try {
+    const saved = await invoke("save_local_browser_workspace", { projectRoot: selection.projectRoot });
+    if (saved && selection.current()) {
+      showNotice("Private browser workspace saved. Open index.html in the literary-browser-workspace folder.");
     }
   } catch (error) {
     if (selection.current()) showNotice(errorMessage(error), "error");
