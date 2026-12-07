@@ -79,7 +79,10 @@ switching focus automatically or importing part of the file.
 Nonoverlapping local drafts are kept. The browser checks the exact encoded
 size of the chapter packet before enabling Download, including escaped
 characters and the heading and paragraph metadata. An oversized draft
-stays in the editor so you can shorten it or download fewer changes.
+stays in the editor. **Download only this paragraph** and **Download only the
+chapter title** create independent local files without clearing other
+drafts, even when the whole chapter packet is over the limit. A downloaded
+selection does not save anything in the project or clear the unload warning.
 Reopening does not use browser storage or perform any saves; the existing
 checked `project editor-apply` command still owns CLI persistence.
 Run `project editor-review <dir> <edit.json>` to check the whole packet
