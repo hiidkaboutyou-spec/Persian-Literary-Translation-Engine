@@ -942,3 +942,28 @@ test("private manuscript fields opt out of browser text assistance without rewri
     fields.forEach((name,index) => assert.ok(field.includes(`${name}="${values[index]}"`)));
   }
 });
+
+test("Unicode line separators never submit a title-only or atomic chapter save", async () => {
+  const calls = [];
+  const ui = batchHarness((name, args) => {
+    calls.push({name,args});
+    return Promise.resolve({title_revision_count:1,saved_paragraphs:1,plain_text_refreshed:true});
+  });
+  const title = ui.nodes.get("editor-chapter-title");
+  const save = ui.nodes.get("save-chapter-title");
+  ui.rows[0][0].value = "بندِ من\u2028سطر دوم";
+  for (const code of ["\u2028", "\u2029"]) {
+    title.value = "عنوان" + code + "دوم";
+    await save.events.click();
+    await ui.batch.events.click();
+    assert.equal(calls.length, 0);
+    assert.equal(title.value, "عنوان" + code + "دوم");
+    assert.equal(ui.rows[0][0].value, "بندِ من\u2028سطر دوم");
+  }
+  title.value = "عنوانِ نیم‌فاصله‌دار";
+  await ui.batch.events.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "apply_chapter_save");
+  assert.equal(calls[0].args.input.title.new_title, "عنوانِ نیم‌فاصله‌دار");
+  assert.equal(calls[0].args.input.prose.edits[0].new_text, "بندِ من\u2028سطر دوم");
+});

@@ -1243,11 +1243,17 @@ function recordSavedTitle(editor, title, count) {
   if (currentChapterEditor(editor)) renderChapterMeta(editor.chapter, title);
 }
 
+function chapterTitleLineProblem(title) {
+  return !title.trim() ? "Enter a nonempty chapter title."
+    : /[\p{Cc}\u2028\u2029]/u.test(title) ? "Keep the chapter title on one line." : null;
+}
+
 async function saveChapterTitle(editor) {
   if (!currentChapterEditor(editor) || $("save-chapter-title").disabled) return;
   const title = $("editor-chapter-title").value;
   if (title === editor.savedTitle) return showNotice("No unsaved title change.");
-  if (!title.trim()) return showNotice("Enter a nonempty chapter title.", "error");
+  const problem = chapterTitleLineProblem(title);
+  if (problem) return showNotice(problem, "error");
   setChapterWritePending(true);
   try {
     const count = await invoke("apply_chapter_title_revision", {
@@ -1281,7 +1287,8 @@ $("save-chapter-revisions").addEventListener("click", async () => {
   if (titleDirty && editor.titleStale) {
     return showNotice("Copy any unsaved drafts, then reload the stale chapter before saving all.", "error");
   }
-  if (titleDirty && !title.trim()) return showNotice("Enter a nonempty chapter title.", "error");
+  const problem = titleDirty ? chapterTitleLineProblem(title) : null;
+  if (problem) return showNotice(problem, "error");
   if (!drafts.length) return titleDirty ? saveChapterTitle(editor) : showNotice("No unsaved changes.");
   if (drafts.length > 64) return showNotice("Save at most 64 changed paragraphs at a time; use individual saves for larger sets.", "error");
   if (drafts.some(({row}) => row.stale)) {

@@ -618,3 +618,31 @@ test("associates field-local errors without relying on the global first error or
   assert.equal(issue("draft").hidden,true);
   assert.equal(s.captured().edits.length,2);
 });
+
+test("a title cannot contain a Unicode line or paragraph separator, including in an imported batch", async () => {
+  const basis = "c".repeat(64);
+  const s = stage(3, {}, basis);
+  const title = s.byId("title-draft");
+  s.edit(0, "این بند\u2028عمداً چندسطره است.");
+  const original = s.pending();
+  for (const code of ["\u2028", "\u2029"]) {
+    const broken = "عنوان" + code + "دوم";
+    title.value = broken;
+    title.events.input();
+    assert.equal(title.attrs.get("aria-invalid"), "true");
+    assert.equal(s.byId("download").disabled, true);
+    assert.equal(s.byId("download-title").disabled, true);
+    assert.equal(s.byId("download-paragraph").disabled, false);
+    assert.match(await s.load(JSON.stringify({
+      version:4, project_id:"synthetic-project", chapter_index:0,
+      title:{basis,new_title:broken}, edits:[],
+    })), /هیچ پیش‌نویسی تغییر نکرد/);
+    assert.equal(title.value, broken);
+    assert.deepEqual(s.pending(), original);
+  }
+  title.value = "عنوانِ نیم‌فاصله‌دار؛ ۲۰۲۶";
+  title.events.input();
+  assert.equal(title.attrs.has("aria-invalid"), false);
+  assert.equal(s.captured().title.new_title, title.value);
+  assert.deepEqual(s.pending(), original);
+});

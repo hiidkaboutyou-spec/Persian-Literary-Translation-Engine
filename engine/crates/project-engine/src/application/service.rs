@@ -119,10 +119,8 @@ pub struct CheckedChapterSaveCommit {
 
 impl CheckedChapterTitle {
     fn validate(&self) -> Result<(), ApplicationError> {
-        if self.new_title.len() > 2 * 1024
-            || self.expected_title.len() > 8 * 1024
-            || !book_editor::valid_publication_text(&self.new_title)
-            || self.new_title.chars().any(char::is_control)
+        if self.expected_title.len() > 8 * 1024
+            || !book_editor::valid_publication_title(&self.new_title)
             || [
                 &self.project_id,
                 &self.chapter_id,

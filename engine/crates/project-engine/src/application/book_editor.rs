@@ -108,11 +108,7 @@ pub(super) struct OfflineTitleEdit {
 impl OfflineTitleEditBundle {
     pub(super) fn validated_edits(&self) -> Result<Vec<BookEditDraft<'_>>, ApplicationError> {
         validate_header(self.version, 4, &self.project_id)?;
-        if !is_sha256_hex(&self.title.basis)
-            || self.title.new_title.len() > 2 * 1024
-            || !valid_publication_text(&self.title.new_title)
-            || self.title.new_title.chars().any(char::is_control)
-        {
+        if !is_sha256_hex(&self.title.basis) || !valid_publication_title(&self.title.new_title) {
             return Err(ApplicationError::InvalidProject(
                 "invalid offline chapter-title draft".into(),
             ));
@@ -251,6 +247,14 @@ pub(super) fn valid_publication_text(text: &str) -> bool {
         && text.chars().all(|c| {
             matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
         })
+}
+
+pub(super) fn valid_publication_title(title: &str) -> bool {
+    title.len() <= 2 * 1024
+        && valid_publication_text(title)
+        && !title
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
 pub(super) fn read_chapter(
@@ -413,4 +417,35 @@ pub(super) fn basis(
     let bytes = serde_json::to_vec(&state)
         .map_err(|_| ApplicationError::Internal("could not encode editor baseline".into()))?;
     Ok(sha256_hex(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_title_has_no_unicode_line_separators_without_normalizing_prose() {
+        for separator in ['\u{2028}', '\u{2029}'] {
+            let text = format!("عنوان{separator}دوم");
+            assert!(valid_publication_text(&text));
+            assert!(!valid_publication_title(&text));
+            let packet = OfflineTitleEditBundle {
+                version: 4,
+                project_id: "synthetic-project".into(),
+                chapter_index: 0,
+                title: OfflineTitleEdit {
+                    basis: "a".repeat(64),
+                    new_title: text.clone(),
+                },
+                edits: Vec::new(),
+            };
+            assert!(packet.validated_edits().is_err());
+        }
+        assert!(valid_publication_title("عنوانِ نیم‌فاصله‌دار؛ ۲۰۲۶"));
+        assert!(valid_publication_title(&"آ".repeat(1024)));
+        assert!(!valid_publication_title(&"آ".repeat(1025)));
+        for invalid in ["\u{0085}", "عنوان\nدوم", "\tعنوان", "\u{FFFE}"] {
+            assert!(!valid_publication_title(invalid));
+        }
+    }
 }

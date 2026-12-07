@@ -50,7 +50,7 @@ const validSplit = text => {
 };
 const encoder = new TextEncoder();
 const validTitle = text => validText(text, encoder.encode(text).length) &&
-  encoder.encode(text).length <= 2048 && !/\p{Cc}/u.test(text);
+  encoder.encode(text).length <= 2048 && !/[\p{Cc}\u2028\u2029]/u.test(text);
 const format = new Intl.NumberFormat("fa");
 byId("book").textContent = snapshot.project_name;
 byId("chapter").textContent = snapshot.title;
