@@ -60,6 +60,7 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa', workspace 
     dialog.showModal = () => { dialog.open = true; };
     dialog.close = () => { dialog.open = false; dialog.events.close(); };
   }
+  byId("source-toggle").setAttribute("aria-expanded", "false");
   byId("snapshot").textContent = JSON.stringify(snapshot);
   const eventHandlers = {};
   const context = vm.createContext({ TextEncoder, TextDecoder, Blob, setTimeout(callback) { timers.push(callback); }, URL:{
@@ -718,4 +719,25 @@ test("workspace navigation protects drafts while keeping real local link behavio
   s.byId("workspace-leave-chapter").events.click();
   s.timers.at(-1)();
   assert.equal(nativeWarning(), true, "failed navigation rearms the native warning");
+});
+
+test("the source disclosure preserves the Persian edit and selected paragraph in both locales", () => {
+  for (const locale of ["en", "fa"]) {
+    const s = stage(3, {}, null, locale);
+    const toggle = s.byId("source-toggle");
+    const panel = s.byId("source-panel");
+    const text = "نسخهٔ دوم را در فصل ۳ می‌خوانم (Chapter 3).";
+    s.edit(1, text);
+    assert.equal(toggle.attrs.get("aria-expanded"), "false");
+    assert.equal(panel.attrs.has("data-collapsed"), true);
+    toggle.events.click();
+    assert.equal(toggle.attrs.get("aria-expanded"), "true");
+    assert.equal(panel.attrs.has("data-collapsed"), false);
+    assert.equal(s.byId("source").textContent, "English 1");
+    assert.equal(s.byId("paragraph").value, "1");
+    toggle.events.click();
+    assert.equal(toggle.attrs.get("aria-expanded"), "false");
+    assert.equal(s.byId("draft").value, text);
+    assert.deepEqual(s.pending(), s.edits([[1, text]]));
+  }
 });
