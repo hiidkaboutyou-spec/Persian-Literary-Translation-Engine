@@ -14,6 +14,8 @@ const saveParagraph = byId("download-paragraph");
 const saveTitle = byId("download-title");
 const discard = byId("discard");
 const status = byId("status");
+const fixDraft = byId("fix-draft");
+let invalidLocation = null;
 const restore = byId("restore-file");
 const restoreStatus = byId("restore-status");
 const conflictTarget = byId("restore-conflict-target");
@@ -77,7 +79,10 @@ function packetEdit(entry, text, split) {
 
 function prepareDraft(entry, text, bytes, split) {
   const edit = packetEdit(entry, text, split);
-  return {text, bytes, split, edit, packetBytes: encoder.encode(JSON.stringify(edit)).length};
+  return {
+    text, split, edit, packetBytes: encoder.encode(JSON.stringify(edit)).length,
+    invalidText: !validText(text, bytes), invalidSplit: split && !validSplit(text),
+  };
 }
 
 function packetHeader(pending, title) {
@@ -261,16 +266,20 @@ function moveToMatch(direction) {
 }
 
 function validDraft(item) {
-  return Boolean(item && validText(item.text, item.bytes) && (!item.split || validSplit(item.text)));
+  return Boolean(item && !item.invalidText && !item.invalidSplit);
 }
 
 function refreshControls() {
   updateFind();
   filter.disabled = !drafts.size;
   discard.disabled = !drafts.has(current()?.paragraph_id);
-  const pending = Array.from(drafts.values());
-  const invalid = pending.some(x => !validText(x.text, x.bytes));
-  const invalidSplit = pending.some(x => x.split && !validSplit(x.text));
+  let invalid = Infinity;
+  let invalidSplit = Infinity;
+  for (const [id, item] of drafts) {
+    const index = indexById.get(id);
+    if (item.invalidText) invalid = Math.min(index, invalid);
+    if (item.invalidSplit) invalidSplit = Math.min(index, invalidSplit);
+  }
   const tooLarge = !packetFits(drafts, pendingTitle);
   const titleChanged = pendingTitle !== null;
   const invalidTitle = titleChanged && !validTitle(pendingTitle);
@@ -278,17 +287,35 @@ function refreshControls() {
     ...(titleChanged ? ["عنوان فصل"] : []),
     ...(drafts.size ? [`${format.format(drafts.size)} بند`] : []),
   ];
-  save.disabled = !changed.length || invalid || invalidSplit || invalidTitle || tooLarge;
+  invalidLocation = invalidTitle ? "title" : invalid < Infinity ? invalid
+    : invalidSplit < Infinity ? invalidSplit : null;
+  fixDraft.hidden = invalidLocation === null;
+  fixDraft.textContent = invalidLocation === null ? "" : invalidLocation === "title"
+    ? "رفتن به عنوان فصل برای اصلاح"
+    : `رفتن به بند ${format.format(invalidLocation + 1)} برای اصلاح`;
+  save.disabled = !changed.length || invalidLocation !== null || tooLarge;
   saveParagraph.disabled = !validDraft(drafts.get(current()?.paragraph_id));
   saveTitle.disabled = !titleChanged || invalidTitle;
   status.textContent = invalidTitle
     ? "عنوان فصل باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد."
-    : invalid
-    ? "یکی از بندهای ویرایش‌شده خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است."
-    : invalidSplit ? "برای بندهای علامت‌خورده، دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار."
+    : invalid < Infinity
+    ? `بند ${format.format(invalid + 1)} خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است.`
+    : invalidSplit < Infinity
+    ? `در بند ${format.format(invalidSplit + 1)} دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار.`
     : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
     : changed.length ? `${changed.join(" و ")} هنوز در پروژه ذخیره نشده.` : "";
 }
+
+fixDraft.addEventListener("click", () => {
+  if (invalidLocation === "title") {
+    titleInput.focus();
+  } else if (invalidLocation !== null) {
+    // The invalid paragraph is a draft and is already present in either view.
+    picker.value = String(invalidLocation);
+    show();
+    draft.focus();
+  }
+});
 
 function show() {
   const paragraph = current();
