@@ -7,25 +7,41 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#workspace-main">Skip to workspace</a>
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-mark">PL</span>
+        <span class="brand-mark" aria-hidden="true">L</span>
         <div>
           <strong>Literary Engine</strong>
           <small>English → Persian</small>
         </div>
       </div>
       <nav id="nav" aria-label="Project sections">
-        <button class="nav-item active" data-view="home" aria-current="page">Project</button>
-        <button class="nav-item" data-view="workflow">Workflow</button>
-        <button class="nav-item" data-view="review">Intelligence Review</button>
-        <button class="nav-item" data-view="canon">Canon</button>
-        <button class="nav-item" data-view="editor">Translation Editor</button>
-        <button class="nav-item" data-view="literary">Literary Review</button>
-        <button class="nav-item" data-view="pilot">Pilot Review</button>
-        <button class="nav-item" data-view="history">History</button>
-        <button class="nav-item" data-view="provider">Provider</button>
+        <div class="nav-group" role="group" aria-labelledby="nav-book">
+          <span id="nav-book" class="nav-label">Book</span>
+          <div class="nav-links">
+            <button class="nav-item active" data-view="home" aria-current="page">Project</button>
+            <button class="nav-item" data-view="workflow">Workflow</button>
+            <button class="nav-item" data-view="editor">Translation Editor</button>
+          </div>
+        </div>
+        <div class="nav-group" role="group" aria-labelledby="nav-review">
+          <span id="nav-review" class="nav-label">Review</span>
+          <div class="nav-links">
+            <button class="nav-item" data-view="review">Intelligence Review</button>
+            <button class="nav-item" data-view="canon">Canon</button>
+            <button class="nav-item" data-view="literary">Literary Review</button>
+            <button class="nav-item" data-view="pilot">Pilot Review</button>
+          </div>
+        </div>
+        <div class="nav-group" role="group" aria-labelledby="nav-settings">
+          <span id="nav-settings" class="nav-label">Project tools</span>
+          <div class="nav-links">
+            <button class="nav-item" data-view="history">History</button>
+            <button class="nav-item" data-view="provider">Provider</button>
+          </div>
+        </div>
       </nav>
       <div class="project-chip">
         <small>Current project</small>
@@ -33,7 +49,7 @@
       </div>
     </aside>
 
-    <main>
+    <main id="workspace-main" tabindex="-1">
       <header class="topbar">
         <div>
           <h1 id="view-title">Project</h1>
@@ -45,10 +61,22 @@
       <div id="notice" class="notice hidden" role="status"></div>
 
       <section class="view active" data-view-panel="home">
+        <div class="workspace-start">
+          <div class="workspace-intro">
+            <p class="workspace-label">LOCAL TRANSLATION WORKSPACE</p>
+            <h2>Make the book yours in Persian.</h2>
+            <p>Bring in an English manuscript, review its Persian translation, and prepare the book for readers.</p>
+          </div>
+          <ol class="workspace-steps" aria-label="How the workspace works">
+            <li><span>01</span> Import a manuscript</li>
+            <li><span>02</span> Translate and review</li>
+            <li><span>03</span> Prepare the exports</li>
+          </ol>
+        </div>
         <div class="grid two">
           <article class="card">
             <h2>Open project</h2>
-            <p>Choose an existing project folder containing <code>project.json</code>.</p>
+            <p>Pick the folder where you saved this translation project.</p>
             <div class="button-row">
               <button id="pick-open-root" class="primary">Choose folder</button>
               <button id="refresh-project" disabled>Refresh</button>
@@ -56,6 +84,7 @@
           </article>
           <article class="card">
             <h2>Create project</h2>
+            <p>Choose an empty folder for a new book project.</p>
             <label>Project name<input id="new-project-name" value="Untitled Translation"></label>
             <div class="button-row">
               <button id="create-project" class="primary">Choose folder & create</button>
@@ -65,7 +94,7 @@
 
         <article class="card">
           <div class="card-heading">
-            <div><h2>Project snapshot</h2><p>Derived from the application layer; no UI-side state guessing.</p></div>
+            <div><h2>Project overview</h2><p>See the imported manuscript, translation progress, and latest exports.</p></div>
             <div class="button-row">
               <button id="verify-source" disabled>Verify source</button>
               <button id="verify-export-copies" disabled>Check exported copies</button>

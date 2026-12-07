@@ -1,0 +1,21 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+
+test("workspace gives each section a single navigation control and retains keyboard entry", () => {
+  const links = [...html.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]);
+  const panels = [...html.matchAll(/data-view-panel="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(links, ["home", "workflow", "editor", "review", "canon", "literary", "pilot", "history", "provider"]);
+  assert.deepEqual(links.toSorted(), panels.toSorted());
+  assert.equal((html.match(/aria-current="page"/g) ?? []).length, 1);
+  assert.match(html, /href="#workspace-main">Skip to workspace/);
+  assert.match(html, /<main id="workspace-main" tabindex="-1">/);
+  for (const id of ["nav-book", "nav-review", "nav-settings"]) {
+    assert.ok(html.includes('role="group" aria-labelledby="' + id + '"'));
+    assert.ok(html.includes('id="' + id + '" class="nav-label"'));
+  }
+});
