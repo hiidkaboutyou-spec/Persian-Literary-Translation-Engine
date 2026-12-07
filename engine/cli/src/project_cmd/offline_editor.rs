@@ -1,10 +1,22 @@
 use super::{has_html_extension, open, project_path, write_new_local_html, Result};
-use project_engine::application::{ApplicationService, VecEventSink};
+use project_engine::application::{ApplicationService, OfflineEditorLanguage, VecEventSink};
 use std::path::Path;
 
 pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Result<()> {
-    let [_, chapter, destination] = args else {
-        return Err("Usage: project editor-html <dir> <1-based chapter> <new .html file>".into());
+    let (chapter, destination, language) = match args {
+        [_, chapter, destination] => (chapter, destination, OfflineEditorLanguage::Persian),
+        [_, chapter, destination, flag, locale] if flag == "--ui-language" => {
+            let language = match locale.as_str() {
+                "en" => OfflineEditorLanguage::English,
+                "fa" => OfflineEditorLanguage::Persian,
+                _ => return Err("editor interface language must be en or fa".into()),
+            };
+            (chapter, destination, language)
+        }
+        _ => return Err(
+            "Usage: project editor-html <dir> <1-based chapter> <new .html file> [--ui-language en|fa]"
+                .into(),
+        ),
     };
     let index = chapter
         .parse::<usize>()
@@ -17,7 +29,7 @@ pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Resul
     }
     let project = open(service, &project_path(args, true)?)?;
     let html = service
-        .render_offline_book_editor_html(&project, index)
+        .render_offline_book_editor_html_with_language(&project, index, language)
         .map_err(|error| error.to_string())?;
     write_new_local_html(destination, &html, "editor")?;
     println!("Local editor file created. Open it in your browser and keep it private.");

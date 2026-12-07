@@ -10,7 +10,7 @@ const asset = path.resolve(__dirname,
   "../../engine/crates/project-engine/src/application/offline_editor_html/editor.js");
 const editor = fs.readFileSync(asset, "utf8");
 
-function stage(count = 4, models = {}, heading = null) {
+function stage(count = 4, models = {}, heading = null, locale = 'fa') {
   const snapshot = {
     project_id: "synthetic-project",
     chapter_index: 0,
@@ -59,6 +59,7 @@ function stage(count = 4, models = {}, heading = null) {
   }, window:{
     addEventListener(event,callback) { eventHandlers[event] = callback; },
   }, document:{
+    documentElement:{lang:locale},
     body:new Element(), getElementById:byId, createElement:() => new Element(),
     createDocumentFragment:() => Object.assign(new Element(),{fragment:true}),
   } });
@@ -645,4 +646,29 @@ test("a title cannot contain a Unicode line or paragraph separator, including in
   assert.equal(title.attrs.has("aria-invalid"), false);
   assert.equal(s.captured().title.new_title, title.value);
   assert.deepEqual(s.pending(), original);
+});
+
+test("English controls report the next action without changing Persian transfer bytes", async () => {
+  const basis = "a".repeat(64);
+  const title = "عنوانِ نیم‌فاصله‌دار";
+  const text = "او می‌رود؛ test@example.invalid بعد از نیم‌روز.";
+  const en = stage(3, {}, basis, "en");
+  const fa = stage(3, {}, basis, "fa");
+  for (const screen of [en, fa]) {
+    const field = screen.byId("title-draft");
+    field.value = title;
+    field.events.input();
+    screen.edit(0, text);
+  }
+  assert.equal(en.byId("paragraph").options[0].textContent, "Paragraph 1 (edited)");
+  assert.match(en.byId("status").textContent, /Not saved to the project/);
+  assert.deepEqual(en.captured(), fa.captured());
+  const clean = stage(3, {}, basis, "en");
+  const json = JSON.stringify(en.captured());
+  assert.match(await clean.loadFiles(clean.file(json), clean.file("{")), /File 2: .*No drafts changed/);
+  assert.deepEqual(clean.pending(), []);
+  assert.match(await clean.load(json), /The project has not changed/);
+  assert.deepEqual(clean.captured(), en.captured());
+  clean.edit(0, "");
+  assert.equal(clean.byId("draft-field-error").textContent, "Enter some text for this paragraph.");
 });

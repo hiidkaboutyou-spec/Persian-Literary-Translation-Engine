@@ -47,3 +47,41 @@ textarea { resize: vertical; }
 
 #title-draft { box-sizing: border-box; inline-size: min(100%, 33rem); font: inherit; padding: 0.55rem; }
 #title-help { margin-block: 0.2rem 1rem; }
+
+/* Match the English desktop workspace without touching manuscript direction. */
+:root[lang=en] {
+  --paper: #f5f2ea; --card: #fffdf8; --ink: #202c27;
+  --line: #c3cdc2; --accent: #285548; --accent-text: #ffffff;
+  --cover: #20473e; --cover-text: #fff9e9;
+  background: var(--paper); color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root[lang=en] {
+    --paper: #151d1a; --card: #1d2924; --ink: #f0f4e9;
+    --line: #617468; --accent: #a2d0b8; --accent-text: #10231d;
+    --cover: #233e35; --cover-text: #fff9e9;
+  }
+}
+:root[lang=en] header {
+  padding: clamp(1rem, 3vw, 2rem);
+  margin-block-end: 1.15rem;
+  background: var(--cover); color: var(--cover-text); border-radius: 1rem;
+}
+:root[lang=en] header h1 { font-family: Georgia, serif; font-weight: 500; }
+:root[lang=en] :is(#book, #chapter) { text-align: start; }
+:root[lang=en] :is(input:not([type=checkbox],[type=file]), textarea, select, button, #source) {
+  background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: .5rem;
+}
+:root[lang=en] button { cursor: pointer; min-block-size: 44px; }
+:root[lang=en] button:disabled { opacity: .58; cursor: default; }
+:root[lang=en] #download:not(:disabled) {
+  color: var(--accent-text); background: var(--accent); border-color: var(--accent);
+}
+:root[lang=en] :is(button,input,textarea,select):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+:root[lang=en] #paragraph { max-inline-size: 100%; }
+:root[lang=en] :is(#title-field-error, #draft-field-error, #split-field-error) {
+  padding-inline-start: .55rem; border-inline-start: 2px solid currentColor;
+}

@@ -1,4 +1,6 @@
 "use strict";
+const english = document.documentElement?.lang === "en";
+const tr = (persian, translation) => english ? translation : persian;
 const byId = (id) => document.getElementById(id);
 const snapshot = JSON.parse(byId("snapshot").textContent);
 const picker = byId("paragraph");
@@ -38,11 +40,11 @@ const maxRestoreFiles = 64;
 const maxRestoreBytes = 4 * 1024 * 1024;
 const indexById = new Map(snapshot.paragraphs.map((entry, index) => [entry.paragraph_id, index]));
 const invalidText = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
-const textProblem = (text, bytes) => bytes > limit ? "بند نباید از ۲۵۶ کیبی‌بایت بزرگ‌تر باشد."
-  : !/[^\p{White_Space}]/u.test(text) ? "بند نباید خالی باشد."
-  : invalidText.test(text) ? "این بند نویسهٔ نامعتبر دارد." : "";
+const textProblem = (text, bytes) => bytes > limit ? tr("بند نباید از ۲۵۶ کیبی‌بایت بزرگ‌تر باشد.", "Paragraphs must be at most 256 KiB.")
+  : !/[^\p{White_Space}]/u.test(text) ? tr("بند نباید خالی باشد.", "Enter some text for this paragraph.")
+  : invalidText.test(text) ? tr("این بند نویسهٔ نامعتبر دارد.", "This paragraph contains an invalid character.") : "";
 const validText = (text, bytes) => !textProblem(text, bytes);
-const splitProblem = "برای چاپ این بند در دو بخش، دقیقاً یک سطر خالی بین دو بخش بدون فاصلهٔ اضافه بگذار.";
+const splitProblem = tr("برای چاپ این بند در دو بخش، دقیقاً یک سطر خالی بین دو بخش بدون فاصلهٔ اضافه بگذار.", "To split this paragraph, leave exactly one blank line and no extra space between the two parts.");
 const validSplit = text => {
   const parts = text.split("\n\n");
   return parts.length === 2 && parts.every(part =>
@@ -51,13 +53,13 @@ const validSplit = text => {
 const encoder = new TextEncoder();
 const validTitle = text => validText(text, encoder.encode(text).length) &&
   encoder.encode(text).length <= 2048 && !/[\p{Cc}\u2028\u2029]/u.test(text);
-const format = new Intl.NumberFormat("fa");
+const format = new Intl.NumberFormat(english ? "en" : "fa");
 byId("book").textContent = snapshot.project_name;
 byId("chapter").textContent = snapshot.title;
 const choices = snapshot.paragraphs.map((_, index) => {
   const option = document.createElement("option");
   option.value = String(index);
-  option.textContent = `بند ${format.format(index + 1)}`;
+  option.textContent = tr(`بند ${format.format(index + 1)}`, `Paragraph ${format.format(index + 1)}`);
   return option;
 });
 
@@ -76,7 +78,7 @@ function redrawPicker(preferred) {
 
 function updateLabel(index) {
   const marked = drafts.has(snapshot.paragraphs[index].paragraph_id);
-  choices[index].textContent = `بند ${format.format(index + 1)}${marked ? " (ویرایش‌شده)" : ""}`;
+  choices[index].textContent = tr(`بند ${format.format(index + 1)}${marked ? " (ویرایش‌شده)" : ""}`, `Paragraph ${format.format(index + 1)}${marked ? " (edited)" : ""}`);
 }
 
 function packetEdit(entry, text, split) {
@@ -128,8 +130,8 @@ function showConflictTarget(location) {
   conflictLocation = location;
   conflictTarget.hidden = location === null;
   conflictTarget.textContent = location === null ? "" : location === "title"
-    ? "رفتن به پیش‌نویس عنوان فصل"
-    : `رفتن به پیش‌نویس بند ${format.format(location + 1)}`;
+    ? tr("رفتن به پیش‌نویس عنوان فصل", "Go to the chapter title draft")
+    : tr(`رفتن به پیش‌نویس بند ${format.format(location + 1)}`, `Go to the draft for paragraph ${format.format(location + 1)}`);
 }
 
 conflictTarget.addEventListener("click", () => {
@@ -147,8 +149,8 @@ conflictTarget.addEventListener("click", () => {
 
 // Stage changes without touching the live editor. All selected files must pass.
 function stageRestorePacket(raw, next, fileIndex) {
-  const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
-  const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
+  const malformed = tr("این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.", "This is not a draft file from this editor. No drafts changed.");
+  const outdated = tr("فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.", "This file does not match the project, chapter, or saved revision. No drafts changed.");
   let packet;
   try {
     packet = JSON.parse(raw);
@@ -214,7 +216,7 @@ function stageRestorePacket(raw, next, fileIndex) {
 
 function fileMessage(fileIndex, fileCount, message) {
   // A file name can contain private text. Report only its selection order.
-  return fileCount === 1 ? message : `فایل ${format.format(fileIndex + 1)}: ${message}`;
+  return fileCount === 1 ? message : tr(`فایل ${format.format(fileIndex + 1)}: ${message}`, `File ${format.format(fileIndex + 1)}: ${message}`);
 }
 
 function restorePackets(raws) {
@@ -231,15 +233,15 @@ function restorePackets(raws) {
       if (open) {
         showConflictTarget(location);
         return fileMessage(fileIndex, raws.length,
-          "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.");
+          tr("این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.", "This file conflicts with an open draft. No drafts changed."));
       }
-      const label = location === "title" ? "عنوان فصل" : `بند ${format.format(location + 1)}`;
+      const label = location === "title" ? tr("عنوان فصل", "the chapter title") : tr(`بند ${format.format(location + 1)}`, `paragraph ${format.format(location + 1)}`);
       const earlier = format.format(next.sources.get(location) + 1);
-      return `فایل‌های ${earlier} و ${format.format(fileIndex + 1)} برای ${label} دو تغییر متفاوت دارند. هیچ پیش‌نویسی تغییر نکرد.`;
+      return tr(`فایل‌های ${earlier} و ${format.format(fileIndex + 1)} برای ${label} دو تغییر متفاوت دارند. هیچ پیش‌نویسی تغییر نکرد.`, `Files ${earlier} and ${format.format(fileIndex + 1)} contain different edits for ${label}. No drafts changed.`);
     }
   }
   if (!packetFits(next.edits, next.title)) {
-    return "پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.";
+    return tr("پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.", "The open drafts and selected files together exceed the limit. No drafts changed.");
   }
   const {added} = next;
   for (const index of added) {
@@ -255,13 +257,13 @@ function restorePackets(raws) {
   if (filter.checked && added.length) redrawPicker(currentIndex());
   show();
   if (titleAdded) {
-    const changes = added.length ? `عنوان و ${format.format(added.length)} بند` : "عنوان فصل";
-    return `${changes} به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`;
+    const changes = added.length ? tr(`عنوان و ${format.format(added.length)} بند`, `the chapter title and ${format.format(added.length)} ${added.length === 1 ? "paragraph" : "paragraphs"}`) : tr("عنوان فصل", "the chapter title");
+    return tr(`${changes} به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`, `Opened drafts for ${changes}. The project has not changed.`);
   }
   return added.length
-    ? `${format.format(added.length)} بند به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`
-    : raws.length === 1 ? "تغییرهای فایل از قبل در پیش‌نویس باز بودند."
-    : "تغییرهای فایل‌ها از قبل در پیش‌نویس باز بودند.";
+    ? tr(`${format.format(added.length)} بند به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`, `Opened ${format.format(added.length)} ${added.length === 1 ? "paragraph draft" : "paragraph drafts"}. The project has not changed.`)
+    : raws.length === 1 ? tr("تغییرهای فایل از قبل در پیش‌نویس باز بودند.", "This file’s edits are already open.")
+    : tr("تغییرهای فایل‌ها از قبل در پیش‌نویس باز بودند.", "These files’ edits are already open.");
 }
 
 // Search compares the exact Unicode text in the current view, including
@@ -280,8 +282,8 @@ function updateFind() {
   const hits = matches();
   findNext.disabled = findPrevious.disabled = !hits.length;
   const message = !find.value.trim() ? "" : hits.length
-    ? `${format.format(hits.length)} بند پیدا شد.`
-    : "در بندهای این نما نتیجه‌ای پیدا نشد.";
+    ? tr(`${format.format(hits.length)} بند پیدا شد.`, `${format.format(hits.length)} ${hits.length === 1 ? "paragraph" : "paragraphs"} found.`)
+    : tr("در بندهای این نما نتیجه‌ای پیدا نشد.", "No matching paragraphs in this view.");
   if (findResult.textContent !== message) findResult.textContent = message;
 }
 
@@ -325,33 +327,33 @@ function refreshControls() {
   const active = drafts.get(current()?.paragraph_id);
   // The current control has its own description even if a different field
   // wins priority in the global download-status summary.
-  const titleMessage = invalidTitle ? "عنوان باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد." : "";
+  const titleMessage = invalidTitle ? tr("عنوان باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد.", "Enter a title on one line, up to 2 KiB.") : "";
   const splitMessage = active?.invalidSplit ? splitProblem : "";
   const proseMessage = active?.textProblem || splitMessage;
   showFieldProblem(titleInput, titleError, titleMessage);
   showFieldProblem(draft, draftError, proseMessage);
   showFieldProblem(splitOutput, splitError, splitMessage);
   const changed = [
-    ...(titleChanged ? ["عنوان فصل"] : []),
-    ...(drafts.size ? [`${format.format(drafts.size)} بند`] : []),
+    ...(titleChanged ? [tr("عنوان فصل", "the chapter title")] : []),
+    ...(drafts.size ? [tr(`${format.format(drafts.size)} بند`, `${format.format(drafts.size)} ${drafts.size === 1 ? "paragraph" : "paragraphs"}`)] : []),
   ];
   invalidLocation = invalidTitle ? "title" : invalid < Infinity ? invalid
     : invalidSplit < Infinity ? invalidSplit : null;
   fixDraft.hidden = invalidLocation === null;
   fixDraft.textContent = invalidLocation === null ? "" : invalidLocation === "title"
-    ? "رفتن به عنوان فصل برای اصلاح"
-    : `رفتن به بند ${format.format(invalidLocation + 1)} برای اصلاح`;
+    ? tr("رفتن به عنوان فصل برای اصلاح", "Go to the chapter title to correct it")
+    : tr(`رفتن به بند ${format.format(invalidLocation + 1)} برای اصلاح`, `Go to paragraph ${format.format(invalidLocation + 1)} to correct it`);
   save.disabled = !changed.length || invalidLocation !== null || tooLarge;
   saveParagraph.disabled = !validDraft(drafts.get(current()?.paragraph_id));
   saveTitle.disabled = !titleChanged || invalidTitle;
   status.textContent = invalidTitle
-    ? "عنوان فصل باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد."
+    ? tr("عنوان فصل باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد.", "Enter a chapter title on one line, up to 2 KiB.")
     : invalid < Infinity
-    ? `بند ${format.format(invalid + 1)} خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است.`
+    ? tr(`بند ${format.format(invalid + 1)} خالی، دارای نویسهٔ نامعتبر یا بیش از ۲۵۶ کیبی‌بایت است.`, `Paragraph ${format.format(invalid + 1)} is empty, contains an invalid character, or exceeds 256 KiB.`)
     : invalidSplit < Infinity
-    ? `در بند ${format.format(invalidSplit + 1)} دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار.`
-    : tooLarge ? "حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است."
-    : changed.length ? `${changed.join(" و ")} هنوز در پروژه ذخیره نشده.` : "";
+    ? tr(`در بند ${format.format(invalidSplit + 1)} دقیقاً یک سطر خالی میان دو بخشِ بدون فاصلهٔ اضافه بگذار.`, `In paragraph ${format.format(invalidSplit + 1)}, separate the two parts with one blank line and no extra space.`)
+    : tooLarge ? tr("حداکثر ۶۴ بند و ۲ میبی‌بایت در هر فایل مجاز است.", "A file can contain up to 64 paragraphs and 2 MiB.")
+    : changed.length ? tr(`${changed.join(" و ")} هنوز در پروژه ذخیره نشده.`, `Not saved to the project: ${changed.join(" and ")}.`) : "";
 }
 
 fixDraft.addEventListener("click", () => {
@@ -396,7 +398,7 @@ if (snapshot.paragraphs.length) {
   redrawPicker(0);
   show();
 } else {
-  status.textContent = "این فصل بند قابل ویرایش ندارد.";
+  status.textContent = tr("این فصل بند قابل ویرایش ندارد.", "This chapter has no editable paragraphs.");
 }
 
 picker.addEventListener("change", show);
@@ -449,7 +451,7 @@ discard.addEventListener("click", () => {
 function downloadPacket(packetValue, filename, message) {
   const packet = JSON.stringify(packetValue);
   if (encoder.encode(packet).length > packetLimit) {
-    status.textContent = "فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.";
+    status.textContent = tr("فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.", "This file exceeds 2 MiB. Download fewer paragraphs at a time.");
     return;
   }
   const url = URL.createObjectURL(new Blob([packet], {
@@ -469,19 +471,19 @@ const filePrefix = `book-edits-c${snapshot.chapter_index + 1}`;
 save.addEventListener("click", () => {
   if (save.disabled) return;
   downloadPacket(bundle(), `${filePrefix}.json`,
-    "فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.");
+    tr("فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.", "Chapter edit download requested. Apply the file to save the edits to your project."));
 });
 saveParagraph.addEventListener("click", () => {
   const id = current()?.paragraph_id;
   const item = drafts.get(id);
   if (!validDraft(item)) return;
   downloadPacket(bundle(new Map([[id, item]]), null), `${filePrefix}-p${currentIndex() + 1}.json`,
-    "دانلود همین بند درخواست شد. بقیهٔ پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.");
+    tr("دانلود همین بند درخواست شد. بقیهٔ پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.", "Paragraph download requested. Other drafts remain open. The project has not changed."));
 });
 saveTitle.addEventListener("click", () => {
   if (pendingTitle === null || !validTitle(pendingTitle)) return;
   downloadPacket(bundle(new Map(), pendingTitle), `${filePrefix}-title.json`,
-    "دانلود فقط عنوان درخواست شد. پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.");
+    tr("دانلود فقط عنوان درخواست شد. پیش‌نویس‌ها هنوز در ویرایشگرند؛ پروژه تغییر نکرده.", "Title download requested. Your drafts remain open. The project has not changed."));
 });
 
 restore.addEventListener("change", async () => {
@@ -491,13 +493,13 @@ restore.addEventListener("change", async () => {
   showConflictTarget(null);
   if (files.length > maxRestoreFiles ||
       files.reduce((size, file) => size + file.size, 0) > maxRestoreBytes) {
-    restoreStatus.textContent = "حداکثر ۶۴ فایل و ۴ میبی‌بایت را یک‌جا انتخاب کن. هیچ پیش‌نویسی تغییر نکرد.";
+    restoreStatus.textContent = tr("حداکثر ۶۴ فایل و ۴ میبی‌بایت را یک‌جا انتخاب کن. هیچ پیش‌نویسی تغییر نکرد.", "Select up to 64 files totaling at most 4 MiB. No drafts changed.");
     return;
   }
   const badSize = files.findIndex(file => file.size === 0 || file.size > packetLimit);
   if (badSize >= 0) {
     restoreStatus.textContent = fileMessage(badSize, files.length,
-      "هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.");
+      tr("هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.", "Each draft file must be at most 2 MiB. No drafts changed."));
     return;
   }
   restore.disabled = true;
@@ -511,7 +513,7 @@ restore.addEventListener("change", async () => {
         raws.push(decoder.decode(content));
       } catch {
         restoreStatus.textContent = fileMessage(fileIndex, files.length,
-          "خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.");
+          tr("خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.", "This draft file could not be read. No drafts changed."));
         return;
       }
     }

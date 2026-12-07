@@ -1010,8 +1010,22 @@ impl ApplicationService {
         project: &Project,
         chapter_index: usize,
     ) -> Result<String, ApplicationError> {
+        self.render_offline_book_editor_html_with_language(
+            project,
+            chapter_index,
+            super::OfflineEditorLanguage::Persian,
+        )
+    }
+
+    /// The interface language does not change the stored text or edit packet.
+    pub fn render_offline_book_editor_html_with_language(
+        &self,
+        project: &Project,
+        chapter_index: usize,
+        language: super::OfflineEditorLanguage,
+    ) -> Result<String, ApplicationError> {
         let snapshot = self.offline_book_editor_chapter(project, chapter_index)?;
-        super::offline_editor_html::render(&snapshot)
+        super::offline_editor_html::render(&snapshot, language)
     }
 
     /// Apply a locally selected file through the canonical checked save.

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" dir="ltr" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__SCRIPT_SHA__'; style-src '__STYLE_SHA__'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Offline chapter editor</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Offline chapter editor</h1>
+<p id="book" dir="auto"></p>
+<h2 id="chapter" dir="auto"></h2>
+<p>Edit the Persian text here, then download your chapter edits. Keep existing link and emphasis markers. Downloading does not save to the project. These files contain manuscript text. Keep them private.</p>
+<noscript>This page needs JavaScript to run locally in your browser.</noscript>
+</header>
+<section class="title-draft" id="title-draft-panel" hidden>
+<label for="title-draft">Chapter title</label>
+<input type="text" id="title-draft" lang="fa" dir="auto" maxlength="2048" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="title-help title-field-error" disabled>
+<p id="title-help">Use one line and keep existing markers. The title is saved only when you apply the edit file to the project.</p>
+<p id="title-field-error" hidden></p>
+<button type="button" id="download-title" aria-describedby="title-help" disabled>Download title only</button>
+</section>
+<label for="paragraph">Choose a paragraph</label>
+<select id="paragraph" disabled></select>
+<label class="view-filter"><input type="checkbox" id="dirty-only" disabled> Show edited paragraphs only</label>
+<section class="chapter-find" aria-label="Find in chapter">
+<label for="find-text">Search source and Persian text in this chapter</label>
+<div class="find-controls">
+<input type="search" id="find-text" dir="auto" maxlength="256" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="find-result" disabled>
+<button type="button" id="find-previous" aria-label="Previous matching paragraph" disabled>Previous</button>
+<button type="button" id="find-next" aria-label="Next matching paragraph" disabled>Next</button>
+</div>
+<p id="find-result" role="status"></p>
+</section>
+<div class="content">
+<section>
+<h2 class="field-title">Source text</h2>
+<p id="source" lang="en" dir="auto"></p>
+</section>
+<section>
+<h2 class="field-title"><label for="draft">Persian text</label></h2>
+<textarea id="draft" lang="fa" dir="rtl" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="draft-field-error" disabled></textarea>
+<p id="draft-field-error" hidden></p>
+<div id="split-options" hidden>
+<label for="split-output"><input type="checkbox" id="split-output" aria-describedby="split-help split-field-error" disabled> Split into two paragraphs in exports</label>
+<p id="split-help">Leave exactly one blank line between the two parts. This does not change the source text.</p>
+<p id="split-field-error" hidden></p>
+</div>
+</section>
+</div>
+<div class="actions">
+<button type="button" id="download" disabled>Download chapter edits</button>
+<button type="button" id="download-paragraph" aria-describedby="status" disabled>Download this paragraph only</button>
+<button type="button" id="discard" disabled>Discard this paragraph edit</button>
+</div>
+<p id="status" role="status"></p>
+<button type="button" id="fix-draft" aria-describedby="status" hidden></button>
+<section class="restore-drafts" aria-label="Restore drafts">
+<label for="restore-file">Open draft files for this chapter</label>
+<p id="restore-help">Choose one or more draft files for this chapter. If any file cannot open, none are added. Nothing is saved to the project.</p>
+<input type="file" id="restore-file" multiple accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>
+<p id="restore-status" role="status"></p>
+<button type="button" id="restore-conflict-target" aria-describedby="restore-status" hidden></button>
+</section>
+</main>
+<script id="snapshot" type="application/json">__SNAPSHOT__</script>
+<script>__SCRIPT__</script>
+</body>
+</html>
