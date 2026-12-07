@@ -11,7 +11,6 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">L</span>
         <div>
           <strong>Literary Engine</strong>
           <small>English → Persian</small>
@@ -61,38 +60,56 @@
       <div id="notice" class="notice hidden" role="status"></div>
 
       <section class="view active" data-view-panel="home">
-        <div class="workspace-start">
-          <div class="workspace-intro">
-            <p class="workspace-label">LOCAL TRANSLATION WORKSPACE</p>
-            <h2>Make the book yours in Persian.</h2>
-            <p>Bring in an English manuscript, review its Persian translation, and prepare the book for readers.</p>
+        <section class="library-welcome" id="library-welcome" aria-labelledby="library-title">
+          <div>
+            <p class="library-kicker">Translation workspace</p>
+            <h2 id="library-title">Your books</h2>
+            <p>Open a translation or start with a new manuscript.</p>
           </div>
-          <ol class="workspace-steps" aria-label="How the workspace works">
-            <li><span>01</span> Import a manuscript</li>
-            <li><span>02</span> Translate and review</li>
-            <li><span>03</span> Prepare the exports</li>
-          </ol>
-        </div>
-        <div class="grid two">
-          <article class="card">
-            <h2>Open project</h2>
+          <svg class="stack-illustration" viewBox="0 0 240 158" aria-hidden="true" focusable="false">
+  <ellipse cx="130" cy="83" rx="82" ry="64" fill="#f3edf9" opacity=".74"/>
+  <ellipse cx="128" cy="139" rx="74" ry="8" fill="#a88dc8" opacity=".25"/>
+  <g stroke-linejoin="round">
+    <path d="M37 110 133 87 197 108 101 134Z" fill="#a3bfdf"/>
+    <path d="M38 104 131 81 198 102v14l-96 25-64-24Z" fill="#415f96"/>
+    <path d="M44 108 102 130l91-23v6l-91 24-58-22Z" fill="#f6f7fc"/>
+    <path d="M48 113 101 133l86-22" fill="none" stroke="#cfdaeb" stroke-width="1.2"/>
+    <path d="M39 74 126 55l57 19-87 22Z" fill="#8bb4e1"/>
+    <path d="M39 75 96 95l89-22v21l-89 24-57-21Z" fill="#527db5"/>
+    <path d="M101 99 180 78v13l-79 22Z" fill="#f8f6fb"/>
+    <path d="M107 103 175 85m-68 23 67-18" fill="none" stroke="#d4ddeb" stroke-width="1.15"/>
+    <path d="M50 80v19m6-17v19" fill="none" stroke="#88add9" stroke-width="2.4"/>
+    <path d="M58 45 138 28l57 21-81 19Z" fill="#75a6db"/>
+    <path d="M58 45 114 66l81-17v20l-81 21-56-20Z" fill="#4973aa"/>
+    <path d="M63 51 115 70l75-16v12l-76 19-51-19Z" fill="#fffdf9"/>
+    <path d="M68 57 113 74l71-15m-114 3 43 16 70-16" fill="none" stroke="#dae2ee" stroke-width="1.15"/>
+    <path d="M133 66l11-2v18l-5-3-6 6Z" fill="#96c8ba"/>
+  </g>
+  <path d="M38 39c7-1 10-4 11-11 1 7 4 10 11 11-7 1-10 4-11 11-1-7-4-10-11-11Zm159 47c5-1 8-4 9-9 1 5 4 8 9 9-5 1-8 4-9 9-1-5-4-8-9-9Z" fill="#fff"/>
+  <circle cx="185" cy="30" r="2.5" fill="#af98c8"/><circle cx="35" cy="84" r="2" fill="#8bb4e1"/>
+</svg>
+        </section>
+        <div class="project-entries">
+          <article class="card project-open">
+            <div class="entry-heading"><span class="entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h7.5A1.5 1.5 0 0 1 20 8.5V10"/><path d="M3 9.5h17.3a1 1 0 0 1 .95 1.31l-2.1 6.4a1.8 1.8 0 0 1-1.71 1.24H5a2 2 0 0 1-2-2Z"/></svg></span><h2>Open project</h2></div>
             <p>Pick the folder where you saved this translation project.</p>
             <div class="button-row">
               <button id="pick-open-root" class="primary">Choose folder</button>
-              <button id="refresh-project" disabled>Refresh</button>
+              <button id="refresh-project" hidden disabled>Refresh</button>
             </div>
           </article>
-          <article class="card">
-            <h2>Create project</h2>
+          <article class="card project-create">
+            <div class="entry-heading"><span class="entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H6A1.5 1.5 0 0 0 4.5 5v14A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5V9.5Z"/><path d="M13.5 3.5v6h6M9 14.5h6m-3-3v6"/></svg></span><h2>Create project</h2></div>
             <p>Choose an empty folder for a new book project.</p>
             <label>Project name<input id="new-project-name" value="Untitled Translation"></label>
             <div class="button-row">
               <button id="create-project" class="primary">Choose folder & create</button>
             </div>
           </article>
+          <p id="project-entry-status" class="project-entry-status" role="status" aria-atomic="true"></p>
         </div>
 
-        <article class="card">
+        <article class="card" id="workspace-overview" hidden>
           <div class="card-heading">
             <div><h2>Project overview</h2><p>See the imported manuscript, translation progress, and latest exports.</p></div>
             <div class="button-row">
@@ -105,7 +122,7 @@
           <div id="export-copy-results" role="status"></div>
         </article>
 
-        <article class="card">
+        <article class="card" id="workspace-source" hidden>
           <h2>Source book</h2>
           <div class="button-row">
             <button id="pick-import-source" disabled>Choose source file</button>

@@ -328,6 +328,9 @@ function renderSnapshot(snapshot) {
     $("export-copy-results").replaceChildren();
   }
   state.snapshot = snapshot;
+  const noProject = !snapshot;
+  $("library-welcome").hidden = !noProject;
+  for (const id of ["workspace-overview", "workspace-source", "refresh-project"]) $(id).hidden = noProject;
   updateBrowserWorkspaceControl();
   refreshChapterNavigationControls();
   updatePublicationControls(Boolean(state.projectRoot));
@@ -1858,9 +1861,23 @@ document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => setView(button.dataset.view));
 });
 
-$("pick-open-root").addEventListener("click", () => withProjectNavigation("Opening a project", async () => {
-  const root = await invoke("pick_project_folder");
-  if (!root) return;
+// Preserve the existing one-operation lease and unsaved chapter protection.
+function withProjectEntry(action, chooseMessage, workMessage, activate) {
+  return withProjectNavigation(action, async () => {
+    const status = $("project-entry-status");
+    status.textContent = chooseMessage;
+    try {
+      const root = await invoke("pick_project_folder");
+      if (!root) return;
+      status.textContent = workMessage;
+      await activate(root);
+    } finally {
+      status.textContent = "";
+    }
+  }, true);
+}
+
+$("pick-open-root").addEventListener("click", () => withProjectEntry("Opening a project", "Choose a project folder…", "Opening project…", async (root) => {
   const snapshot = await invoke("open_project", { projectRoot: root });
   state.projectRoot = root;
   state.projectSelectionEpoch += 1;
@@ -1872,11 +1889,9 @@ $("pick-open-root").addEventListener("click", () => withProjectNavigation("Openi
   setProjectEnabled(true);
   renderSelectedProject(snapshot);
   showNotice("Project opened.");
-}, true));
+}));
 
-$("create-project").addEventListener("click", () => withProjectNavigation("Creating a project", async () => {
-  const root = await invoke("pick_project_folder");
-  if (!root) return;
+$("create-project").addEventListener("click", () => withProjectEntry("Creating a project", "Choose an empty folder…", "Creating project…", async (root) => {
   const name = $("new-project-name").value.trim() || "Untitled Translation";
   const snapshot = await invoke("create_project", {
     projectRoot: root,
@@ -1893,7 +1908,7 @@ $("create-project").addEventListener("click", () => withProjectNavigation("Creat
   setProjectEnabled(true);
   renderSelectedProject(snapshot);
   showNotice("Project created.");
-}, true));
+}));
 
 $("refresh-project").addEventListener("click", () => refreshSnapshot());
 

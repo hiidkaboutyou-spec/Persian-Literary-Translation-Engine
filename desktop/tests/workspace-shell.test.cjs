@@ -19,3 +19,11 @@ test("workspace gives each section a single navigation control and retains keybo
     assert.ok(html.includes('id="' + id + '" class="nav-label"'));
   }
 });
+
+test("open and create expose a single accessible project activity status", () => {
+  const regions = [...html.matchAll(/<p id="project-entry-status"[^>]*><\/p>/g)];
+  assert.equal(regions.length, 1);
+  assert.match(regions[0][0], /role="status" aria-atomic="true"/);
+  assert.ok(html.indexOf('id="create-project"') < regions[0].index);
+  assert.ok(regions[0].index < html.indexOf('id="workspace-overview"'));
+});
