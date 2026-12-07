@@ -22,6 +22,7 @@ class EditorTemplate(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.controls = []
+        self.jump = []
         self.root = None
         self.csp = None
         self.feed(path.read_text(encoding="utf-8"))
@@ -32,6 +33,8 @@ class EditorTemplate(HTMLParser):
             self.root = (attrs.get("lang"), attrs.get("dir"))
         if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy":
             self.csp = attrs.get("content")
+        if tag == "a" and attrs.get("class") == "editor-jump":
+            self.jump.append(attrs.get("href"))
         if "id" in attrs:
             keys = ("id", "type", "lang", "dir", "aria-describedby", "disabled",
                     "hidden", "multiple", "autocomplete", "accept", "role")
@@ -42,4 +45,5 @@ fa = EditorTemplate(templates / "editor.html")
 en = EditorTemplate(templates / "editor.en.html")
 assert fa.root == ("fa", "rtl") and en.root == ("en", "ltr")
 assert fa.controls == en.controls, "localized controls or manuscript directions drifted"
+assert fa.jump == en.jump == ["#draft"], "both editors must link directly to the Persian text"
 assert fa.csp == en.csp and "connect-src 'none'" in en.csp

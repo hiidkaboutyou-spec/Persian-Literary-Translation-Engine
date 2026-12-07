@@ -51,14 +51,14 @@ textarea { resize: vertical; }
 /* Match the English desktop workspace without touching manuscript direction. */
 :root[lang=en] {
   --paper: #f5f2ea; --card: #fffdf8; --ink: #202c27;
-  --line: #c3cdc2; --accent: #285548; --accent-text: #ffffff;
+  --line: #c3cdc2; --control-line: #78877c; --accent: #285548; --accent-text: #ffffff;
   --cover: #20473e; --cover-text: #fff9e9;
   background: var(--paper); color: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root[lang=en] {
     --paper: #151d1a; --card: #1d2924; --ink: #f0f4e9;
-    --line: #617468; --accent: #a2d0b8; --accent-text: #10231d;
+    --line: #617468; --control-line: #74877a; --accent: #a2d0b8; --accent-text: #10231d;
     --cover: #233e35; --cover-text: #fff9e9;
   }
 }
@@ -71,8 +71,9 @@ textarea { resize: vertical; }
 :root[lang=en] :is(#book, #chapter) { text-align: start; }
 :root[lang=en] :is(input:not([type=checkbox],[type=file]), textarea, select, button, #source) {
   background: var(--card); color: var(--ink);
-  border: 1px solid var(--line); border-radius: .5rem;
+  border: 1px solid var(--control-line); border-radius: .5rem;
 }
+:root[lang=en] #source { border-color: var(--line); }
 :root[lang=en] button { cursor: pointer; min-block-size: 44px; }
 :root[lang=en] button:disabled { opacity: .58; cursor: default; }
 :root[lang=en] #download:not(:disabled) {
@@ -86,6 +87,11 @@ textarea { resize: vertical; }
   padding-inline-start: .55rem; border-inline-start: 2px solid currentColor;
 }
 
+.editor-jump-row { margin-block: .2rem .4rem; }
+.editor-jump { display: inline-flex; align-items: center; min-block-size: 44px; color: inherit; text-underline-offset: .15em; }
+.editor-jump:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+#draft { scroll-margin-block-start: 1rem; }
+
 .workspace-caption { font-size: .75rem; letter-spacing: .12em; font-weight: 700; }
 :root[lang=en] .workspace-return { color: inherit; }
 :root[lang=en] :is(.workspace-return, .workspace-chapters a):focus-visible {
@@ -97,7 +103,7 @@ textarea { resize: vertical; }
 }
 .workspace-chapters a {
   display: grid; gap: .25rem; padding: .8rem 1rem; text-decoration: none;
-  border: 1px solid var(--line); color: var(--ink); background: var(--card); border-radius: .65rem;
+  border: 1px solid var(--control-line); color: var(--ink); background: var(--card); border-radius: .65rem;
   overflow-wrap: anywhere;
 }
 .workspace-chapters a span { font-size: .75rem; font-weight: 700; }
