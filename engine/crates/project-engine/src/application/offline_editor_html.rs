@@ -7,16 +7,27 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-const TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
+const PERSIAN_TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
+const ENGLISH_TEMPLATE: &str = include_str!("offline_editor_html/editor.en.html");
 const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-as+miURIcSGheBdWdXMPV8lreNgW5YVnAxuSI2vbcWw=";
-const STYLE_SHA: &str = "sha256-FqTz3DFtaYkK6aVrBjZv2aSzqBsUgPz+Tj/QnuQeeYk=";
+const SCRIPT_SHA: &str = "sha256-ndVULw4cX26kAQYrTz/+nNdTy/0VZyKotB8ZqaI6LYQ=";
+const STYLE_SHA: &str = "sha256-Ss2DtqDVJqh+LGXkwlbS4JBdSX5wB113MVQXNnB5oJc=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
-pub(super) fn render(snapshot: &BookEditorChapter) -> Result<String, ApplicationError> {
+/// Language of the controls, independent of the manuscript's direction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OfflineEditorLanguage {
+    Persian,
+    English,
+}
+
+pub(super) fn render(
+    snapshot: &BookEditorChapter,
+    language: OfflineEditorLanguage,
+) -> Result<String, ApplicationError> {
     let data = serde_json::to_string(snapshot)
         .map_err(|_| ApplicationError::Internal("could not encode editor chapter".into()))?;
     if data.len() > MAX_SNAPSHOT_BYTES {
@@ -30,7 +41,11 @@ pub(super) fn render(snapshot: &BookEditorChapter) -> Result<String, Application
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
-    Ok(TEMPLATE
+    let template = match language {
+        OfflineEditorLanguage::Persian => PERSIAN_TEMPLATE,
+        OfflineEditorLanguage::English => ENGLISH_TEMPLATE,
+    };
+    Ok(template
         .replacen("__SCRIPT_SHA__", SCRIPT_SHA, 1)
         .replacen("__STYLE_SHA__", STYLE_SHA, 1)
         .replacen("__STYLE__", STYLE, 1)

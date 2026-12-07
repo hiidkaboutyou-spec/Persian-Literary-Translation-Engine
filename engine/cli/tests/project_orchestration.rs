@@ -297,6 +297,42 @@ fn offline_browser_edits_reach_persisted_preview_without_overwriting_newer_work(
     assert!(!html.contains("<script src="));
 
     let snapshot = editor_snapshot(&html);
+    let english_path = dir.path().join("studio-en.html");
+    let (ok, out) = run(&[
+        "project",
+        "editor-html",
+        p,
+        "1",
+        english_path.to_str().unwrap(),
+        "--ui-language",
+        "en",
+    ]);
+    assert!(ok, "English browser editor must generate: {out}");
+    let english = std::fs::read_to_string(&english_path).unwrap();
+    assert!(english.contains(r#"<html lang="en" dir="ltr" translate="no">"#));
+    assert!(english.contains(r#"<textarea id="draft" lang="fa" dir="rtl""#));
+    assert!(english.contains("Download chapter edits"));
+    assert!(english.contains("connect-src 'none'"));
+    assert_eq!(editor_snapshot(&english), snapshot);
+    assert_eq!(
+        history(),
+        before,
+        "changing language must not save a revision"
+    );
+    let invalid_path = dir.path().join("studio-invalid.html");
+    assert!(
+        !run(&[
+            "project",
+            "editor-html",
+            p,
+            "1",
+            invalid_path.to_str().unwrap(),
+            "--ui-language",
+            "invalid",
+        ])
+        .0
+    );
+    assert!(!invalid_path.exists());
     let entry = &snapshot["paragraphs"][0];
     let updated = "شیرین می‌رود؛ نامه: editor@example.invalid";
     let edit = serde_json::json!({

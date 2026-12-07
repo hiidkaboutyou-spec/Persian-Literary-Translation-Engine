@@ -7,9 +7,9 @@ use project_engine::application::{
     BookPrintSceneBreak, BookPrintText, CheckedChapterRevision, CheckedChapterSave,
     CheckedChapterSaveCommit, CheckedChapterTitle, CheckedManualEdit, DecisionAction,
     EditorChapterSnapshot, ExportCopyCheck, HistoryEvent, LiteraryReviewArtifactView,
-    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, PilotReviewRecord,
-    PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot, ReviewItemSummary,
-    TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
+    LiteraryReviewRunSummary, LiteraryReviewSettings, OfflineEditorImport, OfflineEditorLanguage,
+    PilotReviewRecord, PilotReviewSubmission, PilotReviewSummary, Project, ProjectSnapshot,
+    ReviewItemSummary, TranslationConfig, TranslationProgress, TranslationRevision, VecEventSink,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -344,7 +344,11 @@ pub async fn save_local_chapter_editor(
 ) -> CommandResult<bool> {
     let html = blocking(move || {
         let project = load_project(project_root)?;
-        ApplicationService.render_offline_book_editor_html(&project, chapter_index)
+        ApplicationService.render_offline_book_editor_html_with_language(
+            &project,
+            chapter_index,
+            OfflineEditorLanguage::English,
+        )
     })
     .await?;
     save_private_html(

@@ -40,7 +40,9 @@ pub use models::{
     ReviewItemSummary, ReviewSummary, TranslatedChapter, TranslatedParagraph, TranslationProgress,
     TranslationRevision, TranslationState, VecEventSink,
 };
-pub use offline_editor_html::{OfflineEditorImport, PreparedOfflineEditorImport};
+pub use offline_editor_html::{
+    OfflineEditorImport, OfflineEditorLanguage, PreparedOfflineEditorImport,
+};
 pub use pilot_audit::{
     BookPilotAudit, PilotAuditIssue, PilotAuditIssueCode, PilotReviewTarget, PilotSampleReason,
     DEFAULT_MAX_REVIEW_TARGETS, PILOT_AUDIT_SCHEMA_VERSION,

@@ -1,6 +1,7 @@
 """Check the exact bytes trusted by the offline editor's CSP."""
 import base64
 import hashlib
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 
@@ -15,3 +16,30 @@ for field, asset in (("SCRIPT_SHA", "editor.js"), ("STYLE_SHA", "editor.css")):
     normalized = asset_path.read_text(encoding="utf-8").encode("utf-8")
     digest = base64.b64encode(hashlib.sha256(normalized).digest()).decode("ascii")
     assert declared.group(1) == f"sha256-{digest}", f"refresh the trusted hash for {asset}"
+
+# Every localized interface must expose the same interactive contract.
+class EditorTemplate(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.controls = []
+        self.root = None
+        self.csp = None
+        self.feed(path.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, pairs):
+        attrs = dict(pairs)
+        if tag == "html":
+            self.root = (attrs.get("lang"), attrs.get("dir"))
+        if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy":
+            self.csp = attrs.get("content")
+        if "id" in attrs:
+            keys = ("id", "type", "lang", "dir", "aria-describedby", "disabled",
+                    "hidden", "multiple", "autocomplete", "accept", "role")
+            self.controls.append((tag, tuple((key, attrs[key]) for key in keys if key in attrs)))
+
+templates = MODULE.with_suffix("")
+fa = EditorTemplate(templates / "editor.html")
+en = EditorTemplate(templates / "editor.en.html")
+assert fa.root == ("fa", "rtl") and en.root == ("en", "ltr")
+assert fa.controls == en.controls, "localized controls or manuscript directions drifted"
+assert fa.csp == en.csp and "connect-src 'none'" in en.csp

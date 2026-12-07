@@ -257,11 +257,16 @@ editor (chapter numbers start at 1). Open the resulting HTML in a browser,
 compare the source and Persian, and download the changed paragraphs as one chapter packet:
 
 ```bash
-literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html
+literary-engine project editor-html ./my-book 1 ./chapter-01-editor.html --ui-language en
 literary-engine project editor-apply ./my-book ./book-edits-c1.json
 literary-engine project preview-html ./my-book --output ./updated-preview.html
 literary-engine project export ./my-book --export-format docx
 ```
+
+The desktop app exports this private browser editor with English controls.
+The CLI accepts English (en) or Persian (fa), and retains Persian when the
+option is omitted. Both use the same RTL Persian manuscript text and local
+edit file; changing the interface language does not save to the project.
 
 Use the edited-paragraph filter to review pending drafts in a long
 chapter. Paragraph numbers stay the same as in the full list, and
