@@ -37,7 +37,7 @@ class EditorTemplate(HTMLParser):
             self.jump.append(attrs.get("href"))
         if "id" in attrs:
             keys = ("id", "type", "lang", "dir", "aria-describedby", "disabled",
-                    "hidden", "multiple", "autocomplete", "accept", "role")
+                    "hidden", "multiple", "autocomplete", "accept", "role", "aria-expanded", "aria-controls")
             self.controls.append((tag, tuple((key, attrs[key]) for key in keys if key in attrs)))
 
 templates = MODULE.with_suffix("")

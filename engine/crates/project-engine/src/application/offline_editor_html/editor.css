@@ -14,6 +14,11 @@ p { margin-block: 0.5em 1em; }
 @media (min-width: 46rem) {
   .content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.source-toggle { display: none; }
+@media (width < 46rem) {
+  .source-toggle:not([hidden]) { display: inline-block; margin-block-start: .65rem; }
+  #source-panel[data-collapsed] { display: none; }
+}
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 label { font-weight: 650; display: block; }
 .view-filter { display: flex; align-items: baseline; gap: 0.4rem; margin-block-start: 0.65rem; font-weight: 500; }

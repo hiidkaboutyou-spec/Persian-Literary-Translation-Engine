@@ -387,6 +387,23 @@ function show() {
   refreshControls();
 }
 
+const sourceToggle = byId("source-toggle");
+const sourcePanel = byId("source-panel");
+let sourceExpanded = false;
+if (snapshot.paragraphs.length) {
+  sourceToggle.hidden = false;
+  sourcePanel.setAttribute("data-collapsed", "");
+  sourceToggle.addEventListener("click", () => {
+    sourceExpanded = !sourceExpanded;
+    sourceToggle.setAttribute("aria-expanded", String(sourceExpanded));
+    sourceToggle.textContent = sourceExpanded
+      ? tr("پنهان کردن متن مبنا", "Hide source text")
+      : tr("نمایش متن مبنا", "Show source text");
+    if (sourceExpanded) sourcePanel.removeAttribute("data-collapsed");
+    else sourcePanel.setAttribute("data-collapsed", "");
+  });
+}
+
 byId("title-draft-panel").hidden = titleInput.disabled = !canEditTitle;
 const titleTools = titleInput.closest?.(".document-title-tools");
 if (titleTools) titleTools.hidden = !canEditTitle;

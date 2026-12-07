@@ -45,10 +45,6 @@ __WORKSPACE_RETURN__
 </details>
 <div class="content">
 <section>
-<h2 class="field-title">Source text</h2>
-<p id="source" lang="en" dir="auto"></p>
-</section>
-<section>
 <h2 class="field-title"><label for="draft">Persian text</label></h2>
 <textarea id="draft" lang="fa" dir="rtl" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="draft-field-error" disabled></textarea>
 <p id="draft-field-error" hidden></p>
@@ -57,6 +53,11 @@ __WORKSPACE_RETURN__
 <p id="split-help">Leave exactly one blank line between the two parts. This does not change the source text.</p>
 <p id="split-field-error" hidden></p>
 </div>
+<button type="button" class="source-toggle" id="source-toggle" aria-controls="source-panel" aria-expanded="false" hidden>Show source text</button>
+</section>
+<section id="source-panel">
+<h2 class="field-title">Source text</h2>
+<p id="source" lang="en" dir="auto"></p>
 </section>
 </div>
 <div class="actions">
