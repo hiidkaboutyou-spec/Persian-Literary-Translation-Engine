@@ -41,7 +41,7 @@ pub use models::{
     TranslationRevision, TranslationState, VecEventSink,
 };
 pub use offline_editor_html::{
-    OfflineEditorImport, OfflineEditorLanguage, PreparedOfflineEditorImport,
+    OfflineBookWorkspace, OfflineEditorImport, OfflineEditorLanguage, PreparedOfflineEditorImport,
 };
 pub use pilot_audit::{
     BookPilotAudit, PilotAuditIssue, PilotAuditIssueCode, PilotReviewTarget, PilotSampleReason,

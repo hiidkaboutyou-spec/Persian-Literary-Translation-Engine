@@ -36,6 +36,40 @@ pub(super) fn write_html(service: &ApplicationService, args: &[String]) -> Resul
     Ok(())
 }
 
+pub(super) fn write_workspace(service: &ApplicationService, args: &[String]) -> Result<()> {
+    let [_, destination] = args else {
+        return Err("Usage: project workspace-html <dir> <new directory>".into());
+    };
+    let project = open(service, &project_path(args, true)?)?;
+    let workspace = service
+        .render_offline_book_workspace(&project)
+        .map_err(|error| error.to_string())?;
+    let path = Path::new(destination);
+    let mut directory = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+    }
+    directory
+        .create(path)
+        .map_err(|error| format!("could not create a new browser workspace directory: {error}"))?;
+    // The index is the entry point; write it last so a failed chapter write
+    // cannot leave an index advertising chapters that were never saved.
+    for (filename, html) in workspace.chapters {
+        write_new_local_html(&path.join(filename), &html, "workspace chapter")?;
+    }
+    write_new_local_html(
+        &path.join("index.html"),
+        &workspace.index_html,
+        "workspace index",
+    )?;
+    println!(
+        "Private browser workspace created. Open index.html locally; keep the folder private."
+    );
+    Ok(())
+}
+
 pub(super) fn review(service: &ApplicationService, args: &[String]) -> Result<()> {
     let [_, path] = args else {
         return Err("Usage: project editor-review <dir> <edit.json>".into());

@@ -252,6 +252,19 @@ The OpenAI provider disables response storage in its API requests. Secrets are n
 
 ### Private offline browser editing
 
+For a completed translation, export a private workspace with a chapter list:
+
+~~~bash
+literary-engine project workspace-html ./my-book ./book-browser
+~~~
+
+Open `book-browser/index.html` in your browser. The folder contains your
+manuscript, so keep it private. Chapter edits download locally; confirm them
+with `editor-review` and apply explicitly with `editor-apply`. A browser
+workspace is a saved snapshot, not an online workspace or a live project.
+The command creates a new directory and never overwrites an existing one.
+For books beyond 100 chapters or a 32 MiB workspace, export chapters individually.
+
 For a project with a completed current translation plan, create a local chapter
 editor (chapter numbers start at 1). Open the resulting HTML in a browser,
 compare the source and Persian, and download the changed paragraphs as one chapter packet:

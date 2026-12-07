@@ -1691,6 +1691,13 @@ pub fn get_translated_chapter(
         .chapters
         .get(chapter_index)
         .ok_or_else(|| ApplicationError::Internal("chapter index out of range".to_string()))?;
+    get_translated_chapter_for_source(layout, chapter)
+}
+
+pub(super) fn get_translated_chapter_for_source(
+    layout: &ProjectLayout,
+    chapter: &ManuscriptChapter,
+) -> Result<TranslatedChapter, ApplicationError> {
     let stem = chapter_stem(&chapter.title, chapter.index);
     load_chapter_artifact(layout, &stem)?.ok_or(ApplicationError::NoCheckpoint)
 }

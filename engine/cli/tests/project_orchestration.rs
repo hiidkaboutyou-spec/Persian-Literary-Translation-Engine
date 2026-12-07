@@ -726,3 +726,78 @@ fn offline_editor_review_proves_structure_and_reports_counts_without_any_write()
     let (ok, message) = run(&["project", "editor-review", p, e]);
     assert!(!ok && !message.contains(valid));
 }
+
+#[test]
+fn private_browser_workspace_captures_the_book_read_only_and_refuses_existing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    write_book(&source);
+    let source_before = std::fs::read(&source).unwrap();
+    let source_path = source.to_str().unwrap();
+    let project = dir.path().join("project");
+    let p = project.to_str().unwrap();
+    let output = dir.path().join("browser-workspace");
+    let o = output.to_str().unwrap();
+    for args in [
+        vec![
+            "project",
+            "create",
+            p,
+            "--name",
+            "Book <side> & __CHAPTER_LINKS__",
+        ],
+        vec!["project", "import", p, source_path],
+        vec!["project", "analyze", p],
+    ] {
+        let (ok, log) = run(&args);
+        assert!(ok, "{args:?}: {log}");
+    }
+    assert!(!run(&["project", "workspace-html", p, o]).0);
+    assert!(
+        !output.exists(),
+        "an incomplete translation must not create output"
+    );
+    assert!(run(&["project", "translate", p, "--provider", "echo"]).0);
+    let history = project.join("history/history.json");
+    let history_before = std::fs::read(&history).unwrap();
+    let (ok, log) = run(&["project", "workspace-html", p, o]);
+    assert!(ok, "{log}");
+    let index = std::fs::read_to_string(output.join("index.html")).unwrap();
+    assert!(index.contains("Book &lt;side&gt; &amp; __CHAPTER_LINKS__"));
+    assert!(!index.contains("Book <side>"));
+    assert!(index.contains("connect-src 'none'"));
+    assert!(!index.contains("<script"));
+    for chapter in 1..=3 {
+        let file = format!("chapter-{chapter:03}.html");
+        assert!(index.contains(&format!("href=\"{file}\"")));
+        let page = std::fs::read_to_string(output.join(file)).unwrap();
+        assert!(page.contains(r#"href="index.html">All chapters"#));
+        assert!(page.contains(r#"<html lang="en" dir="ltr""#));
+        assert_eq!(editor_snapshot(&page)["chapter_index"], chapter - 1);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            output.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            output
+                .join("index.html")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    assert!(!run(&["project", "workspace-html", p, o]).0);
+    assert_eq!(
+        std::fs::read_to_string(output.join("index.html")).unwrap(),
+        index
+    );
+    assert_eq!(std::fs::read(&history).unwrap(), history_before);
+    assert_eq!(std::fs::read(&source).unwrap(), source_before);
+}
