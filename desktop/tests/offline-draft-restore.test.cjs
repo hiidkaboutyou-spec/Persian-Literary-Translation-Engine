@@ -75,20 +75,21 @@ function stage(count = 4, models = {}, heading = null) {
     const payload = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
     return {size:payload.length, arrayBuffer:async () => payload.buffer};
   };
-  const load = async bytes => {
+  const loadFiles = async (...files) => {
     field.value = "private-name-not-for-UI.json";
-    field.files = [file(bytes)];
+    field.files = files;
     await field.events.change();
     assert.equal(field.value,"");
     return byId("restore-status").textContent;
   };
+  const load = bytes => loadFiles(file(bytes));
   function edit(index,text) {
     byId("paragraph").value = String(index);
     byId("paragraph").events.change();
     byId("draft").value = text;
     byId("draft").events.input();
   }
-  return {byId, packet, raw, captured, pending, file, field, load, edit, edits, eventHandlers, downloads};
+  return {byId, packet, raw, captured, pending, file, field, load, loadFiles, edit, edits, eventHandlers, downloads};
 }
 
 test("restores local packets exactly, keeps disjoint work, and reopens the same packet idempotently", async () => {
@@ -479,4 +480,69 @@ test("jumps to the first invalid draft without retargeting until requested or lo
   assert.equal(save.disabled,false);
   assert.equal(s.pending().at(-1).new_text,"‌می‌رود");
   assert.equal(s.downloads.length,0);
+});
+
+test("opens several packets atomically, in canonical download order, with identical overlaps counted once", async () => {
+  const s = stage(5, {0:{can_change_publication_split:true}}, "a".repeat(64));
+  s.edit(4,"کارِ قبلی");
+  const filter=s.byId("dirty-only");
+  filter.checked=true;
+  filter.events.change();
+  const third=s.raw([[2,"می‌رود https://example.invalid/"]]);
+  const heading=JSON.stringify({version:4,project_id:"synthetic-project",chapter_index:0,
+    title:{basis:"a".repeat(64),new_title:"عنوانِ تازه"},edits:[]});
+  const split=JSON.stringify({...s.packet([[0,"جزء اول\n\nجزء دوم"]]),version:3,
+    edits:[{...s.edits([[0,"جزء اول\n\nجزء دوم"]])[0],publication_split:true}]});
+  assert.match(await s.loadFiles(...[third,heading,split,third].map(s.file)),/عنوان و ۲ بند/);
+  assert.equal(s.byId("paragraph").value,"4");
+  assert.equal(filter.checked,true);
+  assert.equal(s.byId("draft").value,"کارِ قبلی");
+  assert.deepEqual(s.captured(),{version:4,project_id:"synthetic-project",chapter_index:0,
+    title:{basis:"a".repeat(64),new_title:"عنوانِ تازه"},
+    edits:[JSON.parse(split).edits[0],...s.edits([[2,"می‌رود https://example.invalid/"],[4,"کارِ قبلی"]])]});
+  assert.match(await s.loadFiles(...[heading,split].map(s.file)),/فایل‌ها از قبل/);
+});
+
+test("rejects all selected drafts on a later invalid, unreadable, stale or overlapping file", async () => {
+  const s=stage();
+  s.edit(3,"کار قبلی");
+  const start=s.captured();
+  const first=s.file(s.raw([[0,"تازه"]]));
+  const stale=s.packet([[1,"تازه‌تر"]]);
+  stale.edits[0].basis="stale";
+  for (const [last,message] of [
+    [s.file("{"),/همین ویرایشگر|دانلودشده/],
+    [s.file(JSON.stringify(stale)),/هم‌خوان نیست/],
+    [s.file(Uint8Array.from([0xc3,0x28])),/خواندن فایل/],
+    [{size:3,arrayBuffer:async()=>new Uint8Array(2).buffer},/خواندن فایل/],
+    [s.file(s.raw([[0,"تغییر دیگر"]])),/بند ۱ دو تغییر متفاوت/],
+  ]) {
+    assert.match(await s.loadFiles(first,last),message);
+    assert.deepEqual(s.captured(),start);
+    assert.equal(s.byId("paragraph").value,"3");
+    assert.equal(s.byId("restore-conflict-target").hidden,true);
+    assert.equal(s.field.disabled,false);
+  }
+  assert.match(await s.loadFiles(first,s.file(s.raw([[3,"تغییرِ متعارض"]]))),/پیش‌نویس‌های باز فرق دارد/);
+  assert.equal(s.byId("restore-conflict-target").hidden,false);
+  assert.deepEqual(s.captured(),start);
+});
+
+test("rejects unbounded selection before reading and compares files to edits made while they were reading", async () => {
+  const s=stage(70);
+  const never={size:100,arrayBuffer:async()=>assert.fail("read beyond cap")};
+  assert.match(await s.loadFiles(...Array(65).fill(never)),/۶۴ فایل/);
+  assert.match(await s.loadFiles(...Array(3).fill({...never,size:2*1024*1024})),/۴ میبی‌بایت/);
+  const files=[s.file(s.raw(Array.from({length:60},(_,i)=>[i,"بند"]))),
+    s.file(s.raw(Array.from({length:5},(_,i)=>[60+i,"بند"])))];
+  assert.match(await s.loadFiles(...files),/روی‌هم از حد مجاز/);
+  assert.deepEqual(s.pending(),[]);
+  const full=s.file(s.raw([[0,"نمونه"],[1,"بند تازه"]]));
+  let read;
+  const pending=s.loadFiles({...full,arrayBuffer:()=>new Promise(r=>{read=r;})});
+  assert.equal(s.field.disabled,true);
+  s.edit(1,"تغییر تازه‌ای که هنوز باز است");
+  read(await full.arrayBuffer());
+  assert.match(await pending,/پیش‌نویس‌های باز فرق دارد/);
+  assert.deepEqual(s.pending(),s.edits([[1,"تغییر تازه‌ای که هنوز باز است"]]));
 });

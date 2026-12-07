@@ -31,6 +31,8 @@ const current = () => snapshot.paragraphs[currentIndex()];
 const limit = 256 * 1024;
 const packetLimit = 2 * 1024 * 1024;
 const maxEdits = 64;
+const maxRestoreFiles = 64;
+const maxRestoreBytes = 4 * 1024 * 1024;
 const indexById = new Map(snapshot.paragraphs.map((entry, index) => [entry.paragraph_id, index]));
 const invalidText = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
 const validText = (text, bytes) =>
@@ -137,11 +139,10 @@ conflictTarget.addEventListener("click", () => {
   }
 });
 
-function restorePacket(raw) {
+// Stage changes without touching the live editor. All selected files must pass.
+function stageRestorePacket(raw, next) {
   const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
   const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
-  const conflict = "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.";
-  const overLimit = "پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.";
   let packet;
   try {
     packet = JSON.parse(raw);
@@ -158,24 +159,19 @@ function restorePacket(raw) {
   if (packet.project_id !== snapshot.project_id || packet.chapter_index !== snapshot.chapter_index) {
     return outdated;
   }
-  let combinedTitle = pendingTitle;
   let firstConflict = null;
-  let titleAdded = false;
   if (hasTitle) {
     const heading = packet.title;
     if (!hasKeys(heading, "basis new_title") || typeof heading.basis !== "string" ||
         typeof heading.new_title !== "string" || !validTitle(heading.new_title)) return malformed;
     if (!canEditTitle || heading.basis !== snapshot.title_edit_basis) return outdated;
     if (heading.new_title === snapshot.title) return malformed;
-    if (pendingTitle !== null && pendingTitle !== heading.new_title) {
+    if (next.title !== null && next.title !== heading.new_title) {
       firstConflict = "title";
     } else {
-      titleAdded = pendingTitle === null;
-      combinedTitle = heading.new_title;
+      next.title = heading.new_title;
     }
   }
-  const combined = new Map(drafts);
-  const added = [];
   let previousIndex = -1;
   let hasLayout = false;
   for (const edit of packet.edits) {
@@ -196,30 +192,50 @@ function restorePacket(raw) {
     if (index <= previousIndex || !validText(edit.new_text, bytes) || (split && !validSplit(edit.new_text)) ||
         (edit.new_text === normalizeNewlines(paragraph.translated) && split === savedSplit)) return malformed;
     previousIndex = index;
-    const existing = drafts.get(edit.paragraph_id);
+    const existing = next.edits.get(edit.paragraph_id);
     if (existing && (existing.text !== edit.new_text || existing.split !== split)) {
       firstConflict ??= index;
     } else if (!existing) {
-      combined.set(edit.paragraph_id, prepareDraft(paragraph, edit.new_text, bytes, split));
-      added.push(index);
+      next.edits.set(edit.paragraph_id, prepareDraft(paragraph, edit.new_text, bytes, split));
+      next.added.push(index);
     }
   }
   if (packet.version === 3 && !hasLayout) return malformed;
-  if (firstConflict !== null) {
-    showConflictTarget(firstConflict);
-    return conflict;
+  return firstConflict === null ? null : {location: firstConflict};
+}
+
+function restorePackets(raws) {
+  // Form the combined draft from the *current* editor after the file reads.
+  // Someone could still have typed, changed the title or discarded an edit.
+  const next = {edits: new Map(drafts), title: pendingTitle, added: []};
+  for (const raw of raws) {
+    const error = stageRestorePacket(raw, next);
+    if (typeof error === "string") return error;
+    if (error) {
+      const {location} = error;
+      const open = location === "title" ? pendingTitle !== null
+        : drafts.has(snapshot.paragraphs[location].paragraph_id);
+      if (open) {
+        showConflictTarget(location);
+        return "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.";
+      }
+      const label = location === "title" ? "عنوان فصل" : `بند ${format.format(location + 1)}`;
+      return `فایل‌های انتخاب‌شده برای ${label} دو تغییر متفاوت دارند. هیچ پیش‌نویسی تغییر نکرد.`;
+    }
   }
-  if (!packetFits(combined, combinedTitle)) {
-    return overLimit;
+  if (!packetFits(next.edits, next.title)) {
+    return "پیش‌نویس‌های باز و فایل روی‌هم از حد مجاز می‌گذرند. هیچ پیش‌نویسی تغییر نکرد.";
   }
+  const {added} = next;
   for (const index of added) {
     const id = snapshot.paragraphs[index].paragraph_id;
-    drafts.set(id, combined.get(id));
+    drafts.set(id, next.edits.get(id));
     updateLabel(index);
   }
+  const titleAdded = pendingTitle === null && next.title !== null;
   if (titleAdded) {
-    pendingTitle = combinedTitle;
-    titleInput.value = combinedTitle;
+    pendingTitle = next.title;
+    titleInput.value = next.title;
   }
   if (filter.checked && added.length) redrawPicker(currentIndex());
   show();
@@ -229,7 +245,8 @@ function restorePacket(raw) {
   }
   return added.length
     ? `${format.format(added.length)} بند به‌صورت پیش‌نویس باز شد. پروژه هنوز تغییر نکرده.`
-    : "تغییرهای فایل از قبل در پیش‌نویس باز بودند.";
+    : raws.length === 1 ? "تغییرهای فایل از قبل در پیش‌نویس باز بودند."
+    : "تغییرهای فایل‌ها از قبل در پیش‌نویس باز بودند.";
 }
 
 // Search compares the exact Unicode text in the current view, including
@@ -437,20 +454,29 @@ saveTitle.addEventListener("click", () => {
 });
 
 restore.addEventListener("change", async () => {
-  const file = restore.files[0];
+  const files = Array.from(restore.files);
   restore.value = "";
-  if (!file || restore.disabled) return;
+  if (!files.length || restore.disabled) return;
   showConflictTarget(null);
-  if (file.size === 0 || file.size > packetLimit) {
-    restoreStatus.textContent = "فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.";
+  if (files.length > maxRestoreFiles ||
+      files.reduce((size, file) => size + file.size, 0) > maxRestoreBytes) {
+    restoreStatus.textContent = "حداکثر ۶۴ فایل و ۴ میبی‌بایت را یک‌جا انتخاب کن. هیچ پیش‌نویسی تغییر نکرد.";
+    return;
+  }
+  if (files.some(file => file.size === 0 || file.size > packetLimit)) {
+    restoreStatus.textContent = "هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.";
     return;
   }
   restore.disabled = true;
   try {
-    const content = await file.arrayBuffer();
-    if (content.byteLength !== file.size) throw new Error("file changed while reading");
-    const raw = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(content);
-    restoreStatus.textContent = restorePacket(raw);
+    const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+    const raws = [];
+    for (const file of files) {
+      const content = await file.arrayBuffer();
+      if (content.byteLength !== file.size) throw new Error("file changed while reading");
+      raws.push(decoder.decode(content));
+    }
+    restoreStatus.textContent = restorePackets(raws);
   } catch {
     restoreStatus.textContent = "خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.";
   } finally {
