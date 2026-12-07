@@ -89,7 +89,9 @@ chapter title** create independent local files without clearing other
 drafts, even when the whole chapter packet is over the limit. A downloaded
 selection does not save anything in the project or clear the unload warning.
 When invalid text or a split blocks the full file, use the jump button to
-fix the named title or paragraph without changing any other draft.
+fix the named title or paragraph without changing any other draft. Each
+invalid field also shows its own correction beside the control and
+associates that explanation with the field for assistive technology.
 Reopening does not use browser storage or perform any saves; the existing
 checked `project editor-apply` command still owns CLI persistence.
 Run `project editor-review <dir> <edit.json>` to check the whole packet

@@ -5,6 +5,9 @@ const picker = byId("paragraph");
 const filter = byId("dirty-only");
 const draft = byId("draft");
 const titleInput = byId("title-draft");
+const titleError = byId("title-field-error");
+const draftError = byId("draft-field-error");
+const splitError = byId("split-field-error");
 const canEditTitle = typeof snapshot.title_edit_basis === "string";
 let pendingTitle = null;
 const splitOutput = byId("split-output");
@@ -35,8 +38,11 @@ const maxRestoreFiles = 64;
 const maxRestoreBytes = 4 * 1024 * 1024;
 const indexById = new Map(snapshot.paragraphs.map((entry, index) => [entry.paragraph_id, index]));
 const invalidText = /[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
-const validText = (text, bytes) =>
-  bytes <= limit && /[^\p{White_Space}]/u.test(text) && !invalidText.test(text);
+const textProblem = (text, bytes) => bytes > limit ? "بند نباید از ۲۵۶ کیبی‌بایت بزرگ‌تر باشد."
+  : !/[^\p{White_Space}]/u.test(text) ? "بند نباید خالی باشد."
+  : invalidText.test(text) ? "این بند نویسهٔ نامعتبر دارد." : "";
+const validText = (text, bytes) => !textProblem(text, bytes);
+const splitProblem = "برای چاپ این بند در دو بخش، دقیقاً یک سطر خالی بین دو بخش بدون فاصلهٔ اضافه بگذار.";
 const validSplit = text => {
   const parts = text.split("\n\n");
   return parts.length === 2 && parts.every(part =>
@@ -83,7 +89,7 @@ function prepareDraft(entry, text, bytes, split) {
   const edit = packetEdit(entry, text, split);
   return {
     text, split, edit, packetBytes: encoder.encode(JSON.stringify(edit)).length,
-    invalidText: !validText(text, bytes), invalidSplit: split && !validSplit(text),
+    textProblem: textProblem(text, bytes), invalidSplit: split && !validSplit(text),
   };
 }
 
@@ -292,7 +298,14 @@ function moveToMatch(direction) {
 }
 
 function validDraft(item) {
-  return Boolean(item && !item.invalidText && !item.invalidSplit);
+  return Boolean(item && !item.textProblem && !item.invalidSplit);
+}
+
+function showFieldProblem(field, help, problem) {
+  if (problem) field.setAttribute("aria-invalid", "true");
+  else field.removeAttribute("aria-invalid");
+  help.textContent = problem;
+  help.hidden = !problem;
 }
 
 function refreshControls() {
@@ -303,12 +316,21 @@ function refreshControls() {
   let invalidSplit = Infinity;
   for (const [id, item] of drafts) {
     const index = indexById.get(id);
-    if (item.invalidText) invalid = Math.min(index, invalid);
+    if (item.textProblem) invalid = Math.min(index, invalid);
     if (item.invalidSplit) invalidSplit = Math.min(index, invalidSplit);
   }
   const tooLarge = !packetFits(drafts, pendingTitle);
   const titleChanged = pendingTitle !== null;
   const invalidTitle = titleChanged && !validTitle(pendingTitle);
+  const active = drafts.get(current()?.paragraph_id);
+  // The current control has its own description even if a different field
+  // wins priority in the global download-status summary.
+  const titleMessage = invalidTitle ? "عنوان باید یک سطر غیرخالی و حداکثر ۲ کیبی‌بایت باشد." : "";
+  const splitMessage = active?.invalidSplit ? splitProblem : "";
+  const proseMessage = active?.textProblem || splitMessage;
+  showFieldProblem(titleInput, titleError, titleMessage);
+  showFieldProblem(draft, draftError, proseMessage);
+  showFieldProblem(splitOutput, splitError, splitMessage);
   const changed = [
     ...(titleChanged ? ["عنوان فصل"] : []),
     ...(drafts.size ? [`${format.format(drafts.size)} بند`] : []),

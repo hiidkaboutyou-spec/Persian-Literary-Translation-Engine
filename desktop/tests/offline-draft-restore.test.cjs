@@ -32,8 +32,11 @@ function stage(count = 4, models = {}, heading = null) {
       this.checked = false;
       this.disabled = true;
       this.files = [];
+      this.attrs = new Map();
     }
     get options() { return this.children; }
+    setAttribute(name,value) { this.attrs.set(name,value); }
+    removeAttribute(name) { this.attrs.delete(name); }
     append(...elements) {
       this.children.push(...elements.flatMap(e => e.fragment ? e.children : [e]));
     }
@@ -575,4 +578,43 @@ test("reports batch errors by selection number without revealing local names or 
   assert.equal(s.byId("restore-conflict-target").hidden,false);
   assert.equal(s.byId("paragraph").value,"4");
   assert.equal(s.field.disabled,false);
+});
+
+test("associates field-local errors without relying on the global first error or clearing drafts", () => {
+  const s=stage(3,{0:{can_change_publication_split:true}},"a".repeat(64));
+  const title=s.byId("title-draft");
+  const prose=s.byId("draft");
+  const split=s.byId("split-output");
+  const issue=id=>s.byId(id+"-field-error");
+  title.value="";
+  title.events.input();
+  s.edit(0," ");
+  assert.match(s.byId("status").textContent,/عنوان/);
+  assert.equal(title.attrs.get("aria-invalid"),"true");
+  assert.equal(prose.attrs.get("aria-invalid"),"true");
+  assert.match(issue("draft").textContent,/خالی/);
+  assert.equal(issue("split").hidden,true);
+  s.edit(0,"یک بخش");
+  split.checked=true;
+  split.events.change();
+  assert.equal(prose.attrs.get("aria-invalid"),"true");
+  assert.equal(split.attrs.get("aria-invalid"),"true");
+  assert.match(issue("draft").textContent,/سطر خالی/);
+  assert.equal(issue("draft").textContent,issue("split").textContent);
+  s.edit(1,"پیش‌نویسِ دیگر");
+  assert.equal(prose.attrs.has("aria-invalid"),false);
+  assert.equal(issue("draft").hidden,true);
+  assert.equal(title.attrs.get("aria-invalid"),"true");
+  const p=s.byId("paragraph");
+  p.value="0";
+  p.events.change();
+  assert.equal(prose.attrs.get("aria-invalid"),"true");
+  s.edit(0,"بخش یک\n\nبخش دو");
+  title.value="عنوانِ تازه";
+  title.events.input();
+  assert.equal(title.attrs.has("aria-invalid"),false);
+  assert.equal(split.attrs.has("aria-invalid"),false);
+  assert.equal(prose.attrs.has("aria-invalid"),false);
+  assert.equal(issue("draft").hidden,true);
+  assert.equal(s.captured().edits.length,2);
 });
