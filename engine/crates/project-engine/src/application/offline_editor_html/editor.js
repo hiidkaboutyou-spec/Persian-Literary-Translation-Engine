@@ -523,8 +523,38 @@ restore.addEventListener("change", async () => {
   }
 });
 
+const hasDrafts = () => drafts.size > 0 || pendingTitle !== null;
+const workspaceReturn = byId("workspace-return");
+const workspaceDialog = byId("workspace-leave-dialog");
+let confirmedWorkspaceExit = false;
+
+if (workspaceReturn && typeof workspaceDialog?.showModal === "function") {
+  const keepEditing = byId("workspace-keep-editing");
+  const leaveChapter = byId("workspace-leave-chapter");
+  workspaceReturn.addEventListener("click", (event) => {
+    // Following the link in a new tab leaves this page and its drafts intact.
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+        event.ctrlKey || event.shiftKey || event.altKey || !hasDrafts()) return;
+    event.preventDefault();
+    if (!workspaceDialog.open) workspaceDialog.showModal();
+  });
+  keepEditing.addEventListener("click", () => workspaceDialog.close());
+  workspaceDialog.addEventListener("close", () => workspaceReturn.focus());
+  leaveChapter.addEventListener("click", () => {
+    // This is the fixed local index, after explicit confirmation. Consume
+    // the exception once; if the navigation doesn't occur, rearm the guard.
+    confirmedWorkspaceExit = true;
+    workspaceDialog.close();
+    setTimeout(() => { confirmedWorkspaceExit = false; }, 1500);
+    window.location.assign(workspaceReturn.href);
+  });
+  window.addEventListener("pageshow", () => { confirmedWorkspaceExit = false; });
+}
+
 window.addEventListener("beforeunload", (event) => {
-  if (drafts.size || pendingTitle !== null) {
+  if (confirmedWorkspaceExit) {
+    confirmedWorkspaceExit = false;
+  } else if (hasDrafts()) {
     event.preventDefault();
     event.returnValue = "";
   }
