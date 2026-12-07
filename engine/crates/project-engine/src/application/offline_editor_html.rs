@@ -11,7 +11,7 @@ const TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
 const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-CS3bvNpSSfBVvNyusywWFRi1fEoW3i3+Rjazg0zXMO8=";
+const SCRIPT_SHA: &str = "sha256-EMv3gxw21yMI5DqBhPG7wNMUkbzR9RdQsZfyGX9BWsI=";
 const STYLE_SHA: &str = "sha256-FqTz3DFtaYkK6aVrBjZv2aSzqBsUgPz+Tj/QnuQeeYk=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
