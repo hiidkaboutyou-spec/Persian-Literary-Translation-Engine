@@ -344,3 +344,37 @@ test("a title clash makes the local title focusable without silently discarding 
   assert.equal(field.focused,true);
   assert.deepEqual(s.captured(),original);
 });
+
+test("download availability follows escaped UTF-8 JSON bytes at the exact packet boundary", async () => {
+  const s = stage(9, {0:{can_change_publication_split:true}}, "heading-basis");
+  const title = s.byId("title-draft");
+  title.value = 'فصل "نیم‌فاصله" 🙂';
+  title.events.input();
+  s.edit(0,"آغاز\n\nپایان");
+  s.byId("split-output").checked=true;
+  s.byId("split-output").events.change();
+  // Each input paragraph is well below 256 KiB. A JSON escape uses two
+  // bytes even though the original tab or quote occupies only one byte.
+  const escaped = '\t"\\'.repeat(49_000);
+  for(let i=1;i<=7;i++) s.edit(i,"می‌رود "+escaped);
+  s.edit(8,"متن");
+  const packetSize = () => Buffer.byteLength(JSON.stringify(s.captured()));
+  const limit = 2*1024*1024;
+  const filler = "a".repeat(limit-packetSize());
+  s.edit(8,"متن"+filler);
+  assert.equal(packetSize(),limit);
+  assert.equal(s.byId("download").disabled,false);
+  const recoverable = JSON.stringify(s.captured());
+  s.edit(8,"متن"+filler+"b");
+  assert.equal(packetSize(),limit+1);
+  assert.equal(s.byId("download").disabled,true);
+  assert.match(s.byId("status").textContent,/۲ میبی‌بایت/);
+  s.edit(8,"متن"+filler);
+  assert.equal(s.byId("download").disabled,false);
+  assert.equal(JSON.stringify(s.captured()),recoverable);
+
+  const restore = stage(9,{0:{can_change_publication_split:true}},"heading-basis");
+  assert.match(await restore.load(recoverable),/به‌صورت پیش‌نویس/);
+  assert.equal(restore.byId("download").disabled,false);
+  assert.deepEqual(restore.captured(),s.captured());
+});
