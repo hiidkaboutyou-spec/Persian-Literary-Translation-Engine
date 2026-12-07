@@ -16,7 +16,7 @@ const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the two checked-in assets with LF newlines.
 const SCRIPT_SHA: &str = "sha256-ndVULw4cX26kAQYrTz/+nNdTy/0VZyKotB8ZqaI6LYQ=";
-const STYLE_SHA: &str = "sha256-mO/63pl2308796uZmuQ0a0TcWzuMu4xtVKKKgz6W2X8=";
+const STYLE_SHA: &str = "sha256-jZY4zXzUR0j3oeCTwh9o26dUOQ87crYwk0bREcB55Zg=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_WORKSPACE_CHAPTERS: usize = 100;
@@ -157,12 +157,14 @@ pub(super) fn render_workspace(
         let file_name = format!("chapter-{:03}.html", index + 1);
         let html = render_editor(&snapshot, OfflineEditorLanguage::English, WORKSPACE_RETURN)?;
         let title = escape_text(&snapshot.title);
-        write!(
-            links,
-            r#"<li><a href="{file_name}"><span>Chapter {}</span><bdi dir="auto">{title}</bdi></a></li>"#,
-            index + 1,
-        )
-        .expect("formatting into a string cannot fail");
+        let ordinal = format!("Chapter {}", index + 1);
+        write!(links, r#"<li><a href="{file_name}">"#)
+            .expect("formatting into a string cannot fail");
+        if snapshot.title != ordinal {
+            write!(links, "<span>{ordinal}</span>").expect("formatting into a string cannot fail");
+        }
+        write!(links, r#"<bdi dir="auto">{title}</bdi></a></li>"#)
+            .expect("formatting into a string cannot fail");
         bytes = bytes.checked_add(html.len()).ok_or_else(too_large)?;
         if bytes.checked_add(links.len()).ok_or_else(too_large)? > MAX_WORKSPACE_BYTES {
             return Err(too_large());
