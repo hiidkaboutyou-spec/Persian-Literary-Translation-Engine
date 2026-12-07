@@ -8,19 +8,23 @@
 <title>Private book workspace</title>
 <style>__STYLE__</style>
 </head>
-<body>
+<body class="atelier-index">
 <main>
-<header>
-<p class="workspace-caption">LOCAL · PRIVATE</p>
-<h1>Book workspace</h1>
-<p id="book"><bdi dir="auto">__PROJECT_NAME__</bdi></p>
-<p>Choose a chapter to edit in this browser. Download your edits, then review and apply the file in Literary Engine when you’re ready to save.</p>
+<div class="atelier-mast"><span class="atelier-seal" aria-hidden="true">L</span><strong>Literary Engine</strong><span class="atelier-local">Private workspace</span></div>
+<header class="atelier-cover">
+  <div class="atelier-cover-copy">
+    <p class="atelier-eyebrow">01 / THE MANUSCRIPT</p>
+    <h1 class="atelier-sr-only">Book workspace</h1>
+    <p id="book" class="atelier-book-name"><bdi dir="auto">__PROJECT_NAME__</bdi></p>
+    <p class="atelier-cover-note">Your English manuscript, its Persian edition, and space to work between the two.</p>
+  </div>
+  <div class="atelier-art" aria-hidden="true"><span></span><i></i><b>ادبیات</b></div>
 </header>
-<section aria-labelledby="workspace-chapters">
-<h2 id="workspace-chapters">Chapters</h2>
-<p>Chapter pages are snapshots. Keep this folder private; it contains your manuscript.</p>
-<ol class="workspace-chapters" aria-label="__CHAPTER_COUNT__ chapters">__CHAPTER_LINKS__</ol>
+<section class="atelier-contents" aria-labelledby="workspace-chapters">
+  <div><p class="atelier-eyebrow">02 / CONTENTS</p><h2 id="workspace-chapters">Chapters</h2></div>
+  <ol class="workspace-chapters" aria-label="__CHAPTER_COUNT__ chapters">__CHAPTER_LINKS__</ol>
 </section>
+<footer class="atelier-footer"><b>Offline, by design.</b> This folder contains your book. Download edits here, then review and apply them in Literary Engine.</footer>
 </main>
 </body>
 </html>
