@@ -140,7 +140,7 @@ conflictTarget.addEventListener("click", () => {
 });
 
 // Stage changes without touching the live editor. All selected files must pass.
-function stageRestorePacket(raw, next) {
+function stageRestorePacket(raw, next, fileIndex) {
   const malformed = "این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.";
   const outdated = "فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.";
   let packet;
@@ -170,6 +170,7 @@ function stageRestorePacket(raw, next) {
       firstConflict = "title";
     } else {
       next.title = heading.new_title;
+      if (!next.sources.has("title")) next.sources.set("title", fileIndex);
     }
   }
   let previousIndex = -1;
@@ -198,29 +199,37 @@ function stageRestorePacket(raw, next) {
     } else if (!existing) {
       next.edits.set(edit.paragraph_id, prepareDraft(paragraph, edit.new_text, bytes, split));
       next.added.push(index);
+      next.sources.set(index, fileIndex);
     }
   }
   if (packet.version === 3 && !hasLayout) return malformed;
   return firstConflict === null ? null : {location: firstConflict};
 }
 
+function fileMessage(fileIndex, fileCount, message) {
+  // A file name can contain private text. Report only its selection order.
+  return fileCount === 1 ? message : `فایل ${format.format(fileIndex + 1)}: ${message}`;
+}
+
 function restorePackets(raws) {
   // Form the combined draft from the *current* editor after the file reads.
   // Someone could still have typed, changed the title or discarded an edit.
-  const next = {edits: new Map(drafts), title: pendingTitle, added: []};
-  for (const raw of raws) {
-    const error = stageRestorePacket(raw, next);
-    if (typeof error === "string") return error;
+  const next = {edits: new Map(drafts), title: pendingTitle, added: [], sources: new Map()};
+  for (const [fileIndex, raw] of raws.entries()) {
+    const error = stageRestorePacket(raw, next, fileIndex);
+    if (typeof error === "string") return fileMessage(fileIndex, raws.length, error);
     if (error) {
       const {location} = error;
       const open = location === "title" ? pendingTitle !== null
         : drafts.has(snapshot.paragraphs[location].paragraph_id);
       if (open) {
         showConflictTarget(location);
-        return "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.";
+        return fileMessage(fileIndex, raws.length,
+          "این فایل با یکی از پیش‌نویس‌های باز فرق دارد. هیچ پیش‌نویسی تغییر نکرد.");
       }
       const label = location === "title" ? "عنوان فصل" : `بند ${format.format(location + 1)}`;
-      return `فایل‌های انتخاب‌شده برای ${label} دو تغییر متفاوت دارند. هیچ پیش‌نویسی تغییر نکرد.`;
+      const earlier = format.format(next.sources.get(location) + 1);
+      return `فایل‌های ${earlier} و ${format.format(fileIndex + 1)} برای ${label} دو تغییر متفاوت دارند. هیچ پیش‌نویسی تغییر نکرد.`;
     }
   }
   if (!packetFits(next.edits, next.title)) {
@@ -463,22 +472,28 @@ restore.addEventListener("change", async () => {
     restoreStatus.textContent = "حداکثر ۶۴ فایل و ۴ میبی‌بایت را یک‌جا انتخاب کن. هیچ پیش‌نویسی تغییر نکرد.";
     return;
   }
-  if (files.some(file => file.size === 0 || file.size > packetLimit)) {
-    restoreStatus.textContent = "هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.";
+  const badSize = files.findIndex(file => file.size === 0 || file.size > packetLimit);
+  if (badSize >= 0) {
+    restoreStatus.textContent = fileMessage(badSize, files.length,
+      "هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.");
     return;
   }
   restore.disabled = true;
   try {
     const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
     const raws = [];
-    for (const file of files) {
-      const content = await file.arrayBuffer();
-      if (content.byteLength !== file.size) throw new Error("file changed while reading");
-      raws.push(decoder.decode(content));
+    for (const [fileIndex, file] of files.entries()) {
+      try {
+        const content = await file.arrayBuffer();
+        if (content.byteLength !== file.size) throw new Error("file changed while reading");
+        raws.push(decoder.decode(content));
+      } catch {
+        restoreStatus.textContent = fileMessage(fileIndex, files.length,
+          "خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.");
+        return;
+      }
     }
     restoreStatus.textContent = restorePackets(raws);
-  } catch {
-    restoreStatus.textContent = "خواندن فایل پیش‌نویس ممکن نبود. هیچ پیش‌نویسی تغییر نکرد.";
   } finally {
     restore.disabled = false;
   }
