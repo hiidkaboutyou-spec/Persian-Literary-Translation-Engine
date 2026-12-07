@@ -268,3 +268,61 @@ test("Word reports recovered native footnotes without changing the EPUB notice",
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"docx",relative_path:"old.docx"})', ctx), /Recovered Word footnotes/);
   assert.doesNotMatch(vm.runInContext('publicationSnapshotValue({format:"epub",relative_path:"book.epub",docx_footnotes_as_text:true})', ctx), /Recovered Word footnotes/);
 });
+
+test("the EPUB prose guide shows only for the selected Persian Markdown edition", () => {
+  const { ctx, element, markup } = harness(async () => assert.fail("no native request"));
+  const combo = element("export-format");
+  const help = element("export-markdown-help");
+  assert.match(markup, /<details id="export-markdown-help" hidden>/);
+  assert.match(markup, /---\ntitle: A Blue Cup\n---\n\n# Chapter One/);
+  const select = (source, target, format) => {
+    vm.runInContext(`state.snapshot = { source: { format: "${source}" }, translation: { target_language: "${target}" } };`, ctx);
+    combo.value = format;
+    combo.events.change();
+  };
+  select("md", "fa", "docx");
+  assert.equal(help.hidden, true);
+  select("markdown", "fa-IR", "epub");
+  assert.equal(help.hidden, false);
+  help.open = true;
+  select("md", "fa", "epub-vazirmatn");
+  assert.equal(help.open, true);
+  select("txt", "fa", "epub");
+  assert.equal(help.hidden, true);
+  assert.equal(help.open, false);
+  select("md", "en", "epub");
+  assert.equal(help.hidden, true);
+});
+
+test("Markdown structure errors reveal the guide without switching format or attempting a different export", async () => {
+  const calls = [];
+  let release;
+  const { ctx, element } = harness((command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    return new Promise((resolve, reject) => { release = reject; });
+  });
+  const button = element("export-project");
+  const select = element("export-format");
+  const help = element("export-markdown-help");
+  const malformed = {
+    code: "export_unavailable",
+    message: "Export unavailable: invalid document structure: Markdown prose line 1: start with a title header delimited by ---",
+  };
+  vm.runInContext('state.snapshot = { source: { format: "md" }, translation: { target_language: "fa" } };', ctx);
+  select.value = "epub";
+  select.events.change();
+  const first = button.events.click();
+  release(malformed);
+  await first;
+  assert.equal(help.open, true);
+  assert.match(element("notice").textContent, /Markdown prose line 1/);
+  assert.equal(select.value, "epub");
+  assert.equal(button.disabled, false);
+  assert.deepEqual(calls, [["export_project", { projectRoot: "/project/book", format: "epub" }]]);
+  help.open = false;
+  const stale = button.events.click();
+  vm.runInContext("state.projectSelectionEpoch++;", ctx);
+  release(malformed);
+  await stale;
+  assert.equal(help.open, false);
+});

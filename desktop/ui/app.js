@@ -133,17 +133,24 @@ function exportFormatAvailability(snapshot) {
   if (authorsPersianEpub) hint = proseMarkdown
     ? "Markdown export verifies title, chapters and plain prose first. Links, images and other markup are not flattened."
     : "Choose plain EPUB for reader fonts, or the Vazirmatn edition to include that font.";
-  return { options, hint };
+  return { options, hint, authoredMarkdownEpub: authorsPersianEpub && proseMarkdown };
+}
+
+function isEpubEdition(format) {
+  return format === "epub" || format === "epub-vazirmatn";
 }
 
 function updatePublicationControls(enabled) {
   const format = $("export-format");
-  const { options, hint } = exportFormatAvailability(state.snapshot);
+  const { options, hint, authoredMarkdownEpub } = exportFormatAvailability(state.snapshot);
   const busy = !enabled || state.publicationBusy || state.publicationMetadataBusy;
   $("export-epub").disabled = !options.has("epub");
   $("export-epub-vazirmatn").disabled = !options.has("epub-vazirmatn");
   if (format.value && !options.has(format.value)) format.value = "";
   $("export-format-hint").textContent = hint;
+  const markdownHelp = $("export-markdown-help");
+  markdownHelp.hidden = !enabled || !authoredMarkdownEpub || !isEpubEdition(format.value);
+  if (markdownHelp.hidden) markdownHelp.open = false;
   $("export-project").disabled = busy || !options.has(format.value);
   format.disabled = busy;
   updatePublicationMetadataControls();
@@ -2177,7 +2184,13 @@ $("export-project").addEventListener("click", async () => {
     await refreshSnapshot({ projectRoot, current }, (error) =>
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {
-    if (current()) showNotice(errorMessage(error), "error");
+    if (current()) {
+      if (isEpubEdition(format) && exportFormatAvailability(state.snapshot).authoredMarkdownEpub
+        && error?.code === "export_unavailable" && /Markdown prose line [0-9]+:/.test(error.message ?? "")) {
+        $("export-markdown-help").open = true;
+      }
+      showNotice(errorMessage(error), "error");
+    }
   } finally {
     state.publicationBusy = false;
     updateExportCopyCheck();

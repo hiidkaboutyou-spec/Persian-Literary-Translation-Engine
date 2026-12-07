@@ -109,6 +109,10 @@ main { padding: 24px 30px 60px; min-width: 0; overflow-wrap: anywhere; }
 .warnings { display: grid; gap: 7px; margin-top: 12px; }
 .warning { border-left: 3px solid var(--warning); padding: 8px 10px; background: var(--panel-2); }
 .notice { margin-bottom: 15px; border-radius: 10px; padding: 11px 13px; border: 1px solid var(--border); background: var(--panel); }
+#export-markdown-help { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+#export-markdown-help summary { cursor: pointer; min-block-size: 44px; padding-block-start: 4px; }
+#export-markdown-help pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#export-markdown-help p:last-child { margin-block-end: 4px; }
 .notice.error { border-color: var(--danger); color: var(--danger); }
 .notice.success { border-color: var(--accent); }
 .hidden { display: none; }
