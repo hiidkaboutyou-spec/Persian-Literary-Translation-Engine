@@ -109,3 +109,15 @@ textarea { resize: vertical; }
 .workspace-chapters a span { font-size: .75rem; font-weight: 700; }
 .workspace-chapters a bdi { font-weight: 650; }
 .workspace-chapters a:hover bdi { text-decoration: underline; }
+
+#workspace-leave-dialog {
+  box-sizing: border-box;
+  inline-size: min(27rem, calc(100% - 2rem));
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--card); color: var(--ink);
+  border: 1px solid var(--control-line); border-radius: .75rem;
+}
+#workspace-leave-dialog::backdrop { background: rgb(0 0 0 / .55); }
+#workspace-keep-editing {
+  color: var(--accent-text); background: var(--accent); border-color: var(--accent);
+}
