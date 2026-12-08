@@ -25,7 +25,7 @@ const state = {
   previewSaving: false,
   browserWorkspaceStatus: null,
   publicationBusy: false,
-  exportCopyCheckBusy: false,
+  exportCopyChecks: new Set(),
   publicationMetadata: null,
   publicationMetadataBusy: false,
   projectSelectionEpoch: 0,
@@ -414,7 +414,7 @@ function clearExportCopyCheck() {
 }
 
 function updateExportCopyCheck() {
-  $("verify-export-copies").disabled = !state.projectRoot || state.exportCopyCheckBusy
+  $("verify-export-copies").disabled = !state.projectRoot || state.exportCopyChecks.has(state.projectRoot)
     || state.publicationBusy || !publicationRecords(state.snapshot).length;
 }
 
@@ -2305,7 +2305,7 @@ $("reload-publication-metadata").addEventListener("click", async () => {
 
 $("verify-export-copies").addEventListener("click", async () => {
   const project = captureProjectSelection();
-  if (!project?.current() || state.exportCopyCheckBusy || state.publicationBusy
+  if (!project?.current() || state.exportCopyChecks.has(project.projectRoot) || state.publicationBusy
     || !publicationRecords(state.snapshot).length) return;
   const key = publicationCopyKey(state.snapshot);
   const current = () => project.current() && !state.publicationBusy && key === publicationCopyKey(state.snapshot);
@@ -2320,7 +2320,8 @@ $("verify-export-copies").addEventListener("click", async () => {
     missing: "Missing",
     unavailable: "Could not safely verify",
   };
-  state.exportCopyCheckBusy = true;
+  // This is a read-only check. One older book must not lock another book.
+  state.exportCopyChecks.add(project.projectRoot);
   clearExportCopyCheck();
   status.textContent = "Checking exported copies…";
   updateExportCopyCheck();
@@ -2336,7 +2337,7 @@ $("verify-export-copies").addEventListener("click", async () => {
   } catch (error) {
     if (current()) status.textContent = "Could not check exported copies. " + errorMessage(error);
   } finally {
-    state.exportCopyCheckBusy = false;
+    state.exportCopyChecks.delete(project.projectRoot);
     updateExportCopyCheck();
   }
 });

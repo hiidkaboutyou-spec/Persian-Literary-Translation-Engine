@@ -199,6 +199,43 @@ test("in-flight copy check neither duplicates nor displays results after switchi
 });
 
 
+test("an old project's copy check never blocks or clears the active project's check", async () => {
+  const pending = new Map();
+  const calls = [];
+  const { ctx, element } = harness((command, { projectRoot }) => {
+    assert.equal(command, "verify_export_copies");
+    calls.push(projectRoot);
+    return new Promise((resolve) => pending.set(projectRoot, resolve));
+  });
+  const results = [];
+  element("export-copy-results").append = (row) => results.push(row.textContent);
+  const button = element("verify-export-copies");
+  const select = (root, relativePath) => vm.runInContext(`
+    state.projectRoot = ${JSON.stringify(root)};
+    state.projectSelectionEpoch += 1;
+    state.snapshot = { exports: [{ relative_path: ${JSON.stringify(relativePath)} }] };
+    clearExportCopyCheck();
+    updateExportCopyCheck();
+  `, ctx);
+  select("/project/a", "a.docx");
+  const oldResult = button.events.click();
+  select("/project/b", "b.docx");
+  assert.equal(button.disabled, false);
+  const newResult = button.events.click();
+  assert.equal(button.disabled, true);
+  pending.get("/project/a")([{ relative_path: "a.docx", state: "verified" }]);
+  await oldResult;
+  assert.equal(button.disabled, true);
+  assert.match(element("export-copy-status").textContent, /Checking exported copies/);
+  assert.deepEqual(results, []);
+  await button.events.click();
+  assert.deepEqual(calls, ["/project/a", "/project/b"]);
+  pending.get("/project/b")([{ relative_path: "b.docx", state: "verified" }]);
+  await newResult;
+  assert.equal(button.disabled, false);
+  assert.deepEqual(results, ["b.docx · Matches the generated file"]);
+});
+
 test("source and saved translation constrain the offered EPUB editions", () => {
   const { ctx, element } = harness(async () => assert.fail("no native request"));
   const set = (format, language) => {
