@@ -48,6 +48,7 @@ __WORKSPACE_RETURN__
 <h2 class="field-title"><label for="draft">Persian text</label></h2>
 <textarea id="draft" lang="fa" dir="rtl" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-describedby="draft-field-error" disabled></textarea>
 <p id="draft-field-error" hidden></p>
+<p id="marker-help" hidden>Keep formatting markers, such as <code dir="ltr">&lt;m1&gt;…&lt;/m1&gt;</code>, and note numbers. Edit the words around and between the markers.</p>
 <div id="split-options" hidden>
 <label for="split-output"><input type="checkbox" id="split-output" aria-describedby="split-help split-field-error" disabled> Split into two paragraphs in exports</label>
 <p id="split-help">Leave exactly one blank line between the two parts. This does not change the source text.</p>
@@ -57,6 +58,7 @@ __WORKSPACE_RETURN__
 </section>
 <section id="source-panel">
 <h2 class="field-title">Source text</h2>
+<div id="source-copy-hint" class="document-help" role="status" aria-atomic="true"></div>
 <p id="source" lang="en" dir="auto"></p>
 </section>
 </div>
@@ -74,7 +76,7 @@ __WORKSPACE_RETURN__
 <input type="file" id="restore-file" multiple accept=".json,application/json" aria-describedby="restore-help restore-status" disabled>
 <p id="restore-status" role="status"></p>
 <button type="button" id="restore-conflict-target" aria-describedby="restore-status" hidden></button>
-</section>
+</details>
 </main>
 <script id="snapshot" type="application/json">__SNAPSHOT__</script>
 <script>__SCRIPT__</script>

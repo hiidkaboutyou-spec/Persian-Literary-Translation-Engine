@@ -9,6 +9,9 @@ const draft = byId("draft");
 const titleInput = byId("title-draft");
 const titleError = byId("title-field-error");
 const draftError = byId("draft-field-error");
+const markerHelp = byId("marker-help");
+// This hint recognizes common EPUB markers; the engine validates their structure.
+const hasMarker = text => /<(?:m\d+>|r\d+\/>|(?:m|keep) id="[^"]+">)/u.test(text);
 const splitError = byId("split-field-error");
 const canEditTitle = typeof snapshot.title_edit_basis === "string";
 let pendingTitle = null;
@@ -156,7 +159,9 @@ conflictTarget.addEventListener("click", () => {
 // Stage changes without touching the live editor. All selected files must pass.
 function stageRestorePacket(raw, next, fileIndex) {
   const malformed = tr("این فایل پیش‌نویسِ دانلودشده از ویرایشگر نیست. هیچ پیش‌نویسی تغییر نکرد.", "This is not a draft file from this editor. No drafts changed.");
-  const outdated = tr("فایل با پروژه، فصل یا نسخهٔ ذخیره‌شده هم‌خوان نیست. هیچ پیش‌نویسی تغییر نکرد.", "This file does not match the project, chapter, or saved revision. No drafts changed.");
+  const wrongBook = tr("فایل با این پروژه هم‌خوان نیست. فضای مرورگرِ کتاب مربوط به فایل را باز کنید. هیچ پیش‌نویسی تغییر نکرد.", "This draft is for a different book. Open that book’s browser workspace. No drafts changed.");
+  const wrongChapter = tr("فایل با این فصل هم‌خوان نیست. ویرایشگر آفلاینِ همان فصل را باز کنید. هیچ پیش‌نویسی تغییر نکرد.", "This draft is for a different chapter. Open the offline editor for that chapter. No drafts changed.");
+  const outdated = tr("فایل با نسخهٔ ذخیره‌شدهٔ فصل هم‌خوان نیست. فایل را نگه دارید و پیش از اعمال، آن را با نسخهٔ فعلی فصل مقایسه کنید. هیچ پیش‌نویسی تغییر نکرد.", "This draft does not match the saved revision. Keep the file and compare it with the current chapter before applying it. No drafts changed.");
   let packet;
   try {
     packet = JSON.parse(raw);
@@ -170,9 +175,8 @@ function stageRestorePacket(raw, next, fileIndex) {
       packet.edits.length > maxEdits || JSON.stringify(packet) !== raw) {
     return malformed;
   }
-  if (packet.project_id !== snapshot.project_id || packet.chapter_index !== snapshot.chapter_index) {
-    return outdated;
-  }
+  if (packet.project_id !== snapshot.project_id) return wrongBook;
+  if (packet.chapter_index !== snapshot.chapter_index) return wrongChapter;
   let firstConflict = null;
   if (hasTitle) {
     const heading = packet.title;
@@ -374,10 +378,45 @@ fixDraft.addEventListener("click", () => {
   }
 });
 
+// These are review cues for copied text, never instructions to alter the source.
+const pageHeaderPattern = /^([A-Za-z][A-Za-z '’-]{1,46})\s+\|\s+([0-9]{1,4})(?=\s|$)/u;
+const pageHeaderKeys = new Map();
+const firstPageByHeader = new Map();
+const repeatedHeaders = new Set();
+for (const paragraph of snapshot.paragraphs) {
+  const match = pageHeaderPattern.exec(paragraph.source);
+  if (!match) continue;
+  const header = match[1].trim().toLowerCase();
+  const number = Number(match[2]);
+  pageHeaderKeys.set(paragraph.paragraph_id, header);
+  if (!firstPageByHeader.has(header)) firstPageByHeader.set(header, number);
+  else if (firstPageByHeader.get(header) !== number) repeatedHeaders.add(header);
+}
+
+function showSourceCopyHint(paragraph) {
+  // Plain text ingestion may turn the original line break into a space.
+  // Only react to the explicit Unicode hyphen separated from the following word.
+  const possibleSplit = /[A-Za-z]{2}\u2010[ \t\r\n]+[a-z]{2}/u.test(paragraph.source);
+  const possibleHeader = repeatedHeaders.has(pageHeaderKeys.get(paragraph.paragraph_id));
+  const parts = [];
+  if (possibleSplit) parts.push(tr("واژه‌ای که با شکست سطر دوپاره شده", "a word split at a line break"));
+  if (possibleHeader) parts.push(tr("سربرگ تکراری صفحه", "a repeated page header"));
+  const message = parts.length ? tr(
+    "قالب‌بندی احتمالیِ متنِ کپی‌شده: " + parts.join(" و ") + ". با نسخهٔ اصلی مقایسه کن؛ متن مبنا تغییر نکرده.",
+    "Possible copied-page formatting: " + parts.join(" and ") + ". Check against the original. The source text is unchanged.",
+  ) : "";
+  const hint = byId("source-copy-hint");
+  if (hint.textContent !== message) hint.textContent = message;
+}
+
 function show() {
   const paragraph = current();
   if (!paragraph) { refreshControls(); return; }
   byId("source").textContent = paragraph.source;
+  showSourceCopyHint(paragraph);
+  const marked = hasMarker(paragraph.source);
+  markerHelp.hidden = !marked;
+  draft.setAttribute("aria-describedby", marked ? "draft-field-error marker-help" : "draft-field-error");
   const pending = drafts.get(paragraph.paragraph_id);
   const value = normalizeNewlines(pending?.text ?? paragraph.translated);
   if (draft.value !== value) draft.value = value;
@@ -478,7 +517,7 @@ function downloadPacket(packetValue, filename, message) {
   const packet = JSON.stringify(packetValue);
   if (encoder.encode(packet).length > packetLimit) {
     status.textContent = tr("فایل تغییرها از ۲ میبی‌بایت بزرگ‌تر است. بندهای کمتری را در هر نوبت ذخیره کن.", "This file exceeds 2 MiB. Download fewer paragraphs at a time.");
-    return;
+    return false;
   }
   const url = URL.createObjectURL(new Blob([packet], {
     type: "application/json",
@@ -491,14 +530,16 @@ function downloadPacket(packetValue, filename, message) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   status.textContent = message;
+  return true;
 }
 
 const filePrefix = `book-edits-c${snapshot.chapter_index + 1}`;
-save.addEventListener("click", () => {
-  if (save.disabled) return;
-  downloadPacket(bundle(), `${filePrefix}.json`,
+function downloadChapterEdits() {
+  if (save.disabled) return false;
+  return downloadPacket(bundle(), `${filePrefix}.json`,
     tr("فایل ویرایش‌های فصل درخواست شد. برای ذخیره در پروژه، آن را با editor-apply اعمال کن.", "Chapter edit download requested. Apply the file to save the edits to your project."));
-});
+}
+save.addEventListener("click", downloadChapterEdits);
 saveParagraph.addEventListener("click", () => {
   const id = current()?.paragraph_id;
   const item = drafts.get(id);
@@ -528,7 +569,9 @@ restore.addEventListener("change", async () => {
       tr("هر فایل پیش‌نویس باید حداکثر ۲ میبی‌بایت باشد. هیچ پیش‌نویسی تغییر نکرد.", "Each draft file must be at most 2 MiB. No drafts changed."));
     return;
   }
+  const restoreWasFocused = document.activeElement === restore;
   restore.disabled = true;
+  restoreStatus.textContent = tr("در حال باز کردن فایل‌های پیش‌نویس…", "Opening draft files…");
   try {
     const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
     const raws = [];
@@ -546,6 +589,7 @@ restore.addEventListener("change", async () => {
     restoreStatus.textContent = restorePackets(raws);
   } finally {
     restore.disabled = false;
+    if (restoreWasFocused && document.activeElement === document.body) restore.focus();
   }
 });
 
@@ -557,12 +601,23 @@ let confirmedWorkspaceExit = false;
 if (workspaceReturn && typeof workspaceDialog?.showModal === "function") {
   const keepEditing = byId("workspace-keep-editing");
   const leaveChapter = byId("workspace-leave-chapter");
+  const saveBeforeLeaving = byId("workspace-download-edits");
+  const downloadStatus = byId("workspace-download-status");
   workspaceReturn.addEventListener("click", (event) => {
     // Following the link in a new tab leaves this page and its drafts intact.
     if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
         event.ctrlKey || event.shiftKey || event.altKey || !hasDrafts()) return;
     event.preventDefault();
-    if (!workspaceDialog.open) workspaceDialog.showModal();
+    if (!workspaceDialog.open) {
+      saveBeforeLeaving.disabled = save.disabled;
+      downloadStatus.textContent = save.disabled
+        ? "Keep editing to fix the draft or download valid edits separately." : "";
+      workspaceDialog.showModal();
+    }
+  });
+  saveBeforeLeaving.addEventListener("click", () => {
+    if (!workspaceDialog.open || !downloadChapterEdits()) return;
+    downloadStatus.textContent = "Download requested. Check your downloads before leaving. The project hasn’t changed.";
   });
   keepEditing.addEventListener("click", () => workspaceDialog.close());
   workspaceDialog.addEventListener("close", () => workspaceReturn.focus());
