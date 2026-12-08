@@ -114,3 +114,25 @@ test("changing the title or byline keeps the old file identifiable as a previous
   assert.equal(element("export-result").textContent, "");
   assert.match(vm.runInContext("publicationSnapshotValue(state.snapshot.export)", ctx), /Previous copy/);
 });
+test("publication warns about open unsaved chapter and publication details without initiating export", () => {
+  const { ctx, element, render } = setup(() => assert.fail("draft warning is display-only"));
+  const warn = element("export-draft-warning");
+  render(view(1,"Saved title","Author"));
+  assert.equal(warn.textContent,"");
+  element("publication-title").value = "عنوان تازه";
+  element("publication-title").events.input();
+  assert.match(warn.textContent,/Save title and author/);
+  assert.doesNotMatch(warn.textContent,/عنوان تازه/);
+  vm.runInContext(`state.chapterEditor = {projectRoot:state.projectRoot,savedTitle:"Saved chapter",rows:[
+    {textarea:{value:"متنِ باز"},paragraph:{translated:"متنِ ذخیره‌شده"}}
+  ]};`,ctx);
+  element("editor-chapter-title").value = "Saved chapter";
+  element("editor-chapter-title").events.input();
+  assert.match(warn.textContent,/unsaved chapter edits.*title and author/i);
+  element("publication-title").value = "Saved title";
+  element("publication-title").events.input();
+  assert.match(warn.textContent,/Save all edits/);
+  assert.doesNotMatch(warn.textContent,/title and author/);
+  vm.runInContext('state.chapterEditor = null; refreshChapterDraftControl();',ctx);
+  assert.equal(warn.textContent,"");
+});

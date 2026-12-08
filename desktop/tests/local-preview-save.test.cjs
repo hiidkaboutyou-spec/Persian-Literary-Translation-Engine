@@ -392,3 +392,130 @@ test("cancel and failure never claim that a private copy was saved", async () =>
   assert.match(status.textContent, /could not save.*folder already exists/i);
   assert.equal(button.disabled, false);
 });
+
+test("return keyboard focus after the browser-workspace picker only in the same project and view", async () => {
+  let finish;
+  const { ctx, element } = harness(() => new Promise(resolve => { finish = resolve; }));
+  const save = element("save-browser-workspace");
+  const body = {};
+  const other = {};
+  ctx.document.body = body;
+  let activeView = true;
+  save.closest = () => ({classList:{contains: () => activeView}});
+  save.focus = options => {
+    assert.equal(options.preventScroll, true);
+    ctx.document.activeElement = save;
+  };
+  vm.runInContext('state.snapshot = { translation: { state:"completed", completed_chapters:1, total_chapters:1 } }; updateBrowserWorkspaceControl();',ctx);
+  for (const scenario of ["cancel", "move", "view", "project"]) {
+    ctx.document.activeElement = save;
+    const pending = save.events.click();
+    ctx.document.activeElement = scenario === "move" ? other : body;
+    if (scenario === "view") activeView = false;
+    if (scenario === "project") vm.runInContext('state.projectSelectionEpoch++;',ctx);
+    finish(false);
+    await pending;
+    assert.equal(ctx.document.activeElement, scenario === "cancel" ? save : scenario === "move" ? other : body);
+    activeView = true;
+  }
+});
+test("late desktop editor transfers do not relabel a replacement source in the same folder", async () => {
+  for (const [id, outcome] of [
+    ["save-editor-file", "saved"], ["apply-editor-packet", "applied"], ["apply-editor-packet", "failed"],
+  ]) {
+    let finish, fail;
+    const { ctx, element } = harness(() => new Promise((ok, no) => { finish = ok; fail = no; }));
+    const button = element(id);
+    element("editor-chapter-index").value = "1";
+    const pending = button.events.click();
+    assert.equal(button.disabled,true);
+    vm.runInContext('state.projectSelectionEpoch++; showNotice("Source replaced.");',ctx);
+    element("export-result").textContent = "new source export";
+    element("pilot-summary-grid").textContent = "new source review";
+    if (outcome === "failed") fail(new Error("Earlier editor transfer failed."));
+    else finish(outcome === "saved" ? true : {chapter_index:0,saved_paragraphs:1,plain_text_refreshed:true});
+    await pending;
+    assert.equal(element("notice").textContent,"Source replaced.");
+    assert.equal(element("export-result").textContent,"new source export");
+    assert.equal(element("pilot-summary-grid").textContent,"new source review");
+    assert.equal(button.disabled,false);
+  }
+});
+
+test("the print-layout control describes local HTML and warns about Persian text in browser PDFs", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
+  for (const id of ["preview-print-profile", "save-book-preview"]) {
+    assert.match(html, new RegExp(`id="${id}" aria-describedby="print-preview-help print-preview-limit"`));
+  }
+  assert.match(html, /id="print-preview-help"[^>]*>Save an HTML file.*keep it private/);
+  assert.match(html, /id="print-preview-limit"[^>]*>This is not a PDF export.*Persian text.*DOCX or EPUB/);
+  assert.doesNotMatch(html, /<option[^>]*value="pdf"/i);
+});
+
+test("a book over the workspace chapter limit can go directly to the single-chapter editor", async () => {
+  const calls = [];
+  const { ctx, element } = harness(async (command, args) => { calls.push([command,args]); return false; });
+  const assets = path.join(__dirname, "../../engine/crates/project-engine/src/application/offline_editor_html.rs");
+  const limit = Number(/const MAX_WORKSPACE_CHAPTERS: usize = (\d+);/.exec(fs.readFileSync(assets,"utf8"))[1]);
+  const button = element("save-browser-workspace");
+  const fallback = element("browser-workspace-single-chapter");
+  const help = element("browser-workspace-help");
+  let focused = false;
+  element("editor-chapter-index").focus = () => { focused = true; };
+  const setCount = (n) => vm.runInContext(`state.snapshot = {translation:{
+    state:"completed", completed_chapters:${n}, total_chapters:${n}
+  }}; updateBrowserWorkspaceControl();`,ctx);
+  setCount(limit + 1);
+  assert.equal(button.disabled,true);
+  assert.equal(fallback.hidden,false);
+  assert.match(help.textContent,new RegExp("up to " + limit));
+  await button.events.click();
+  assert.deepEqual(calls,[]);
+  fallback.events.click();
+  assert.equal(focused,true);
+  assert.equal(element("view-title").textContent,"Translation Editor");
+  setCount(limit);
+  assert.equal(button.disabled,false);
+  assert.equal(fallback.hidden,true);
+  assert.match(help.textContent,/Choose a folder/);
+  await button.events.click();
+  assert.deepEqual(calls.map(([cmd])=>cmd),["save_local_browser_workspace"]);
+});
+
+test("single-chapter save and review announce the chooser and restore lost focus without stealing it", async () => {
+  for (const [id, label] of [
+    ["save-editor-file", /Choose where to save/],
+    ["apply-editor-packet", /Choose a downloaded draft/],
+  ]) {
+    let finish;
+    const { ctx, element } = harness(() => new Promise(resolve => { finish = resolve; }));
+    const button = element(id);
+    const status = element("editor-transfer-status");
+    element("editor-chapter-index").value = "1";
+    ctx.document.body = {};
+    let visible = true;
+    button.closest = () => ({classList:{contains:()=>visible}});
+    button.focus = ({preventScroll}) => {
+      assert.equal(preventScroll,true);
+      ctx.document.activeElement = button;
+    };
+    for (const fate of ["lost","moved","elsewhere","different-book"]) {
+      ctx.document.activeElement = button;
+      const pending = button.events.click();
+      assert.match(status.textContent,label);
+      assert.equal(button.disabled,true);
+      const target = fate==="moved" ? element("editor-chapter-index") : ctx.document.body;
+      ctx.document.activeElement = target;
+      if (fate==="elsewhere") visible = false;
+      if (fate==="different-book") {
+        vm.runInContext('state.projectSelectionEpoch++; updateEditorTransferButtons(true);',ctx);
+        assert.equal(status.textContent,"");
+      }
+      finish(null);
+      await pending;
+      assert.equal(status.textContent,"");
+      assert.equal(ctx.document.activeElement,fate==="lost"?button:target);
+      visible = true;
+    }
+  }
+});

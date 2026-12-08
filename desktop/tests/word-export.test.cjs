@@ -138,6 +138,44 @@ test("explicit check distinguishes externally changed Word from verified EPUB", 
   assert.equal(element("verify-export-copies").disabled, false);
 });
 
+test("copy check announces progress and distinguishes matching bytes from an older edition", async () => {
+  let finish;
+  const { ctx, element, markup } = harness(() => new Promise((resolve) => { finish = resolve; }));
+  const status = element("export-copy-status");
+  const results = [];
+  element("export-copy-results").append = (p) => results.push(p.textContent);
+  vm.runInContext(`state.snapshot = { exports: [
+    { relative_path: "manuscript.docx", stale: true },
+    { relative_path: "manuscript.epub", stale: false },
+  ] };`, ctx);
+  const pending = element("verify-export-copies").events.click();
+  assert.match(status.textContent, /Checking.*copies/);
+  assert.match(markup, /id="export-copy-status"[^>]*role="status"[^>]*aria-atomic="true"/);
+  finish([{ relative_path: "manuscript.docx", state: "verified" },
+    { relative_path: "manuscript.epub", state: "missing" }]);
+  await pending;
+  assert.equal(status.textContent, "Checked 2 exported copies.");
+  assert.deepEqual(results, [
+    "manuscript.docx · Matches the generated file · Older edition; export again for saved edits",
+    "manuscript.epub · Missing",
+  ]);
+});
+
+test("saved edits invalidate a pending copy check for the same filenames", async () => {
+  let finish;
+  const { ctx, element } = harness(() => new Promise((resolve) => { finish = resolve; }));
+  element("export-copy-results").append = () => assert.fail("outdated export results must not appear");
+  vm.runInContext(`state.snapshot = { name: "Book", status: "translated", warnings: [],
+    review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 },
+    exports: [{ relative_path: "manuscript.docx", stale: false }] };`, ctx);
+  const pending = element("verify-export-copies").events.click();
+  vm.runInContext('markPublicationOlder(state.projectRoot);', ctx);
+  finish([{ relative_path: "manuscript.docx", state: "verified" }]);
+  await pending;
+  assert.equal(element("export-copy-status").textContent, "");
+  assert.equal(element("verify-export-copies").disabled, false);
+});
+
 test("in-flight copy check neither duplicates nor displays results after switching project", async () => {
   let finish;
   let calls = 0;
@@ -325,4 +363,163 @@ test("Markdown structure errors reveal the guide without switching format or att
   release(malformed);
   await stale;
   assert.equal(help.open, false);
+});
+
+test("publication explains the next step from the saved project without changing format choices", () => {
+  const { ctx, element, markup } = harness();
+  const readiness = element("export-readiness");
+  const select = element("export-format");
+  select.value = "word-contents";
+  const update = (model) => {
+    vm.runInContext(`state.snapshot = ${JSON.stringify(model)}; updatePublicationControls(true);`, ctx);
+    return readiness.textContent;
+  };
+  assert.match(markup, /id="export-project"[^>]*aria-describedby="export-readiness export-draft-warning"/);
+  assert.match(markup, /id="export-readiness"[^>]*role="status"[^>]*aria-atomic="true"/);
+  assert.match(update({next_action:"import_book"}), /Import.*source.*Project/);
+  const source = {format:"txt"};
+  assert.match(update({source,next_action:"reimport_source"}), /Reimport.*source.*Project/);
+  assert.match(update({source,next_action:"run_analysis"}), /Run deterministic analysis/);
+  assert.match(update({source,next_action:"review_intelligence"}), /review.*Intelligence Review/i);
+  assert.match(update({source,next_action:"start_translation"}), /Start.*Translation/);
+  assert.match(update({source,next_action:"resume_translation",translation:{state:"paused",
+    completed_chapters:2,total_chapters:5}}), /Resume.*2 of 5 chapters/);
+  assert.match(update({source,next_action:"resume_translation",translation:{state:"running",
+    completed_chapters:2,total_chapters:5}}), /still running.*2 of 5 chapters/);
+  assert.equal(update({source,next_action:"export",translation:{state:"completed",
+    completed_chapters:5,total_chapters:5}}),"");
+  assert.equal(select.value,"word-contents");
+  assert.equal(element("export-project").disabled,false);
+});
+
+test("the native Markdown EPUB chapter limit leaves both Word formats available without redirecting export", async () => {
+  const calls = [];
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    throw Error("synthetic explicit export");
+  });
+  const native = fs.readFileSync(path.join(__dirname,
+    "../../engine/crates/document-engine/src/book_epub.rs"),"utf8");
+  const maximum = Number(/markdown_prose && starts\.len\(\) > (\d+)/.exec(native)[1]);
+  const availability = (format, chapters, state = "fresh") => vm.runInContext(
+    `exportFormatAvailability(${JSON.stringify({source:{format,chapters,state},target_language:"fa-IR"})})`,ctx);
+  assert.deepEqual([...availability("md",maximum).options],["docx","word-contents","epub","epub-vazirmatn"]);
+  for (const ext of ["md","markdown","MD"]) {
+    const over=availability(ext,maximum+1);
+    assert.deepEqual([...over.options],["docx","word-contents"]);
+    assert.match(over.hint,new RegExp("up to " + maximum + " chapters"));
+  }
+  assert.ok(availability("md",undefined).options.has("epub"));
+  assert.ok(availability("md",maximum+1,"stale").options.has("epub"));
+  assert.ok(availability("txt",maximum+1).options.has("epub-vazirmatn"));
+  assert.ok(availability("epub",maximum+1).options.has("epub"));
+  vm.runInContext(`state.snapshot = {source:{format:"md",chapters:${maximum+1},state:"fresh"},target_language:"fa"};`,ctx);
+  const select=element("export-format"), button=element("export-project");
+  select.value="epub";
+  select.events.change();
+  assert.equal(select.value,"");
+  assert.equal(button.disabled,true);
+  await button.events.click();
+  select.value="epub-vazirmatn";
+  await button.events.click();
+  assert.deepEqual(calls,[]);
+  select.value="word-contents";
+  select.events.change();
+  await button.events.click();
+  assert.deepEqual(calls,[["export_project",{projectRoot:"/project/book",format:"word-contents"}]]);
+});
+
+
+test("an absent or visibly changed source blocks new export without removing the selected format or old copies", async () => {
+  const calls = [];
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command, JSON.parse(JSON.stringify(args))]);
+    if (command === "export_project") return { format: "docx", relative_path: "new.docx" };
+    return { name: "Book", status: "translated", review: { total: 0, pending: 0 }, canon: { characters: 0, glossary_entries: 0 }, warnings: [] };
+  });
+  const button = element("export-project");
+  const format = element("export-format");
+  const hint = element("export-readiness");
+  format.value = "word-contents";
+  for (const [source, action, message] of [
+    [null, "import_book", /Import the source book from Project/],
+    [{ format: "md", state: "missing" }, "reimport_source", /source copy is missing.*restore.*or reimport/i],
+    [{ format: "md", state: "stale" }, "reimport_source", /source copy changed.*restore.*or reimport/i],
+  ]) {
+    vm.runInContext(`state.snapshot = ${JSON.stringify({ source, next_action: action, exports: [{relative_path:"old.docx"}] })}; updatePublicationControls(true); updateExportCopyCheck();`,ctx);
+    assert.equal(button.disabled, true);
+    assert.match(hint.textContent, message);
+    assert.equal(format.value, "word-contents");
+    assert.equal(element("verify-export-copies").disabled,false);
+    await button.events.click(); // native keyboard events also cannot enqueue impossible work
+  }
+  assert.deepEqual(calls, []);
+  vm.runInContext('state.snapshot = { source: { format: "md", state: "fresh" }, next_action: "export" }; updatePublicationControls(true);', ctx);
+  assert.equal(button.disabled,false);
+  assert.equal(hint.textContent,"");
+  await button.events.click();
+  assert.deepEqual(calls[0],["export_project",{projectRoot:"/project/book",format:"word-contents"}]);
+});
+
+
+test("Verify source holds a known mismatch through refresh until verified again", async () => {
+  const calls = [];
+  let result = "stale";
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command,args.projectRoot]);
+    if (command === "verify_source") {
+      if (result === "error") throw Error("synthetic read failure");
+      return result;
+    }
+    assert.fail("Unexpected " + command);
+  });
+  const switchSnapshot = `state.snapshot = { source:{format:"md",state:"fresh", fingerprint:"ab", original_filename:"book.md"}, next_action:"export" }; updatePublicationControls(true);`;
+  vm.runInContext(switchSnapshot,ctx);
+  const check=element("verify-source");
+  const button=element("export-project");
+  element("export-format").value="word-contents";
+  await check.events.click();
+  assert.match(element("source-verification-status").textContent,/does not match the imported file/i);
+  assert.equal(button.disabled,true);
+  vm.runInContext(switchSnapshot,ctx);
+  await button.events.click();
+  assert.equal(button.disabled,true);
+  assert.match(element("export-readiness").textContent,/check it again/i);
+  result="error";
+  await check.events.click();
+  assert.equal(button.disabled,true);
+  assert.match(element("source-verification-status").textContent,/could not verify/i);
+  result="fresh";
+  await check.events.click();
+  assert.equal(button.disabled,false);
+  assert.equal(element("export-format").value,"word-contents");
+  assert.match(element("source-verification-status").textContent,/matched the imported file/i);
+  assert.deepEqual(calls,Array(3).fill(["verify_source","/project/book"]));
+});
+
+test("a late source verification cannot block a reopened project or new import", async () => {
+  const requests=[];
+  const { ctx, element } = harness((command,args) => {
+    assert.equal(command,"verify_source");
+    return new Promise(resolve=>requests.push([args.projectRoot,resolve]));
+  });
+  element("export-format").value="docx";
+  const start = () => element("verify-source").events.click();
+  const ticket = 'state.snapshot = { source:{format:"md",state:"fresh", fingerprint:"ab", original_filename:"book.md"}, next_action:"export" }; updatePublicationControls(true);';
+  vm.runInContext(ticket,ctx);
+  const late=start();
+  assert.match(element("source-verification-status").textContent,/Checking/i);
+  await start();
+  assert.equal(requests.length,1);
+  vm.runInContext('state.projectSelectionEpoch++;'+ticket,ctx);
+  const now=start();
+  assert.equal(requests.length,2);
+  requests[0][1]("stale");
+  await late;
+  assert.match(element("source-verification-status").textContent,/Checking/i);
+  assert.equal(element("export-project").disabled,false);
+  requests[1][1]("fresh");
+  await now;
+  assert.match(element("source-verification-status").textContent,/matched/i);
+  assert.equal(element("export-project").disabled,false);
 });

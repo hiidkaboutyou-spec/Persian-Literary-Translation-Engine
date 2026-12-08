@@ -101,6 +101,35 @@ function batchHarness(invoke) {
   return {...ui, rows, batch: ui.nodes.get("save-chapter-revisions") };
 }
 
+test("chapter title is isolated from English metadata without rewriting the saved text", () => {
+  const { context, nodes } = harness(() => assert.fail("rendering must not invoke IPC"));
+  const value = "«نامهٔ آخر (Room 7)»";
+  vm.runInContext(`recordSavedTitle(state.chapterEditor, ${JSON.stringify(value)}, 1)`, context);
+  const [title, metadata] = nodes.get("chapter-meta").children[0].children;
+  assert.equal(title.textContent, value);
+  assert.equal(title.dir, "auto");
+  assert.equal(title.translate, "no");
+  assert.equal(metadata, " · 1 paragraph · style literary");
+});
+
+test("chapter editing gives each translation a numbered accessible name and preserves text direction", () => {
+  const { context, nodes, rows } = batchHarness(() => assert.fail("rendering must not invoke IPC"));
+  assert.deepEqual(rows.map(([input]) => input["aria-label"]), ["Translation, paragraph 1", "Translation, paragraph 2"]);
+  vm.runInContext(`
+    state.snapshot.target_language = "en";
+    state.snapshot.translation = { target_language: "fa-IR" };
+    renderChapter(state.chapterEditor.chapter, null, "/project/a");
+  `, context);
+  const blocks = nodes.get("paragraph-editor").children;
+  assert.deepEqual(blocks.map(block => block.children[1]["aria-label"]), [
+    "Persian translation, paragraph 1", "Persian translation, paragraph 2",
+  ]);
+  assert.deepEqual(blocks.map(block => [block.children[0].dir, block.children[1].dir, block.children[1].lang]), [
+    ["auto", "rtl", "fa"], ["auto", "rtl", "fa"],
+  ]);
+  assert.deepEqual(blocks.map(block => block.children[1].value), ["اول", "دوم"]);
+});
+
 test("chapter save submits captured changed rows once and preserves newer typing", async () => {
   const calls = [];
   let resolveSave;
@@ -634,6 +663,45 @@ test("adjacent chapter navigation uses the displayed chapter, not an edited jump
   assert.equal(button.disabled,true);
   await button.events.click();
   assert.equal(calls.length,1);
+});
+
+test("keyboard chapter navigation recovers lost focus without stealing another control's focus", async () => {
+  let reply;
+  const ui = batchHarness((name, args) => new Promise(resolve => {
+    assert.equal(name, "get_translated_chapter");
+    reply = () => resolve({
+      generation: "next-generation", chapter_index: args.chapterIndex, title: "Next",
+      style_profile: "literary", paragraphs: [],
+    });
+  }));
+  const document = vm.runInContext("document", ui.context);
+  document.body = {};
+  const next = ui.nodes.get("chapter-next");
+  const title = ui.nodes.get("editor-chapter-title");
+  const jump = ui.nodes.get("editor-chapter-index");
+  next.closest = selector => selector === '[data-view-panel="editor"].active' ? {} : null;
+  next.focus = () => { document.activeElement = next; };
+  title.focus = () => { document.activeElement = title; };
+  vm.runInContext('state.snapshot.source = { chapters:8 }; refreshChapterNavigationControls()', ui.context);
+
+  async function pressNext(during, expected) {
+    document.activeElement = next;
+    const pending = next.events.click();
+    await Promise.resolve();
+    assert.equal(next.disabled, true);
+    assert.equal(ui.nodes.get("chapter-position").textContent, `Loading chapter ${Number(jump.value) + 1}…`);
+    document.activeElement = during;
+    reply();
+    await pending;
+    assert.equal(ui.nodes.get("chapter-position").textContent, `Chapter ${jump.value} of 8`);
+    assert.equal(document.activeElement, expected);
+  }
+
+  await pressNext(document.body, next);
+  await pressNext(jump, jump);
+  await pressNext({ closest: selector => selector === "#discard-editor-drafts:not([open])" ? {} : null }, next);
+  await pressNext(document.body, title);
+  assert.equal(next.disabled, true);
 });
 
 test("approved jump captures the requested index and rejects a different response without losing drafts", async () => {
