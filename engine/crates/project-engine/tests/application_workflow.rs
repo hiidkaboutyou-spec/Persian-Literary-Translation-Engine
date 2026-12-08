@@ -5976,3 +5976,40 @@ fn recovered_endnotes_distinguish_native_paragraph_breaks_from_adjacent_soft_bre
         .any(|p| p.original_text == ambiguous && !p.source.docx_endnote));
     assert_eq!(std::fs::read(source).unwrap(), bytes);
 }
+
+#[test]
+fn full_source_verification_detects_same_size_edit_and_recovery() {
+    let service = ApplicationService;
+    let (project, root) = fresh_project("same_size_source_check");
+    import_manuscript(&project, 1);
+    let stored = root
+        .join("source")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = std::fs::read(&stored).unwrap();
+    let mut altered = original.clone();
+    let last = altered.last_mut().unwrap();
+    *last = if *last == b'A' { b'B' } else { b'A' };
+    std::fs::write(&stored, &altered).unwrap();
+
+    // Fast status only compares length; explicit verification checks content.
+    assert_eq!(
+        service.snapshot(&project).unwrap().source.unwrap().state,
+        ArtifactState::Fresh
+    );
+    assert_eq!(
+        service.verify_source(&project).unwrap(),
+        ArtifactState::Stale
+    );
+    assert_eq!(std::fs::read(&stored).unwrap(), altered);
+
+    std::fs::write(&stored, &original).unwrap();
+    assert_eq!(
+        service.verify_source(&project).unwrap(),
+        ArtifactState::Fresh
+    );
+}

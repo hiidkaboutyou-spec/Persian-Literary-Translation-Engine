@@ -5,6 +5,7 @@ const invoke = window.__TAURI__.core.invoke;
 const state = {
   projectRoot: null,
   sourcePath: null,
+  sourceVerification: null,
   snapshot: null,
   translationRunning: false,
   progressTimer: null,
@@ -20,6 +21,7 @@ const state = {
   pilotChapter: null,
   pilotSelectionEpoch: 0,
   editorLoadEpoch: 0,
+  editorLoadingIndex: null,
   previewSaving: false,
   browserWorkspaceStatus: null,
   publicationBusy: false,
@@ -29,6 +31,7 @@ const state = {
   projectSelectionEpoch: 0,
   snapshotRequestEpoch: 0,
   editorTransferBusy: false,
+  editorTransferMessage: null,
   chapterEditor: null,
   chapterDraftReview: null,
   chapterWritePending: false,
@@ -101,7 +104,7 @@ function setView(name) {
 
 function setProjectEnabled(enabled) {
   [
-    "refresh-project", "verify-source", "pick-import-source", "run-analysis", "run-advanced",
+    "refresh-project", "pick-import-source", "run-analysis", "run-advanced",
     "start-translation", "resume-translation", "pause-translation",
     "refresh-review", "refresh-characters", "save-character", "refresh-glossary",
     "save-glossary", "load-chapter", "run-literary-review", "load-literary-review",
@@ -118,11 +121,18 @@ function setProjectEnabled(enabled) {
   $("open-pilot-editor").disabled = !enabled || !state.pilotTarget;
 }
 
+// Keep aligned with the authored prose Markdown EPUB renderer limit.
+const markdownEpubMaxChapters = 64;
+
 function exportFormatAvailability(snapshot) {
   const format = snapshot?.source?.format?.toLowerCase();
   const target = snapshot?.translation?.target_language ?? snapshot?.target_language ?? "";
   const proseMarkdown = format === "md" || format === "markdown";
-  const authorsPersianEpub = (format === "txt" || proseMarkdown) && target.split("-")[0].toLowerCase() === "fa";
+  const source = snapshot?.source;
+  const isPersian = target.split("-")[0].toLowerCase() === "fa";
+  const markdownTooLong = proseMarkdown && isPersian && source.state === "fresh"
+    && Number.isSafeInteger(source.chapters) && source.chapters > markdownEpubMaxChapters;
+  const authorsPersianEpub = (format === "txt" || proseMarkdown) && isPersian && !markdownTooLong;
   const preservesEpub = format === "epub";
   const options = new Set(["docx", "word-contents"]);
   if (preservesEpub || authorsPersianEpub) options.add("epub");
@@ -130,6 +140,8 @@ function exportFormatAvailability(snapshot) {
   let hint = "EPUB requires an EPUB source or a TXT or supported prose Markdown source translated into Persian.";
   if (!format) hint = "Import a source to see its EPUB options.";
   if (preservesEpub) hint = "Use plain EPUB to preserve the imported ebook. The embedded-font edition is for authored TXT or prose Markdown books.";
+  if (markdownTooLong) hint = "EPUB from prose Markdown supports up to " + markdownEpubMaxChapters
+    + " chapters. This source has " + source.chapters + ". Choose a Word format to keep the full book.";
   if (authorsPersianEpub) hint = proseMarkdown
     ? "Markdown export verifies title, chapters and plain prose first. Links, images and other markup are not flattened."
     : "Choose plain EPUB for reader fonts, or the Vazirmatn edition to include that font.";
@@ -140,7 +152,50 @@ function isEpubEdition(format) {
   return format === "epub" || format === "epub-vazirmatn";
 }
 
+function readSourceVerification() {
+  const check = state.sourceVerification;
+  return check?.current() ? check : null;
+}
+
+function updateSourceVerification(enabled) {
+  const check = readSourceVerification();
+  $("verify-source").disabled = !enabled || !state.snapshot?.source || Boolean(check?.pending);
+  const status = $("source-verification-status");
+  const message = check?.message ?? "";
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function publicationSourceBlock(snapshot) {
+  if (snapshot?.next_action === "import_book") return "Import the source book from Project before exporting.";
+  const sourceState = snapshot?.source?.state;
+  if (sourceState === "missing") return "The imported source copy is missing. Restore the original copy or reimport the source from Project.";
+  if (sourceState === "stale") return "The imported source copy changed. Restore the original copy or reimport the source from Project.";
+  if (snapshot?.next_action === "reimport_source") return "Reimport the source from Project before exporting.";
+  if (snapshot === state.snapshot && readSourceVerification()?.mismatch) {
+    return "The source did not match when checked. Restore the original copy and check it again from Project, or reimport.";
+  }
+  return "";
+}
+
+function publicationNextStep(snapshot, sourceBlock = publicationSourceBlock(snapshot)) {
+  if (sourceBlock) return sourceBlock;
+  const next = snapshot?.next_action;
+  const progress = snapshot?.translation;
+  if (progress?.state === "completed" && progress.completed_chapters === progress.total_chapters) return "";
+  const completed = progress?.completed_chapters;
+  const total = progress?.total_chapters;
+  const counts = Number.isInteger(completed) && Number.isInteger(total) && total > 0
+    ? " " + completed + " of " + total + " chapters saved." : "";
+  if (progress?.state === "running") return "Translation is still running." + counts;
+  if (next === "run_analysis") return "Run deterministic analysis before starting translation.";
+  if (next === "review_intelligence") return "Finish the pending review in Intelligence Review before translating.";
+  if (next === "start_translation") return "Start in the Translation section before exporting.";
+  if (next === "resume_translation") return "Resume translation before exporting." + counts;
+  return "";
+}
+
 function updatePublicationControls(enabled) {
+  updateSourceVerification(enabled);
   const format = $("export-format");
   const { options, hint, authoredMarkdownEpub } = exportFormatAvailability(state.snapshot);
   const busy = !enabled || state.publicationBusy || state.publicationMetadataBusy;
@@ -151,7 +206,11 @@ function updatePublicationControls(enabled) {
   const markdownHelp = $("export-markdown-help");
   markdownHelp.hidden = !enabled || !authoredMarkdownEpub || !isEpubEdition(format.value);
   if (markdownHelp.hidden) markdownHelp.open = false;
-  $("export-project").disabled = busy || !options.has(format.value);
+  const readiness = $("export-readiness");
+  const sourceBlock = publicationSourceBlock(state.snapshot);
+  const nextStep = publicationNextStep(state.snapshot, sourceBlock);
+  if (readiness.textContent !== nextStep) readiness.textContent = nextStep;
+  $("export-project").disabled = busy || Boolean(sourceBlock) || !options.has(format.value);
   format.disabled = busy;
   updatePublicationMetadataControls();
 }
@@ -164,6 +223,25 @@ function publicationMetadataDirty() {
   ));
 }
 
+function chapterPublicationDraftDirty() {
+  const editor = state.chapterEditor;
+  return currentChapterEditor(editor) &&
+    ($("editor-chapter-title").value !== editor.savedTitle || editor.rows.some(isChapterRowDirty));
+}
+
+function updateExportDraftWarning(chapterDirty = chapterPublicationDraftDirty()) {
+  const detailsDirty = state.publicationMetadata?.epoch === state.projectSelectionEpoch && publicationMetadataDirty();
+  const message = chapterDirty && detailsDirty
+    ? "Unsaved chapter edits and book details aren't included in exports. Use Save all edits and Save title and author to include them."
+    : chapterDirty
+    ? "Unsaved chapter edits aren't included in exports. Use Save all edits in Translation Editor to include them."
+    : detailsDirty
+    ? "Unsaved book details aren't included in exports. Use Save title and author to include them."
+    : "";
+  const warning = $("export-draft-warning");
+  if (warning.textContent !== message) warning.textContent = message;
+}
+
 function updatePublicationMetadataControls() {
   const blocked = !state.publicationMetadata || state.publicationMetadataBusy || state.publicationBusy
     || state.previewSaving || state.chapterNavigationPending;
@@ -171,6 +249,7 @@ function updatePublicationMetadataControls() {
   $("publication-author").disabled = blocked;
   $("save-publication-metadata").disabled = blocked || !publicationMetadataDirty();
   $("reload-publication-metadata").disabled = blocked;
+  updateExportDraftWarning();
 }
 
 function renderPublicationMetadata(view, replaceDraft = false) {
@@ -203,9 +282,15 @@ function previewHasPaper(profile) {
   return profile === "compact-paperback" || profile === "large-reading";
 }
 
+// Keep this prompt aligned with the renderer's MAX_WORKSPACE_CHAPTERS.
+const browserWorkspaceMaxChapters = 100;
+function browserWorkspaceExceedsChapterLimit() {
+  return Boolean(state.projectRoot && state.snapshot?.translation?.total_chapters > browserWorkspaceMaxChapters);
+}
+
 function browserWorkspaceReady() {
   const translation = state.snapshot?.translation;
-  return Boolean(state.projectRoot && !state.translationRunning &&
+  return Boolean(state.projectRoot && !state.translationRunning && !browserWorkspaceExceedsChapterLimit() &&
     translation?.state === "completed" && !translation.context_stale &&
     translation.total_chapters > 0 && translation.completed_chapters === translation.total_chapters);
 }
@@ -213,9 +298,12 @@ function browserWorkspaceReady() {
 function updateBrowserWorkspaceControl() {
   const ready = browserWorkspaceReady();
   $("save-browser-workspace").disabled = !ready || state.previewSaving || state.publicationMetadataBusy;
-  $("browser-workspace-help").textContent = ready
-    ? "Choose a folder for the private copy. The app creates a new literary-browser-workspace folder there."
-    : "Finish or refresh the saved translation before saving a browser workspace.";
+  const exceedsLimit = browserWorkspaceExceedsChapterLimit();
+  $("browser-workspace-single-chapter").hidden = !exceedsLimit;
+  $("browser-workspace-help").textContent = exceedsLimit
+    ? "A browser workspace can hold up to " + browserWorkspaceMaxChapters + " chapters. You can still save a translated chapter as a private offline editor."
+    : ready ? "Choose a folder for the private copy. The app creates a new literary-browser-workspace folder there."
+      : "Finish or refresh the saved translation before saving a browser workspace.";
   const status = $("browser-workspace-status");
   const operation = state.browserWorkspaceStatus;
   const message = operation?.selection.current() ? operation.message : "";
@@ -263,6 +351,10 @@ function updateEditorTransferButtons(enabled) {
   const disabled = !enabled || state.editorTransferBusy || state.chapterWritePending || state.chapterNavigationPending;
   $("save-editor-file").disabled = disabled;
   $("apply-editor-packet").disabled = disabled;
+  const status = $("editor-transfer-status");
+  const pending = state.editorTransferMessage;
+  const message = pending?.selection.current() ? pending.message : "";
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function snapshotItem(label, value) {
@@ -307,7 +399,14 @@ function publicationRecords(snapshot) {
 
 function publicationCopyKey(snapshot) {
   return JSON.stringify([snapshot?.project_id, snapshot?.root,
-    publicationRecords(snapshot).map((record) => [record.relative_path, record.created_at])]);
+    publicationRecords(snapshot).map((record) => [
+      record.relative_path, record.created_at, Boolean(record.stale), record.exists, record.copy_state,
+    ])]);
+}
+
+function clearExportCopyCheck() {
+  $("export-copy-status").textContent = "";
+  $("export-copy-results").replaceChildren();
 }
 
 function updateExportCopyCheck() {
@@ -334,12 +433,40 @@ function markPublicationOlder(projectRoot, publicationMetadata = null) {
   });
 }
 
+const projectStatusLabels = Object.freeze({
+  empty: "No source imported",
+  imported: "Source imported",
+  analyzed: "Analysis complete",
+  needs_review: "Review needed",
+  ready_to_translate: "Ready to translate",
+  translating: "Translating",
+  paused: "Translation paused",
+  translation_complete: "Translation complete",
+  ready_to_export: "Ready to export",
+  exported: "Exported",
+  error: "Needs attention",
+});
+const nextActionLabels = Object.freeze({
+  import_book: "Import the source book",
+  run_analysis: "Run deterministic analysis",
+  review_intelligence: "Review literary details",
+  configure_provider: "Configure the translation provider",
+  start_translation: "Start translation",
+  resume_translation: "Resume translation",
+  review_translation: "Review the translation",
+  reimport_source: "Reimport the source book",
+  export: "Export Word or EPUB",
+  none: "No action needed",
+});
+
+function projectDisplayLabel(labels, value, fallback) {
+  return Object.hasOwn(labels, value) ? labels[value] : (enumLabel(value) || fallback);
+}
+
 function renderSnapshot(snapshot) {
   // A rendered authoritative snapshot supersedes older pending status reads.
   state.snapshotRequestEpoch++;
-  if (publicationCopyKey(state.snapshot) !== publicationCopyKey(snapshot)) {
-    $("export-copy-results").replaceChildren();
-  }
+  if (publicationCopyKey(state.snapshot) !== publicationCopyKey(snapshot)) clearExportCopyCheck();
   state.snapshot = snapshot;
   const noProject = !snapshot;
   $("library-welcome").hidden = !noProject;
@@ -350,7 +477,8 @@ function renderSnapshot(snapshot) {
   updateExportCopyCheck();
   renderPublicationMetadata(snapshot?.publication_metadata ?? null);
   $("current-project").textContent = snapshot ? snapshot.name : "None";
-  $("status-pill").textContent = snapshot ? snapshot.status : "No project";
+  const statusText = snapshot ? projectDisplayLabel(projectStatusLabels, snapshot.status, "Status unavailable") : "No project";
+  $("status-pill").textContent = statusText;
   $("status-pill").className = snapshot ? "status-pill" : "status-pill muted";
 
   const grid = $("snapshot-grid");
@@ -363,8 +491,8 @@ function renderSnapshot(snapshot) {
   }
   grid.className = "snapshot-grid";
   grid.append(
-    snapshotItem("Status", snapshot.status),
-    snapshotItem("Next action", snapshot.next_action),
+    snapshotItem("Status", statusText),
+    snapshotItem("Next action", projectDisplayLabel(nextActionLabels, snapshot.next_action, "Check project status")),
     snapshotItem("Target language", snapshot.target_language),
     snapshotItem("Source", snapshot.source ? snapshot.source.title : "Not imported"),
     snapshotItem("Review", snapshot.review.total + " total · " + snapshot.review.pending + " pending"),
@@ -392,6 +520,7 @@ function renderSnapshot(snapshot) {
 }
 
 function renderSelectedProject(snapshot) {
+  clearExportCopyCheck();
   // A new book or successfully replaced source must not inherit old progress.
   if (!snapshot.translation) renderProgress(null);
   renderSnapshot(snapshot);
@@ -450,7 +579,10 @@ function renderProgress(progress) {
   $("progress-bar").style.width = (percent * 100).toFixed(1) + "%";
   const completed = progress.completed_chapters ?? 0;
   const total = progress.total_chapters ?? 0;
-  $("progress-label").textContent = (progress.state || "unknown") + " · " + completed + "/" + total;
+  const stage = ({ not_started: "Not started", running: "Translating", paused: "Paused",
+    completed: "Completed", failed: "Needs attention" })[progress.state] || "Progress unavailable";
+  $("progress-label").textContent = stage + " · " + completed + " of " + total
+    + (total === 1 ? " chapter saved" : " chapters saved");
 }
 
 function numberOrNull(id) {
@@ -747,6 +879,7 @@ $("chapter-find-next").addEventListener("click", () => moveChapterFind(1));
 function clearChapterEditor() {
   clearChapterDraftDialog();
   state.editorLoadEpoch++;
+  state.editorLoadingIndex = null;
   state.chapterEditor = null;
   $("editor-chapter-index").value = "1";
   $("chapter-find-text").value = "";
@@ -831,15 +964,16 @@ function refreshChapterNavigationControls() {
   $("chapter-next").disabled = blocked || index == null || total == null || index + 1 >= total;
   $("load-chapter").disabled = !state.projectRoot || blocked;
   $("editor-chapter-index").readOnly = state.chapterNavigationPending;
-  const position = index == null ? "" : `Chapter ${index + 1}${total == null ? "" : ` of ${total}`}`;
+  const position = state.editorLoadingIndex != null ? `Loading chapter ${state.editorLoadingIndex + 1}…`
+    : index == null ? "" : `Chapter ${index + 1}${total == null ? "" : ` of ${total}`}`;
   if ($("chapter-position").textContent !== position) $("chapter-position").textContent = position;
 }
 
 function refreshChapterDraftControl() {
-  const editor = state.chapterEditor;
-  $("view-chapter-drafts").disabled = !currentChapterEditor(editor) || state.chapterNavigationPending
-    || state.chapterWritePending || state.editorTransferBusy
-    || ($("editor-chapter-title").value === editor.savedTitle && !editor.rows.some(isChapterRowDirty));
+  const dirty = chapterPublicationDraftDirty();
+  $("view-chapter-drafts").disabled = !dirty || state.chapterNavigationPending
+    || state.chapterWritePending || state.editorTransferBusy;
+  updateExportDraftWarning(dirty);
 }
 
 function clearChapterDraftDialog() {
@@ -1255,9 +1389,13 @@ function chapterSaveIdentity(editor) {
 }
 
 function renderChapterMeta(chapter, title) {
-  $("chapter-meta").replaceChildren(
-    textNode("p", title + " · " + chapter.paragraphs.length + " paragraphs · style " + chapter.style_profile)
-  );
+  const displayTitle = textNode("bdi", title);
+  displayTitle.dir = "auto";
+  displayTitle.setAttribute("translate", "no");
+  const count = chapter.paragraphs.length;
+  const meta = document.createElement("p");
+  meta.append(displayTitle, ` · ${count} ${count === 1 ? "paragraph" : "paragraphs"} · style ${chapter.style_profile}`);
+  $("chapter-meta").replaceChildren(meta);
 }
 
 $("save-chapter-title").addEventListener("click", () => saveChapterTitle(state.chapterEditor));
@@ -1382,16 +1520,22 @@ function renderChapter(chapter, focusParagraphId, projectRoot) {
   state.chapterEditor = editorState;
   editorState.findIndex = null;
   $("chapter-find-text").value = "";
-  chapter.paragraphs.forEach((paragraph) => {
+  const targetLanguage = state.snapshot?.translation?.target_language ?? state.snapshot?.target_language ?? "";
+  const translatedFieldName = /^fa(?:-|$)/i.test(targetLanguage) ? "Persian translation" : "Translation";
+  chapter.paragraphs.forEach((paragraph, index) => {
+    const paragraphNumber = index + 1;
     const block = document.createElement("div");
     block.className = paragraph.paragraph_id === focusParagraphId ? "paragraph pilot-focused" : "paragraph";
     const source = textNode("div", paragraph.source, "source-text");
     source.setAttribute("translate", "no");
+    source.dir = "auto";
     block.append(source);
     const textarea = document.createElement("textarea");
     disableManuscriptTextAssistance(textarea);
     textarea.className = "translation-text";
     textarea.dir = "rtl";
+    textarea.setAttribute("aria-label", `${translatedFieldName}, paragraph ${paragraphNumber}`);
+    if (translatedFieldName === "Persian translation") textarea.lang = "fa";
     textarea.value = paragraph.translated;
     const save = textNode("button", "Save revision");
     const restore = textNode("button", "Load previous version as draft");
@@ -1945,9 +2089,46 @@ $("import-source").addEventListener("click", () => withProjectNavigation("Import
   showNotice("Source imported.");
 }, true));
 
-$("verify-source").addEventListener("click", () => withProjectResponse("verify_source", {}, (status) => {
-  showNotice("Source verification: " + status, status === "fresh" ? "success" : "error");
-}));
+$("verify-source").addEventListener("click", async () => {
+  const project = captureProjectSelection();
+  const source = state.snapshot?.source;
+  const previous = readSourceVerification();
+  if (!project?.current() || !source || previous?.pending) return;
+  const current = () => project.current()
+    && state.snapshot?.source?.fingerprint === source.fingerprint
+    && state.snapshot?.source?.original_filename === source.original_filename;
+  const check = {
+    current, pending: true, mismatch: Boolean(previous?.mismatch),
+    message: "Checking the imported file…",
+  };
+  state.sourceVerification = check;
+  updatePublicationControls(true);
+  try {
+    const status = await invoke("verify_source", { projectRoot: project.projectRoot });
+    if (state.sourceVerification !== check || !current()) return;
+    if (status === "fresh") {
+      check.mismatch = false;
+      check.message = "The source matched the imported file when checked."
+        + (state.snapshot?.source?.state !== "fresh" ? " Refresh the project to update its status." : "");
+    } else if (status === "stale" || status === "missing") {
+      check.mismatch = true;
+      check.message = status === "missing" ? "The imported file is missing."
+        : "The source does not match the imported file.";
+      check.message += " Restore the original and check again, or reimport.";
+    } else {
+      check.message = "Could not verify the imported file. Try again.";
+    }
+  } catch {
+    if (state.sourceVerification === check && current()) {
+      check.message = "Could not verify the imported file. Check that the project folder is available and try again.";
+    }
+  } finally {
+    if (state.sourceVerification === check && current()) {
+      check.pending = false;
+      updatePublicationControls(true);
+    }
+  }
+});
 
 $("run-analysis").addEventListener("click", () => withProjectResponse("analyze_project", {}, (snapshot) => {
   renderSnapshot(snapshot);
@@ -2019,9 +2200,18 @@ $("save-book-preview").addEventListener("click", async () => {
   }
 });
 
+$("browser-workspace-single-chapter").addEventListener("click", () => {
+  if (!browserWorkspaceExceedsChapterLimit()) return;
+  setView("editor");
+  $("editor-chapter-index").focus();
+});
+
 $("save-browser-workspace").addEventListener("click", async () => {
   const selection = captureProjectSelection();
   if (!selection || !browserWorkspaceReady() || state.previewSaving || state.publicationMetadataBusy) return;
+  const button = $("save-browser-workspace");
+  const hadFocus = document.activeElement === button;
+  const panel = hadFocus ? button.closest("[data-view-panel]") : null;
   state.previewSaving = true;
   state.browserWorkspaceStatus = { selection, message: "Choose a folder in the save dialog." };
   updateBookPreviewControls(true);
@@ -2039,6 +2229,10 @@ $("save-browser-workspace").addEventListener("click", async () => {
   } finally {
     state.previewSaving = false;
     updateBookPreviewControls(Boolean(state.projectRoot));
+    if (hadFocus && selection.current() && panel?.classList.contains("active") &&
+        !button.disabled && document.activeElement === document.body) {
+      button.focus({ preventScroll: true });
+    }
   }
 });
 
@@ -2111,6 +2305,9 @@ $("verify-export-copies").addEventListener("click", async () => {
     || !publicationRecords(state.snapshot).length) return;
   const key = publicationCopyKey(state.snapshot);
   const current = () => project.current() && !state.publicationBusy && key === publicationCopyKey(state.snapshot);
+  const olderCopies = new Set(publicationRecords(state.snapshot).filter((record) => record.stale)
+    .map((record) => record.relative_path));
+  const status = $("export-copy-status");
   const results = $("export-copy-results");
   const labels = {
     verified: "Matches the generated file",
@@ -2120,17 +2317,20 @@ $("verify-export-copies").addEventListener("click", async () => {
     unavailable: "Could not safely verify",
   };
   state.exportCopyCheckBusy = true;
-  results.replaceChildren();
+  clearExportCopyCheck();
+  status.textContent = "Checking exported copies…";
   updateExportCopyCheck();
   try {
     const rows = await invoke("verify_export_copies", { projectRoot: project.projectRoot });
     if (!current()) return;
-    if (!rows.length) results.append(textNode("p", "No tracked export copies."));
     for (const row of rows) {
-      results.append(textNode("p", row.relative_path + " · " + (labels[row.state] ?? "Unverified")));
+      const edition = olderCopies.has(row.relative_path) ? " · Older edition; export again for saved edits" : "";
+      results.append(textNode("p", row.relative_path + " · " + (labels[row.state] ?? "Unverified") + edition));
     }
+    status.textContent = rows.length === 0 ? "No tracked export copies."
+      : rows.length === 1 ? "Checked 1 exported copy." : "Checked " + rows.length + " exported copies.";
   } catch (error) {
-    if (current()) results.append(textNode("p", errorMessage(error)));
+    if (current()) status.textContent = "Could not check exported copies. " + errorMessage(error);
   } finally {
     state.exportCopyCheckBusy = false;
     updateExportCopyCheck();
@@ -2145,13 +2345,13 @@ $("export-project").addEventListener("click", async () => {
   const epoch = state.projectSelectionEpoch;
   const current = () => state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch;
   const format = $("export-format").value;
-  if (!exportFormatAvailability(state.snapshot).options.has(format)) {
+  if (publicationSourceBlock(state.snapshot) || !exportFormatAvailability(state.snapshot).options.has(format)) {
     updatePublicationControls(true);
     return;
   }
   state.publicationBusy = true;
   $("export-result").textContent = "";
-  $("export-copy-results").replaceChildren();
+  clearExportCopyCheck();
   updateExportCopyCheck();
   updatePublicationControls(true);
   try {
@@ -2242,55 +2442,68 @@ $("save-character").addEventListener("click", () => saveCanon("character"));
 $("refresh-glossary").addEventListener("click", () => loadGlossary());
 $("save-glossary").addEventListener("click", () => saveCanon("glossary"));
 
-async function withEditorTransfer(action) {
-  const projectRoot = state.projectRoot;
-  if (!projectRoot || state.editorTransferBusy || state.chapterWritePending || state.chapterNavigationPending) return;
+async function withEditorTransfer(buttonId, message, action) {
+  const selection = captureProjectSelection();
+  if (!selection || state.editorTransferBusy || state.chapterWritePending || state.chapterNavigationPending) return;
+  const button = $(buttonId);
+  const hadFocus = document.activeElement === button;
+  const panel = hadFocus ? button.closest("[data-view-panel]") : null;
   state.editorTransferBusy = true;
+  state.editorTransferMessage = { selection, message };
   updateEditorTransferButtons(true);
   refreshChapterSaveControls();
   try {
-    await action(projectRoot);
+    await action(selection);
   } catch (error) {
-    if (state.projectRoot === projectRoot) showNotice(errorMessage(error), "error");
+    if (selection.current()) showNotice(errorMessage(error), "error");
   } finally {
     state.editorTransferBusy = false;
+    state.editorTransferMessage = null;
     updateEditorTransferButtons(Boolean(state.projectRoot));
     refreshChapterSaveControls();
+    if (hadFocus && selection.current() && panel?.classList.contains("active") &&
+        !button.disabled && document.activeElement === document.body) {
+      button.focus({ preventScroll: true });
+    }
   }
 }
 
-$("save-editor-file").addEventListener("click", () => withEditorTransfer(async (projectRoot) => {
-  const chapter = Number($("editor-chapter-index").value);
-  if (!Number.isSafeInteger(chapter) || chapter < 1) {
-    showNotice("Choose a positive chapter number.", "error");
-    return;
-  }
-  const saved = await invoke("save_local_chapter_editor", { projectRoot, chapterIndex: chapter - 1 });
-  if (saved && state.projectRoot === projectRoot) {
-    showNotice("Private editor saved. Open it locally; edits must be applied back to this project.");
-  }
-}));
+$("save-editor-file").addEventListener("click", () => withEditorTransfer(
+  "save-editor-file", "Choose where to save the private chapter editor…", async (selection) => {
+    const { projectRoot } = selection;
+    const chapter = Number($("editor-chapter-index").value);
+    if (!Number.isSafeInteger(chapter) || chapter < 1) {
+      showNotice("Choose a positive chapter number.", "error");
+      return;
+    }
+    const saved = await invoke("save_local_chapter_editor", { projectRoot, chapterIndex: chapter - 1 });
+    if (saved && selection.current()) {
+      showNotice("Private editor saved. Open it locally; edits must be applied back to this project.");
+    }
+  }));
 
-$("apply-editor-packet").addEventListener("click", () => withEditorTransfer(async (projectRoot) => {
-  const saved = await invoke("apply_local_editor_packet", { projectRoot });
-  if (!saved || state.projectRoot !== projectRoot) return;
-  // Do not reload or erase a draft that is still in a desktop text box.
-  // Existing revision checks prevent saving against its now-stale baseline.
-  markPublicationOlder(projectRoot);
-  invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
-  const noun = saved.saved_paragraphs === 1 ? "paragraph" : "paragraphs";
-  const revision = saved.saved_title
-    ? saved.saved_paragraphs ? `Title and ${saved.saved_paragraphs} ${noun}` : "Title"
-    : `${saved.saved_paragraphs} ${noun}`;
-  const prefix = `${revision} saved in chapter ${saved.chapter_index + 1}.`;
-  if (saved.plain_text_refreshed) {
-    showNotice(prefix + " Copy any unsaved desktop drafts before reloading the chapter.");
-  } else {
-    showNotice(prefix + " The text copy could not refresh; do not apply the packet again.", "warning");
-  }
-}));
+$("apply-editor-packet").addEventListener("click", () => withEditorTransfer(
+  "apply-editor-packet", "Choose a downloaded draft and review its changes…", async (selection) => {
+    const { projectRoot } = selection;
+    const saved = await invoke("apply_local_editor_packet", { projectRoot });
+    if (!saved || !selection.current()) return;
+    // Do not reload or erase a draft that is still in a desktop text box.
+    // Existing revision checks prevent saving against its now-stale baseline.
+    markPublicationOlder(projectRoot);
+    invalidatePilotUi("Translation changed. Refresh the pilot review and inspect the target again.");
+    const noun = saved.saved_paragraphs === 1 ? "paragraph" : "paragraphs";
+    const revision = saved.saved_title
+      ? saved.saved_paragraphs ? `Title and ${saved.saved_paragraphs} ${noun}` : "Title"
+      : `${saved.saved_paragraphs} ${noun}`;
+    const prefix = `${revision} saved in chapter ${saved.chapter_index + 1}.`;
+    if (saved.plain_text_refreshed) {
+      showNotice(prefix + " Copy any unsaved desktop drafts before reloading the chapter.");
+    } else {
+      showNotice(prefix + " The text copy could not refresh; do not apply the packet again.", "warning");
+    }
+  }));
 
-function loadEditorChapter(chapterIndex) {
+async function loadEditorChapter(chapterIndex, trigger) {
   const selection = captureProjectSelection();
   if (!selection || state.chapterNavigationPending) return;
   const total = sourceChapterCount();
@@ -2299,15 +2512,30 @@ function loadEditorChapter(chapterIndex) {
     showNotice(total == null ? "Choose a positive chapter number." : `Choose a chapter from 1 to ${total}.`, "error");
     return;
   }
-  return withChapterNavigation("Loading a chapter", async () => {
+  const restoreFocus = trigger && document.activeElement === trigger;
+  await withChapterNavigation("Loading a chapter", async () => {
     if (!selection.current()) return;
     const projectRoot = selection.projectRoot;
     const epoch = ++state.editorLoadEpoch;
-    const chapter = await invoke("get_translated_chapter", { projectRoot, chapterIndex });
-    if (!selection.current() || state.editorLoadEpoch !== epoch) return;
-    if (chapter.chapter_index !== chapterIndex) throw new Error("The requested chapter did not load. The displayed chapter was kept.");
-    renderChapter(chapter, null, projectRoot);
+    state.editorLoadingIndex = chapterIndex;
+    refreshChapterNavigationControls();
+    try {
+      const chapter = await invoke("get_translated_chapter", { projectRoot, chapterIndex });
+      if (!selection.current() || state.editorLoadEpoch !== epoch) return;
+      if (chapter.chapter_index !== chapterIndex) throw new Error("The requested chapter did not load. The displayed chapter was kept.");
+      renderChapter(chapter, null, projectRoot);
+    } finally {
+      if (state.editorLoadEpoch === epoch) state.editorLoadingIndex = null;
+    }
   });
+  // Disabling a focused control during the native read can reset focus to the
+  // document. Restore it only if the reader has not moved to another control.
+  const active = document.activeElement;
+  const lostFocus = active === document.body || (active === trigger && trigger?.disabled)
+    || active?.closest?.("#discard-editor-drafts:not([open])");
+  if (restoreFocus && lostFocus && selection.current() && trigger.closest('[data-view-panel="editor"].active')) {
+    (trigger.disabled ? $("editor-chapter-title") : trigger).focus();
+  }
 }
 
 function stepEditorChapter(delta) {
@@ -2315,10 +2543,11 @@ function stepEditorChapter(delta) {
   if (!currentChapterEditor(editor)) return;
   const control = $(delta < 0 ? "chapter-previous" : "chapter-next");
   if (control.disabled) return;
-  return loadEditorChapter(editor.chapter.chapter_index + delta);
+  return loadEditorChapter(editor.chapter.chapter_index + delta, control);
 }
 
-$("load-chapter").addEventListener("click", () => loadEditorChapter(Number($("editor-chapter-index").value || 1) - 1));
+$("load-chapter").addEventListener("click", () =>
+  loadEditorChapter(Number($("editor-chapter-index").value || 1) - 1, $("load-chapter")));
 $("editor-chapter-index").addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing || $("load-chapter").disabled) return;
   event.preventDefault();

@@ -113,13 +113,15 @@
           <div class="card-heading">
             <div><h2>Project overview</h2><p>See the imported manuscript, translation progress, and latest exports.</p></div>
             <div class="button-row">
-              <button id="verify-source" disabled>Verify source</button>
+              <button id="verify-source" aria-describedby="source-verification-status" disabled>Verify source</button>
               <button id="verify-export-copies" disabled>Check exported copies</button>
             </div>
           </div>
+          <div id="source-verification-status" class="meta" role="status" aria-atomic="true"></div>
           <div id="snapshot-grid" class="snapshot-grid empty-state">Open a project to see its state.</div>
           <div id="warnings" class="warnings"></div>
-          <div id="export-copy-results" role="status"></div>
+          <div id="export-copy-status" role="status" aria-atomic="true"></div>
+          <div id="export-copy-results"></div>
         </article>
 
         <article class="card" id="workspace-source" hidden>
@@ -196,9 +198,11 @@
               <option id="export-epub-vazirmatn" value="epub-vazirmatn" disabled>EPUB with Vazirmatn font (TXT or prose Markdown)</option>
               <option value="" disabled>Choose an export format</option>
             </select>
-            <button id="export-project" class="primary" disabled>Export</button>
+            <button id="export-project" class="primary" aria-describedby="export-readiness export-draft-warning" disabled>Export</button>
             <span id="export-result" class="path-label" aria-live="polite"></span>
           </div>
+          <div id="export-readiness" class="meta" role="status" aria-atomic="true"></div>
+          <div id="export-draft-warning" class="meta" role="status" aria-atomic="true"></div>
           <p id="export-format-hint" class="meta" aria-live="polite"></p>
           <details id="export-markdown-help" hidden>
             <summary>Markdown format for EPUB</summary>
@@ -213,9 +217,12 @@ A letter waited beneath a blue cup.</code></pre>
             <p class="meta">Choose DOCX if you need a file now without changing the source. If you need EPUB, back up your saved translation before re-importing the corrected source.</p>
           </details>
           <p class="meta">Export uses the saved translation, not unsaved editor drafts, and the saved book details. In Word, update the entire table after editing titles or pagination.</p>
+          <h3>Print layout preview</h3>
+          <p id="print-preview-help" class="meta">Save an HTML file to check page layout locally. The file contains your manuscript, so keep it private.</p>
+          <p id="print-preview-limit" class="meta">This is not a PDF export. If you print the preview to PDF, some Persian text may not copy or search correctly. Use DOCX or EPUB when you need selectable text.</p>
           <div class="button-row">
             <label for="preview-print-profile">Paper size</label>
-            <select id="preview-print-profile" disabled>
+            <select id="preview-print-profile" aria-describedby="print-preview-help print-preview-limit" disabled>
               <option value="browser-default">Browser default</option>
               <option value="compact-paperback">A5 paperback</option>
               <option value="large-reading">ISO B5 large reading</option>
@@ -256,14 +263,14 @@ A letter waited beneath a blue cup.</code></pre>
               <option value="centered">Centered</option>
               <option value="outer">Outside corners of facing pages</option>
             </select>
-            <button id="save-book-preview" disabled>Save local HTML preview</button>
+            <button id="save-book-preview" aria-describedby="print-preview-help print-preview-limit" disabled>Save local HTML preview</button>
           </div>
-          <p class="meta">This file contains your manuscript. Open it locally; it is not a PDF or a publication.</p>
         </article>
         <article class="card">
           <h2>Work in a browser</h2>
           <p>Read and edit the saved Persian translation in your browser without uploading the book. This creates a separate copy that contains the manuscript.</p>
           <button id="save-browser-workspace" aria-describedby="browser-workspace-help" disabled>Save private browser workspace</button>
+          <button type="button" id="browser-workspace-single-chapter" aria-describedby="browser-workspace-help" hidden>Go to single-chapter editor</button>
           <p id="browser-workspace-help" class="meta">Finish the translation before saving a browser workspace.</p>
           <p id="browser-workspace-status" class="meta browser-workspace-status" role="status"></p>
         </article>
@@ -315,11 +322,12 @@ A letter waited beneath a blue cup.</code></pre>
               <button id="load-chapter" disabled>Load</button>
               <button id="save-chapter-revisions" disabled>Save all edits</button>
               <button type="button" id="view-chapter-drafts" disabled>Review unsaved edits</button>
-              <button id="save-editor-file" disabled>Save offline editor</button>
-              <button id="apply-editor-packet" disabled>Review offline edit</button>
+              <button id="save-editor-file" aria-describedby="editor-transfer-help" disabled>Save offline editor</button>
+              <button id="apply-editor-packet" aria-describedby="editor-transfer-help" disabled>Review offline edit</button>
             </div>
           </div>
-          <p class="meta">Save a private editor for the chosen chapter and open it locally in a browser. Choose the downloaded JSON here to check the chapter and number of changes before saving.</p>
+          <p id="editor-transfer-help" class="meta">Save a private editor for the chosen chapter and open it locally in a browser. Choose the downloaded JSON here to check the chapter and number of changes before saving.</p>
+          <div id="editor-transfer-status" class="meta" role="status" aria-atomic="true"></div>
           <div class="button-row">
             <button type="button" id="chapter-previous" disabled>Previous chapter</button>
             <button type="button" id="chapter-next" disabled>Next chapter</button>

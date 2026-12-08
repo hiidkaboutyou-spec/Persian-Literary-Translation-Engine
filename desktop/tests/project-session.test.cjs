@@ -27,17 +27,17 @@ function snapshot(name, progress = null, title = name) {
 function setup(invoke) {
   const ui = path.join(__dirname, "../ui/app.js");
   const nodes = new Map(), intervals = new Map();
-  let intervalId = 0;
+  let intervalId = 0, anonymous = 0;
   const element = (id) => {
     if (!nodes.has(id)) nodes.set(id, {
       events: {}, textContent: "", value: id === "export-format" ? "docx" : "", placeholder: "", disabled: false, style: {},
       addEventListener(event, callback) { this.events[event] = callback; },
-      append() {}, replaceChildren() {},
+      children: [], append(...children) { this.children.push(...children); }, replaceChildren() { this.children = []; },
     });
     return nodes.get(id);
   };
   const ctx = vm.createContext({
-    document: { getElementById: element, createElement: element, querySelectorAll: () => [] },
+    document: { getElementById: element, createElement: () => element("anonymous-" + ++anonymous), querySelectorAll: () => [] },
     window: {
       __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {},
       setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
@@ -74,16 +74,18 @@ test("late analysis from another book cannot replace the selected book or its pu
 test("reopening the same folder still rejects a late source picker or verify result", async () => {
   const oldPick = deferred(), oldVerify = deferred();
   let checks = 0;
+  const source = {format:"md", state:"fresh", fingerprint:"ab", original_filename:"book.md"};
+  const book = (name) => ({...snapshot(name), source});
   const h = setup((command) => {
     if (command === "pick_source_file") return oldPick.promise;
     if (command === "verify_source") {
       return ++checks === 1 ? oldVerify.promise : Promise.resolve("fresh");
     }
     if (command === "pick_project_folder") return "/book-a";
-    if (command === "open_project") return snapshot("Reopened A");
+    if (command === "open_project") return book("Reopened A");
     throw new Error(command);
   });
-  h.select("/book-a", snapshot("Old A"));
+  h.select("/book-a", book("Old A"));
   const picking = h.click("pick-import-source"), verifying = h.click("verify-source");
   await h.click("pick-open-root");
   oldPick.resolve("/private/old-source.txt");
@@ -92,8 +94,10 @@ test("reopening the same folder still rejects a late source picker or verify res
   assert.equal(h.element("source-path").textContent, "No file selected");
   assert.equal(h.element("import-source").disabled, true);
   assert.equal(h.element("notice").textContent, "Project opened.");
+  assert.equal(h.element("source-verification-status").textContent, "");
   await h.click("verify-source");
-  assert.equal(h.element("notice").textContent, "Source verification: fresh");
+  assert.match(h.element("source-verification-status").textContent, /matched the imported file/);
+  assert.equal(checks,2);
 });
 
 test("late translation and its poll cannot mislabel the current project's progress", async () => {
@@ -162,7 +166,7 @@ test("the selected book still receives completion and old polling cannot roll it
   await finished;
   waitingPoll.resolve({ state: "running", percent: 0.4, completed_chapters: 1, total_chapters: 3 });
   await poll;
-  assert.equal(h.element("progress-label").textContent, "completed · 3/3");
+  assert.equal(h.element("progress-label").textContent, "Completed · 3 of 3 chapters saved");
   assert.equal(h.element("notice").textContent, "Translation run completed.");
   assert.equal(h.intervals.size, 0);
 });
@@ -284,4 +288,22 @@ test("an edit marks the Word and EPUB copies old and refreshing one format does 
   assert.equal(vm.runInContext('state.snapshot.exports[0].stale', h.ctx), false);
   assert.equal(vm.runInContext('state.snapshot.exports[1].stale', h.ctx), true);
   assert.match(vm.runInContext('publicationSnapshotValue(state.snapshot.exports[1])', h.ctx), /epub.*Previous copy/);
+});
+
+test("overview uses clear workflow language while retaining the engine state", () => {
+  const ui = setup(() => assert.fail("status display must not dispatch a native action"));
+  const state = {
+    ...snapshot("کتاب نمونه", { state:"paused", completed_chapters:1, total_chapters:2, percent:0.5 }),
+    status:"needs_review", next_action:"review_intelligence",
+  };
+  ui.select("/book", state);
+  assert.equal(ui.element("status-pill").textContent, "Review needed");
+  assert.equal(ui.element("progress-label").textContent, "Paused · 1 of 2 chapters saved");
+  assert.deepEqual(ui.element("snapshot-grid").children[1].children.map(node => node.textContent),
+    ["Next action", "Review literary details"]);
+  assert.equal(vm.runInContext("state.snapshot.next_action", ui.ctx), "review_intelligence");
+  ui.select("/book", {...state,status:"ready_to_export",next_action:"export"});
+  assert.equal(ui.element("status-pill").textContent, "Ready to export");
+  ui.select("/book", {...state,status:"exported",next_action:"none"});
+  assert.equal(ui.element("status-pill").textContent, "Exported");
 });
