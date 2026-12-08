@@ -159,7 +159,11 @@ function readSourceVerification() {
 
 function updateSourceVerification(enabled) {
   const check = readSourceVerification();
-  $("verify-source").disabled = !enabled || !state.snapshot?.source || Boolean(check?.pending);
+  const button = $("verify-source");
+  button.disabled = !enabled || !state.snapshot?.source;
+  // A native disabled button loses focus. Keep this in the tab order while
+  // the check runs; the click handler already rejects duplicate requests.
+  button.setAttribute("aria-disabled", String(button.disabled || Boolean(check?.pending)));
   const status = $("source-verification-status");
   const message = check?.message ?? "";
   if (status.textContent !== message) status.textContent = message;

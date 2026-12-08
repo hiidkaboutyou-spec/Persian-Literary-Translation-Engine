@@ -11,7 +11,8 @@ function harness(invoke) {
   const nodes = new Map();
   const element = (id) => {
     if (!nodes.has(id)) nodes.set(id, {
-      events: {}, textContent: "", value: "", disabled: false,
+      events: {}, attrs: {}, textContent: "", value: "", disabled: false,
+      setAttribute(name, value) { this.attrs[name] = value; },
       addEventListener(event, callback) { this.events[event] = callback; },
       append() {}, replaceChildren() {},
     });
@@ -495,6 +496,31 @@ test("Verify source holds a known mismatch through refresh until verified again"
   assert.equal(element("export-format").value,"word-contents");
   assert.match(element("source-verification-status").textContent,/matched the imported file/i);
   assert.deepEqual(calls,Array(3).fill(["verify_source","/project/book"]));
+});
+
+test("in-flight source verification is announced without disabling keyboard focus or dispatching twice", async () => {
+  let finish;
+  const calls = [];
+  const { ctx, element } = harness((command, args) => {
+    calls.push([command, args.projectRoot]);
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  const button = element("verify-source");
+  vm.runInContext('updatePublicationControls(true);', ctx);
+  assert.equal(button.disabled, true);
+  vm.runInContext('state.snapshot = { source:{format:"md",state:"fresh",fingerprint:"abc",original_filename:"sample.md"} }; updatePublicationControls(true);', ctx);
+  assert.equal(button.disabled, false);
+  const pending = button.events.click();
+  assert.equal(button.disabled, false);
+  assert.equal(button.attrs["aria-disabled"], "true");
+  assert.match(element("source-verification-status").textContent, /checking/i);
+  await button.events.click();
+  assert.deepEqual(calls, [["verify_source", "/project/book"]]);
+  finish("fresh");
+  await pending;
+  assert.equal(button.disabled, false);
+  assert.equal(button.attrs["aria-disabled"], "false");
+  assert.match(element("source-verification-status").textContent, /matched/i);
 });
 
 test("a late source verification cannot block a reopened project or new import", async () => {

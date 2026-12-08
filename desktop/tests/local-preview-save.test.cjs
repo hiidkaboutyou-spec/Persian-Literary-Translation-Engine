@@ -11,6 +11,7 @@ function harness(invoke) {
     return {
       events: {}, textContent: "", value: "", disabled: false,
       replaceChildren() {}, append() {},
+      setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
       addEventListener(event, callback) { this.events[event] = callback; },
     };
   }

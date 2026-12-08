@@ -14,6 +14,7 @@ function element() {
     set textContent(value) { content = value; this.children = []; },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.textContent = ""; this.children = children; },
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
     addEventListener(event, callback) { this.events[event] = callback; },
     showModal() { this.returnValue = this.decision || "discard"; this.events.close(); },
   };

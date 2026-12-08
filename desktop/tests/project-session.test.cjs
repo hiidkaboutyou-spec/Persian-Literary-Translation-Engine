@@ -31,6 +31,7 @@ function setup(invoke) {
   const element = (id) => {
     if (!nodes.has(id)) nodes.set(id, {
       events: {}, textContent: "", value: id === "export-format" ? "docx" : "", placeholder: "", disabled: false, style: {},
+      setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
       addEventListener(event, callback) { this.events[event] = callback; },
       children: [], append(...children) { this.children.push(...children); }, replaceChildren() { this.children = []; },
     });
