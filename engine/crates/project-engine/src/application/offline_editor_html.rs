@@ -14,22 +14,27 @@ const PERSIAN_TEMPLATE: &str = include_str!("offline_editor_html/editor.html");
 const ENGLISH_TEMPLATE: &str = include_str!("offline_editor_html/editor.en.html");
 const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
-// CSP hashes over the two checked-in assets with LF newlines.
-const SCRIPT_SHA: &str = "sha256-Y/9SBre+zBDsnySATLmPPyRE78i27XhnOqnFMz/Jv2I=";
-const STYLE_SHA: &str = "sha256-3kF+l85nAjYQaLB1DlCudsuqPKYzFeclSOOAOxc5M7g=";
+// CSP hashes over the checked-in assets with LF newlines.
+const SCRIPT_SHA: &str = "sha256-uU9zd1GITZnFQdoDvlVYS9ILGsd7LrQ5GG8EtVelxrA=";
+const STYLE_SHA: &str = "sha256-pKC151QetUGTxg14h8b+ndvBzMUEk9wQBg5+NwJf2Xc=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+const MIN_WORKSPACE_SEARCH_CHAPTERS: usize = 8;
 const MAX_WORKSPACE_CHAPTERS: usize = 100;
 const MAX_WORKSPACE_BYTES: usize = 32 * 1024 * 1024;
 const WORKSPACE_TEMPLATE: &str = include_str!("offline_editor_html/workspace.html");
+const WORKSPACE_SCRIPT: &str = include_str!("offline_editor_html/workspace.js");
+const WORKSPACE_SCRIPT_SHA: &str = "sha256-292uyoOiPaKpFzmjVco9AmFNSzo/bRvWtrzPfNCWDkA=";
 const WORKSPACE_RETURN: &str = r#"<p><a id="workspace-return" class="workspace-return" href="index.html">All chapters</a></p>
-<dialog id="workspace-leave-dialog" aria-labelledby="workspace-leave-title" aria-describedby="workspace-leave-help">
+<dialog id="workspace-leave-dialog" aria-labelledby="workspace-leave-title" aria-describedby="workspace-leave-help workspace-download-status">
   <h2 id="workspace-leave-title">Leave this chapter?</h2>
-  <p id="workspace-leave-help">Your edits aren’t saved in the project. Download anything you want to keep before leaving.</p>
+  <p id="workspace-leave-help">Your edits aren’t saved in the project. Download a draft to keep a copy before leaving.</p>
   <div class="actions">
     <button type="button" id="workspace-keep-editing" autofocus>Keep editing</button>
+    <button type="button" id="workspace-download-edits" disabled>Download draft</button>
     <button type="button" id="workspace-leave-chapter">Leave chapter</button>
   </div>
+  <p id="workspace-download-status" role="status" aria-atomic="true"></p>
 </dialog>"#;
 
 /// A self-contained, private set of browser pages. Chapter filenames are
@@ -180,7 +185,19 @@ pub(super) fn render_workspace(
     }
     // Substitute fixed tokens in order and do not rescan inserted manuscript
     // text. Even a name that equals another token remains literal.
+    // Short workspaces keep their existing script-free chapter list. Longer
+    // lists can run only the fixed offline filter, authorized by its exact hash.
+    let (search_policy, search_script) = if chapter_count >= MIN_WORKSPACE_SEARCH_CHAPTERS {
+        (
+            format!(" script-src '{WORKSPACE_SCRIPT_SHA}';"),
+            format!("<script>{WORKSPACE_SCRIPT}</script>"),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     let index_html = WORKSPACE_TEMPLATE
+        .replacen("__WORKSPACE_SEARCH_POLICY__", &search_policy, 1)
+        .replacen("__WORKSPACE_SEARCH_SCRIPT__", &search_script, 1)
         .replacen("__STYLE_SHA__", STYLE_SHA, 1)
         .replacen("__STYLE__", STYLE, 1)
         .replacen("__CHAPTER_COUNT__", &chapter_count.to_string(), 1);

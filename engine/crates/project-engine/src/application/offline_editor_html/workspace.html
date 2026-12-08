@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '__STYLE_SHA__'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';__WORKSPACE_SEARCH_POLICY__ style-src '__STYLE_SHA__'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Private book workspace</title>
 <style>__STYLE__</style>
 </head>
@@ -41,9 +41,15 @@
 </header>
 <section class="library-list" aria-labelledby="workspace-chapters">
 <h2 id="workspace-chapters">Chapters</h2>
-<ol class="workspace-chapters" aria-label="__CHAPTER_COUNT__ chapters">__CHAPTER_LINKS__</ol>
+<div id="workspace-filter" class="workspace-filter" hidden>
+<label for="workspace-search">Find a chapter by title or number</label>
+<input id="workspace-search" type="search" dir="auto" maxlength="160" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-controls="workspace-chapters-list" aria-describedby="workspace-search-result">
+<p id="workspace-search-result" role="status" aria-atomic="true"></p>
+</div>
+<ol id="workspace-chapters-list" class="workspace-chapters" aria-label="__CHAPTER_COUNT__ chapters">__CHAPTER_LINKS__</ol>
 <p class="library-note">Keep this folder private. It contains your manuscript.</p>
 </section>
 </main>
+__WORKSPACE_SEARCH_SCRIPT__
 </body>
 </html>

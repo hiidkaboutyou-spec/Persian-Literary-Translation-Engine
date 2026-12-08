@@ -47,6 +47,7 @@ textarea { resize: vertical; }
 #restore-file { font: inherit; max-inline-size: 100%; }
 #restore-status { min-block-size: 1.65em; margin-block-start: 0.35rem; }
 
+#marker-help { margin-block: 0.3rem 0.5rem; font-size: 0.9em; }
 #split-options { margin-block-start: 0.6rem; }
 #split-help { margin-block: 0.2rem 0.4rem; }
 
@@ -168,3 +169,31 @@ textarea { resize: vertical; }
 @media (min-width: 46rem) and (pointer: fine) {
   :root[lang=en] .document-editor button { min-block-size: 32px; padding-block: .3rem; }
 }
+
+/* The chapter links remain identifiable when the system removes card fills. */
+@media (forced-colors: active) {
+  .workspace-chapters a { border: 1px solid LinkText; }
+  .workspace-chapters a bdi { text-decoration: underline; text-underline-offset: .15em; }
+  :root[lang=en] button:disabled { opacity: 1; }
+}
+
+/* Keep touch editing comfortable without changing the fine-pointer layout. */
+@media (pointer: coarse) {
+  :root[lang=en] .document-editor :is(#draft, #paragraph, #title-draft, #find-text) {
+    font-size: 1rem;
+  }
+  :root[lang=en] .document-editor :is(#paragraph, #title-draft, #find-text) {
+    min-block-size: 44px;
+  }
+}
+
+.workspace-filter { margin-block-end: .85rem; }
+:root[lang=en] #workspace-search {
+  box-sizing: border-box;
+  inline-size: min(100%, 28rem);
+  min-block-size: 44px;
+  padding: .5rem .65rem;
+  font: inherit;
+  font-size: 1rem;
+}
+#workspace-search-result { margin-block: .35rem 0; }

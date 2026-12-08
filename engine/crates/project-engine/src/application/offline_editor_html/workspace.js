@@ -1,0 +1,49 @@
+"use strict";
+
+const chapterList = document.getElementById("workspace-chapters-list");
+const chapterSearch = document.getElementById("workspace-search");
+const chapterFilter = document.getElementById("workspace-filter");
+const chapterResult = document.getElementById("workspace-search-result");
+// Comparison only; never change the displayed title, selected chapter, or saved text.
+const normalizeChapterQuery = (text) => text.trim().normalize("NFC").toLowerCase()
+  .replace(/[يى]/g, "ی").replace(/ك/g, "ک")
+  .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) % 16))
+  .replace(/\s+/gu, " ");
+const compactPersian = (text) => text.replace(
+  /([\u0621-\u063A\u0641-\u064A\u0671-\u06D3])[ \u200C]+(?=[\u0621-\u063A\u0641-\u064A\u0671-\u06D3])/gu, "$1",
+);
+const indexedChapters = Array.from(chapterList.children, (row, index) => {
+  const label = normalizeChapterQuery(
+    [row.querySelector("span")?.textContent, row.querySelector("bdi")?.textContent].filter(Boolean).join(" "),
+  );
+  return {row, number: index + 1, label, compactLabel: compactPersian(label)};
+});
+
+function filterWorkspaceChapters() {
+  const query = normalizeChapterQuery(chapterSearch.value);
+  const compact = compactPersian(query);
+  const explicitNumber = /^(?:chapter|فصل)\s+(\d{1,3})$/u.exec(query)?.[1];
+  const bareNumber = /^\d{1,3}$/u.test(query) && Number(query) >= 1 && Number(query) <= indexedChapters.length;
+  const numberQuery = explicitNumber !== undefined ? Number(explicitNumber) : bareNumber ? Number(query) : null;
+  let count = 0;
+  for (const {row, number, label, compactLabel} of indexedChapters) {
+    row.hidden = numberQuery === null
+      ? !label.includes(query) && !compactLabel.includes(compact)
+      : number !== numberQuery;
+    if (!row.hidden) count++;
+  }
+  const message = query ? (count ? count + " of " + indexedChapters.length + " chapters" : "No matching chapters.") : "";
+  if (chapterResult.textContent !== message) chapterResult.textContent = message;
+}
+
+if (indexedChapters.length >= 8) {
+  chapterSearch.addEventListener("input", filterWorkspaceChapters);
+  chapterSearch.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing || !chapterSearch.value) return;
+    event.preventDefault();
+    chapterSearch.value = "";
+    filterWorkspaceChapters();
+  });
+  chapterFilter.hidden = false;
+  filterWorkspaceChapters();
+}

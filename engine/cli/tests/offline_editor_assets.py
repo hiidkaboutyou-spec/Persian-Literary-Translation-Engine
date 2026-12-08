@@ -8,7 +8,7 @@ import re
 TEST = Path(__file__).resolve().parent
 MODULE = TEST.parents[1] / "crates/project-engine/src/application/offline_editor_html.rs"
 source = MODULE.read_text(encoding="utf-8")
-for field, asset in (("SCRIPT_SHA", "editor.js"), ("STYLE_SHA", "editor.css")):
+for field, asset in (("SCRIPT_SHA", "editor.js"), ("STYLE_SHA", "editor.css"), ("WORKSPACE_SCRIPT_SHA", "workspace.js")):
     declared = re.search(rf'const {field}: &str = "(sha256-[^"]+)";', source)
     assert declared, f"{field} declaration is missing"
     asset_path = MODULE.with_suffix("") / asset
@@ -25,10 +25,14 @@ class EditorTemplate(HTMLParser):
         self.jump = []
         self.root = None
         self.csp = None
+        self.open_details = 0
         self.feed(path.read_text(encoding="utf-8"))
+        assert self.open_details == 0, f"unclosed disclosure in {path.name}"
 
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
+        if tag == "details":
+            self.open_details += 1
         if tag == "html":
             self.root = (attrs.get("lang"), attrs.get("dir"))
         if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy":
@@ -39,6 +43,14 @@ class EditorTemplate(HTMLParser):
             keys = ("id", "type", "lang", "dir", "aria-describedby", "disabled",
                     "hidden", "multiple", "autocomplete", "accept", "role", "aria-expanded", "aria-controls")
             self.controls.append((tag, tuple((key, attrs[key]) for key in keys if key in attrs)))
+
+    def handle_endtag(self, tag):
+        if tag == "details":
+            assert self.open_details > 0, "disclosure closes without an opening tag"
+            self.open_details -= 1
+        if tag == "main":
+            assert self.open_details == 0, "disclosure must close before main"
+
 
 templates = MODULE.with_suffix("")
 fa = EditorTemplate(templates / "editor.html")

@@ -63,17 +63,18 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa', workspace 
   byId("source-toggle").setAttribute("aria-expanded", "false");
   byId("snapshot").textContent = JSON.stringify(snapshot);
   const eventHandlers = {};
+  const document = {
+    documentElement:{lang:locale},
+    body:new Element(), getElementById:byId, createElement:() => new Element(),
+    createDocumentFragment:() => Object.assign(new Element(),{fragment:true}),
+  };
   const context = vm.createContext({ TextEncoder, TextDecoder, Blob, setTimeout(callback) { timers.push(callback); }, URL:{
     createObjectURL(blob) { const url = `blob:synthetic-${urls.size}`; urls.set(url,blob); return url; },
     revokeObjectURL(url) { urls.delete(url); },
   }, window:{
     addEventListener(event,callback) { eventHandlers[event] = callback; },
     location: { assign(url) { navigation.push(url); } },
-  }, document:{
-    documentElement:{lang:locale},
-    body:new Element(), getElementById:byId, createElement:() => new Element(),
-    createDocumentFragment:() => Object.assign(new Element(),{fragment:true}),
-  } });
+  }, document });
   vm.runInContext(editor,context,{filename:asset});
   const edits = pairs => pairs.map(([i,text]) => ({
     paragraph_id:snapshot.paragraphs[i].paragraph_id,
@@ -104,8 +105,29 @@ function stage(count = 4, models = {}, heading = null, locale = 'fa', workspace 
     byId("draft").value = text;
     byId("draft").events.input();
   }
-  return {byId, packet, raw, captured, pending, file, field, load, loadFiles, edit, edits, eventHandlers, downloads, navigation, timers};
+  return {document, byId, packet, raw, captured, pending, file, field, load, loadFiles, edit, edits, eventHandlers, downloads, navigation, timers};
 }
+
+test("draft-file loading restores lost keyboard focus without moving focus back from another control", async () => {
+  const ui = stage(4, {}, null, "en");
+  const file = ui.file(ui.raw([[0, "پیش‌نویس"]]));
+  ui.field.focus = () => { ui.document.activeElement = ui.field; };
+  async function restoreWithFocus(during, expected) {
+    let finish;
+    ui.field.focus();
+    const pending = ui.loadFiles({...file, arrayBuffer: () => new Promise(resolve => { finish = resolve; })});
+    assert.equal(ui.field.disabled, true);
+    assert.equal(ui.byId("restore-status").textContent, "Opening draft files…");
+    ui.document.activeElement = during;
+    finish(await file.arrayBuffer());
+    await pending;
+    assert.equal(ui.field.disabled, false);
+    assert.equal(ui.document.activeElement, expected);
+    assert.equal(ui.byId("draft").value, "پیش‌نویس");
+  }
+  await restoreWithFocus(ui.document.body, ui.field);
+  await restoreWithFocus(ui.byId("paragraph"), ui.byId("paragraph"));
+});
 
 test("restores local packets exactly, keeps disjoint work, and reopens the same packet idempotently", async () => {
   const s = stage();
@@ -740,4 +762,110 @@ test("the source disclosure preserves the Persian edit and selected paragraph in
     assert.equal(s.byId("draft").value, text);
     assert.deepEqual(s.pending(), s.edits([[1, text]]));
   }
+});
+
+test("the paragraph editor explains source markers only for the selected marked paragraph", () => {
+  for (const locale of ["en", "fa"]) {
+    const s = stage(4, {
+      0: {source:"She kept the <m1>old promise</m1>."},
+      1: {source:"Ordinary source, a < b."},
+      2: {source:"A reference <r2/>"},
+      3: {source:'A legacy <keep id="name">Name</keep>.'},
+    }, null, locale);
+    const editor = s.byId("draft"), picker = s.byId("paragraph"), help = s.byId("marker-help");
+    for (const [index, visible] of [ [0,true], [1,false], [2,true], [3,true], [0,true] ]) {
+      picker.value = String(index);
+      picker.events.change();
+      assert.equal(help.hidden, !visible);
+      assert.equal(editor.attrs.get("aria-describedby"), visible ? "draft-field-error marker-help" : "draft-field-error");
+      assert.equal(editor.value, `اصل ${index}`);
+    }
+  }
+});
+test("restore errors distinguish book, chapter and revision without revealing file details", async () => {
+  for (const locale of ["en", "fa"]) {
+    const s = stage(3, {}, null, locale);
+    const valid = s.raw([[0,"پیش‌نویس"]]);
+    const mutations = [
+      [packet => { packet.project_id="internal-other-project"; }, /different book.*browser workspace|هم‌خوان نیست.*فضای مرورگر/],
+      [packet => { packet.chapter_index=2; }, /different chapter.*offline editor|هم‌خوان نیست.*ویرایشگر آفلاین/],
+      [packet => { packet.edits[0].basis="f".repeat(64); }, /saved revision.*Keep the file.*current chapter|نسخهٔ ذخیره‌شده.*فایل را نگه دارید/],
+    ];
+    for (const [mutate,message] of mutations) {
+      const wrong = JSON.parse(valid);
+      mutate(wrong);
+      const status = await s.loadFiles(s.file(valid), s.file(JSON.stringify(wrong)));
+      assert.match(status,message);
+      assert.match(status,/^File 2:|^فایل ۲:/);
+      assert.doesNotMatch(status,/internal-other-project|private-name-not-for-UI|پیش‌نویس(?=\s*$)|f{64}/);
+      assert.equal(s.pending().length,0);
+    }
+  }
+});
+
+test("the leave dialog downloads the exact draft but does not close, discard or leave", async () => {
+  const ui = stage(4, {}, "heading-basis", "en", true);
+  ui.edit(2, "باد نیمه‌شب وزید.");
+  const title = ui.byId("title-draft");
+  title.value = "فصل سوم";
+  title.events.input();
+  const back = ui.byId("workspace-return");
+  back.events.click({button:0, preventDefault() {}});
+  const dialog = ui.byId("workspace-leave-dialog");
+  const download = ui.byId("workspace-download-edits");
+  assert.equal(dialog.open, true);
+  assert.equal(download.disabled, false);
+  download.events.click();
+  assert.equal(ui.downloads.length, 1);
+  assert.deepEqual(JSON.parse(await ui.downloads[0].blob.text()), ui.captured());
+  assert.match(ui.byId("workspace-download-status").textContent, /Download requested.*check your downloads/i);
+  assert.equal(dialog.open, true);
+  assert.deepEqual(ui.navigation, []);
+  assert.equal(ui.pending().length, 1);
+  let guarded = false;
+  ui.eventHandlers.beforeunload({preventDefault() { guarded = true; }});
+  assert.equal(guarded, true);
+});
+
+test("the leave dialog preserves an invalid draft and explains why full download is unavailable", () => {
+  const ui = stage(2, {}, null, "en", true);
+  ui.edit(0, "");
+  const back = ui.byId("workspace-return");
+  back.events.click({button:0, preventDefault() {}});
+  const download = ui.byId("workspace-download-edits");
+  assert.equal(download.disabled, true);
+  assert.match(ui.byId("workspace-download-status").textContent, /Keep editing.*download/i);
+  download.events.click();
+  assert.equal(ui.downloads.length, 0);
+  assert.equal(ui.byId("draft").value, "");
+  assert.equal(ui.byId("workspace-leave-dialog").open, true);
+  assert.deepEqual(ui.navigation, []);
+});
+
+test("source review cues flag likely copied-page formatting without changing text or drafts", () => {
+  const sources=[
+    "Small Signals | 17 The pilot-tested reminder changed the volun‐ teers’ routine. [1] They returned because",
+    "Small Signals | 18 the new meeting started before their shift. [1] The city hall trial ran for two weeks.",
+    "The pilot-tested reminder arrived before the meeting. Chapter 17 stays.",
+    "A title | 55 is part of this source. An isolated label is not a pattern.",
+  ];
+  const models=Object.fromEntries(sources.map((source,i)=>[i,{source}]));
+  const s=stage(4,models,null,"en");
+  const hint=s.byId("source-copy-hint");
+  assert.match(hint.textContent,/word split at a line break/i);
+  assert.match(hint.textContent,/repeated page header/i);
+  assert.equal(s.byId("source").textContent,sources[0]);
+  assert.deepEqual(s.pending(),[]);
+  const pick=s.byId("paragraph");
+  const show=i=>{pick.value=String(i);pick.events.change();};
+  show(1);
+  assert.match(hint.textContent,/repeated page header/i);
+  assert.doesNotMatch(hint.textContent,/word split/i);
+  for(const i of [2,3]){
+    show(i);
+    assert.equal(hint.textContent,"");
+    assert.equal(s.byId("source").textContent,sources[i]);
+  }
+  const fa=stage(4,models,null,"fa");
+  assert.match(fa.byId("source-copy-hint").textContent,/شکست سطر/);
 });
