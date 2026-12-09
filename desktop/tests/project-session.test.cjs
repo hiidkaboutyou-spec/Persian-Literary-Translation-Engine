@@ -341,3 +341,27 @@ test("source title follows the manuscript's direction without changing the Engli
   assert.equal(card.children[1].textContent, title);
   assert.equal(card.children[1].dir, "auto");
 });
+
+test("first source picker receives focus only if successful create still owns focus", async () => {
+  for (const moveFocus of [false, true]) {
+    const created = deferred();
+    const h = setup((command) => {
+      if (command === "pick_project_folder") return "/synthetic-new";
+      if (command === "create_project") return created.promise;
+      throw new Error(command);
+    });
+    const create = h.element("create-project");
+    const source = h.element("pick-import-source");
+    const elsewhere = h.element("other-control");
+    const doc = vm.runInContext("document", h.ctx);
+    doc.activeElement = create;
+    source.closest = (selector) => selector === ".view.active" ? {} : null;
+    source.focus = () => { doc.activeElement = source; };
+    const pending = h.click("create-project");
+    if (moveFocus) doc.activeElement = elsewhere;
+    created.resolve({ ...snapshot("New book"), source: null });
+    await pending;
+    assert.equal(doc.activeElement, moveFocus ? elsewhere : source);
+    assert.equal(h.element("import-source").disabled, true, "focus does not import anything");
+  }
+});
