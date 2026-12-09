@@ -6013,3 +6013,67 @@ fn full_source_verification_detects_same_size_edit_and_recovery() {
         ArtifactState::Fresh
     );
 }
+
+#[test]
+fn overlong_markdown_epub_chapter_offers_typed_recovery_without_replacing_editions() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("synthetic.md");
+    let source = b"---\ntitle: The Lantern\n---\n\n# First chapter\n\nThe wind returned.\n\nThe light fell.\n\nThe bell rang.\n";
+    std::fs::write(&src, source).unwrap();
+    let service = ApplicationService;
+    let mut sink = silent_sink();
+    let project = ApplicationService::create_project(
+        dir.path().join("project"),
+        "Book",
+        Some(&src),
+        &mut sink,
+    )
+    .unwrap();
+    run_analysis(&project);
+    start_echo_translation(&project, None);
+    let earlier = service
+        .export_project_as(&project, "epub", &mut sink)
+        .unwrap();
+    let earlier = project.layout.export_dir.join(earlier.relative_path);
+    let earlier_bytes = std::fs::read(&earlier).unwrap();
+    let chapter = service.get_translated_chapter(&project, 0).unwrap();
+    assert_eq!(chapter.paragraphs.len(), 3);
+    for paragraph in chapter.paragraphs {
+        // Each draft is valid; their combined rendered chapter is over 512 KiB.
+        service
+            .apply_manual_translation_edit(
+                &project,
+                0,
+                &paragraph.paragraph_id,
+                &"چراغ ".repeat(20_000),
+                None,
+                &mut sink,
+            )
+            .unwrap();
+    }
+    let manifest = project.layout.root.join("project.json");
+    let before = std::fs::read(&manifest).unwrap();
+    for format in ["epub", "epub-vazirmatn"] {
+        let error = service
+            .export_project_as(&project, format, &mut sink)
+            .unwrap_err();
+        assert_eq!(
+            ApplicationService::error_payload(&error).code,
+            "markdown_epub_chapter_too_long"
+        );
+        assert_eq!(std::fs::read(&manifest).unwrap(), before);
+        assert_eq!(std::fs::read(&earlier).unwrap(), earlier_bytes);
+        assert_eq!(
+            std::fs::read_dir(&project.layout.export_dir)
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+    let docx = service
+        .export_project_as(&project, "docx", &mut sink)
+        .unwrap();
+    assert!(project.layout.export_dir.join(docx.relative_path).is_file());
+    assert_eq!(std::fs::read(&src).unwrap(), source);
+    assert_eq!(std::fs::read(&earlier).unwrap(), earlier_bytes);
+}

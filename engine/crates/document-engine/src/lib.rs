@@ -91,6 +91,7 @@ pub enum DocumentError {
     EmptyDocument(PathBuf),
     ParsingFailure(String),
     InvalidStructure(String),
+    MarkdownEpubChapterTooLong,
 }
 
 impl fmt::Display for DocumentError {
@@ -108,6 +109,7 @@ impl fmt::Display for DocumentError {
             Self::ParsingFailure(message) => {
                 write!(formatter, "document parsing failed: {message}")
             }
+            Self::MarkdownEpubChapterTooLong => write!(formatter, "invalid document structure: a translated Markdown EPUB chapter exceeds the 512 KiB proof bound"),
             Self::InvalidStructure(message) => {
                 write!(formatter, "invalid document structure: {message}")
             }
@@ -124,7 +126,8 @@ impl std::error::Error for DocumentError {
             | Self::CorruptedFile(_)
             | Self::EmptyDocument(_)
             | Self::ParsingFailure(_)
-            | Self::InvalidStructure(_) => None,
+            | Self::InvalidStructure(_)
+            | Self::MarkdownEpubChapterTooLong => None,
         }
     }
 }
