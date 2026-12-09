@@ -270,9 +270,7 @@ fn render_authored_book_epub(
         }
         html.push_str("</section></body></html>");
         if markdown_prose && html.len() > 512 * 1024 {
-            return Err(invalid(
-                "a translated Markdown EPUB chapter exceeds the 512 KiB proof bound",
-            ));
+            return Err(DocumentError::MarkdownEpubChapterTooLong);
         }
         entry(
             &mut zip,

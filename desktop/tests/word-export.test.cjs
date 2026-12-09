@@ -590,3 +590,42 @@ test("a late source verification cannot block a reopened project or new import",
   assert.match(element("source-verification-status").textContent,/matched/i);
   assert.equal(element("export-project").disabled,false);
 });
+
+test("oversized Markdown EPUB offers an explicit DOCX choice without rewriting the book", async () => {
+  const calls = [];
+  let rejection = { code: "markdown_epub_chapter_too_long", message: "Chapter too long" };
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command,args.format]);
+    throw rejection;
+  });
+  const button = element("export-project"), format = element("export-format");
+  const fallback = element("export-use-docx"), status = element("export-recovery-status");
+  fallback.hidden = true; // Matches the initially hidden HTML button.
+  let focus = 0;
+  button.focus = () => { focus += 1; };
+  vm.runInContext('state.snapshot={source:{format:"markdown"},translation:{target_language:"fa"}};',ctx);
+  format.value = "epub-vazirmatn";
+  format.events.change();
+  assert.equal(fallback.hidden,true);
+  await button.events.click();
+  assert.equal(fallback.hidden,false);
+  assert.match(status.textContent,/one chapter is too long.*No new EPUB was saved/i);
+  assert.equal(format.value,"epub-vazirmatn");
+  fallback.events.click();
+  assert.equal(format.value,"docx");
+  assert.equal(focus,1);
+  assert.equal(fallback.hidden,true);
+  assert.equal(status.textContent,"");
+  assert.deepEqual(calls,[["export_project","epub-vazirmatn"]]);
+  format.value = "epub";
+  await button.events.click();
+  assert.equal(fallback.hidden,false);
+  vm.runInContext("state.projectSelectionEpoch++; updatePublicationControls(true);",ctx);
+  assert.equal(fallback.hidden,true);
+  assert.equal(status.textContent,"");
+  fallback.events.click();
+  assert.equal(format.value,"epub");
+  rejection = {code:"export_unavailable",message:"Chapter too long"};
+  await button.events.click();
+  assert.equal(fallback.hidden,true,"unrelated errors never offer this recovery");
+});

@@ -208,6 +208,8 @@
           </div>
           <div id="export-readiness" class="meta" role="status" aria-atomic="true"></div>
           <div id="export-draft-warning" class="meta" role="status" aria-atomic="true"></div>
+          <p id="export-recovery-status" class="meta" role="status" aria-atomic="true"></p>
+          <button type="button" id="export-use-docx" aria-describedby="export-recovery-status" hidden>Choose DOCX</button>
           <p id="export-format-hint" class="meta" aria-live="polite"></p>
           <details id="export-markdown-help" hidden>
             <summary>Markdown format for EPUB</summary>
@@ -219,6 +221,7 @@ title: A Blue Cup
 
 A letter waited beneath a blue cup.</code></pre>
             <p class="meta">Start with the three-line title header above. Use <code>#</code> chapter headings and a blank line between paragraphs. Links and images aren’t supported in this Markdown edition.</p>
+            <p class="meta">Keep the source title simple, without a colon followed by a space. Set a subtitle or punctuated title in Publication instead.</p>
             <p class="meta">Choose DOCX if you need a file now without changing the source. If you need EPUB, back up your saved translation before re-importing the corrected source.</p>
           </details>
           <p class="meta">Export uses the saved translation, not unsaved editor drafts, and the saved book details. In Word, update the entire table after editing titles or pagination.</p>

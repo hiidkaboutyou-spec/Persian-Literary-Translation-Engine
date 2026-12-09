@@ -86,6 +86,8 @@ pub enum ApplicationError {
     ResumeIncompatible(String),
     #[error("export unavailable: {0}")]
     ExportUnavailable(String),
+    #[error("authored EPUB failed: invalid document structure: a translated Markdown EPUB chapter exceeds the 512 KiB proof bound")]
+    MarkdownEpubChapterTooLong,
     #[error("project is locked by another process")]
     ProjectLocked,
     #[error("persistence failure: {0}")]
@@ -123,6 +125,7 @@ impl ApplicationError {
             Self::NoCheckpoint => "no_checkpoint",
             Self::ResumeIncompatible(_) => "resume_incompatible",
             Self::ExportUnavailable(_) => "export_unavailable",
+            Self::MarkdownEpubChapterTooLong => "markdown_epub_chapter_too_long",
             Self::ProjectLocked => "project_locked",
             Self::PersistenceFailure(_) => "persistence_failure",
             Self::Internal(_) => "internal_error",
@@ -154,6 +157,7 @@ impl ApplicationError {
             Self::InvalidTranslationConfig(_) => RecoveryHint::None,
             Self::TranslationAlreadyRunning => RecoveryHint::ResumeExistingRun,
             Self::ExportUnavailable(_)
+            | Self::MarkdownEpubChapterTooLong
             | Self::PublicationMetadataConflict
             | Self::PublicationMetadataUnavailable(_) => RecoveryHint::None,
             Self::PersistenceFailure(_) => RecoveryHint::None,

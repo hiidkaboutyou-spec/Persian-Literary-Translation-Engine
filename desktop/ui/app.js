@@ -25,6 +25,7 @@ const state = {
   previewSaving: false,
   browserWorkspaceStatus: null,
   publicationBusy: false,
+  markdownEpubRecovery: null,
   exportCopyChecks: new Set(),
   publicationMetadata: null,
   publicationMetadataBusy: false,
@@ -212,6 +213,19 @@ function publicationNextStep(snapshot, sourceBlock = publicationSourceBlock(snap
   return "";
 }
 
+function updateMarkdownEpubRecovery(enabled) {
+  const operation = state.markdownEpubRecovery;
+  if (operation && (!operation.current() || operation.format !== $("export-format").value)) {
+    state.markdownEpubRecovery = null;
+  }
+  const offer = Boolean(enabled && state.markdownEpubRecovery && !state.publicationBusy &&
+    !state.publicationMetadataBusy && !publicationSourceBlock(state.snapshot));
+  const status = $("export-recovery-status");
+  const message = offer ? "One chapter is too long for this Markdown EPUB. No new EPUB was saved. You can export the full saved book as DOCX." : "";
+  if (status.textContent !== message) status.textContent = message;
+  $("export-use-docx").hidden = !offer;
+}
+
 function updatePublicationControls(enabled) {
   updateSourceVerification(enabled);
   const format = $("export-format");
@@ -230,6 +244,7 @@ function updatePublicationControls(enabled) {
   if (readiness.textContent !== nextStep) readiness.textContent = nextStep;
   $("export-project").disabled = busy || Boolean(sourceBlock) || !options.has(format.value);
   format.disabled = busy;
+  updateMarkdownEpubRecovery(enabled);
   updatePublicationMetadataControls();
 }
 
@@ -2372,6 +2387,14 @@ $("verify-export-copies").addEventListener("click", async () => {
 
 $("export-format").addEventListener("change", () => updatePublicationControls(Boolean(state.projectRoot)));
 
+$("export-use-docx").addEventListener("click", () => {
+  updateMarkdownEpubRecovery(Boolean(state.projectRoot));
+  if ($("export-use-docx").hidden) return;
+  $("export-format").value = "docx";
+  updatePublicationControls(true);
+  $("export-project").focus();
+});
+
 $("export-project").addEventListener("click", async () => {
   const projectRoot = state.projectRoot;
   if (!projectRoot || state.publicationBusy || state.publicationMetadataBusy) return;
@@ -2382,7 +2405,10 @@ $("export-project").addEventListener("click", async () => {
     updatePublicationControls(true);
     return;
   }
+  const trigger = $("export-project");
+  const hadFocus = document.activeElement === trigger;
   state.publicationBusy = true;
+  state.markdownEpubRecovery = null;
   $("export-result").textContent = "";
   clearExportCopyCheck();
   updateExportCopyCheck();
@@ -2418,16 +2444,24 @@ $("export-project").addEventListener("click", async () => {
       showNotice("File exported, but project status could not refresh: " + errorMessage(error), "error"));
   } catch (error) {
     if (current()) {
-      if (isEpubEdition(format) && exportFormatAvailability(state.snapshot).authoredMarkdownEpub
-        && error?.code === "export_unavailable" && /Markdown prose line [0-9]+:/.test(error.message ?? "")) {
-        $("export-markdown-help").open = true;
+      const markdown = isEpubEdition(format) && exportFormatAvailability(state.snapshot).authoredMarkdownEpub;
+      if (markdown && error?.code === "markdown_epub_chapter_too_long") {
+        state.markdownEpubRecovery = { current, format };
+      } else {
+        if (markdown && error?.code === "export_unavailable" && /Markdown prose line [0-9]+:/.test(error.message ?? "")) {
+          $("export-markdown-help").open = true;
+        }
+        showNotice(errorMessage(error), "error");
       }
-      showNotice(errorMessage(error), "error");
     }
   } finally {
     state.publicationBusy = false;
     updateExportCopyCheck();
     updatePublicationControls(Boolean(state.projectRoot));
+    if (hadFocus && current() && !trigger.disabled && document.activeElement === document.body
+        && state.markdownEpubRecovery && trigger.closest('[data-view-panel="workflow"].active')) {
+      trigger.focus({ preventScroll: true });
+    }
   }
 });
 

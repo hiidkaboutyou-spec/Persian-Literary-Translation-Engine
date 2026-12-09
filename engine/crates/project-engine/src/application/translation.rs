@@ -3203,8 +3203,11 @@ fn export_authored_text_epub(
         &modified.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         font_profile,
     )
-    .map_err(|error| {
-        ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}"))
+    .map_err(|error| match error {
+        document_engine::DocumentError::MarkdownEpubChapterTooLong => {
+            ApplicationError::MarkdownEpubChapterTooLong
+        }
+        error => ApplicationError::ExportUnavailable(format!("authored EPUB failed: {error}")),
     })?;
     fs::write(output, bytes)?;
     if manuscript.source.format == DocumentFormat::Markdown {
