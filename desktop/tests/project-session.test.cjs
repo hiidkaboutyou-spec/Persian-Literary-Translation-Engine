@@ -330,3 +330,14 @@ test("choosing a nonempty create destination leaves the book selected and gives 
   assert.equal(h.element("project-entry-status").textContent, "");
   assert.equal(calls.length, 3);
 });
+
+test("source title follows the manuscript's direction without changing the English label", () => {
+  const title = "شب‌های تهران (Volume 2)";
+  const h = setup(() => { throw new Error("rendering must not invoke a native operation"); });
+  h.select("/synthetic-book", snapshot(title));
+  const card = h.element("snapshot-grid").children.find(item => item.children[0]?.textContent === "Source");
+  assert.ok(card);
+  assert.equal(card.children[0].dir, undefined);
+  assert.equal(card.children[1].textContent, title);
+  assert.equal(card.children[1].dir, "auto");
+});

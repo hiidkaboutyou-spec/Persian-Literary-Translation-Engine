@@ -27,3 +27,9 @@ test("open and create expose a single accessible project activity status", () =>
   assert.ok(html.indexOf('id="create-project"') < regions[0].index);
   assert.ok(regions[0].index < html.indexOf('id="workspace-overview"'));
 });
+
+test("project names follow their own text direction without changing English workspace chrome", () => {
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /<input id="new-project-name" dir="auto"/);
+  assert.match(html, /<small>Current project<\/small>\s*<span id="current-project" dir="auto">/);
+});
