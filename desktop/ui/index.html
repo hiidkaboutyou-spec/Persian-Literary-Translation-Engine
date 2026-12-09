@@ -25,22 +25,27 @@
             <button class="nav-item" data-view="editor">Translation Editor</button>
           </div>
         </div>
-        <div class="nav-group" role="group" aria-labelledby="nav-review">
-          <span id="nav-review" class="nav-label">Review</span>
-          <div class="nav-links">
-            <button class="nav-item" data-view="review">Intelligence Review</button>
-            <button class="nav-item" data-view="canon">Canon</button>
-            <button class="nav-item" data-view="literary">Literary Review</button>
-            <button class="nav-item" data-view="pilot">Pilot Review</button>
+        <details id="secondary-nav" class="secondary-nav" open>
+          <summary>Review &amp; project tools</summary>
+          <div class="secondary-nav-groups">
+            <div class="nav-group" role="group" aria-labelledby="nav-review">
+              <span id="nav-review" class="nav-label">Review</span>
+              <div class="nav-links">
+                <button class="nav-item" data-view="review">Intelligence Review</button>
+                <button class="nav-item" data-view="canon">Canon</button>
+                <button class="nav-item" data-view="literary">Literary Review</button>
+                <button class="nav-item" data-view="pilot">Pilot Review</button>
+              </div>
+            </div>
+            <div class="nav-group" role="group" aria-labelledby="nav-settings">
+              <span id="nav-settings" class="nav-label">Project tools</span>
+              <div class="nav-links">
+                <button class="nav-item" data-view="history">History</button>
+                <button class="nav-item" data-view="provider">Provider</button>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="nav-group" role="group" aria-labelledby="nav-settings">
-          <span id="nav-settings" class="nav-label">Project tools</span>
-          <div class="nav-links">
-            <button class="nav-item" data-view="history">History</button>
-            <button class="nav-item" data-view="provider">Provider</button>
-          </div>
-        </div>
+        </details>
       </nav>
       <div class="project-chip">
         <small>Current project</small>

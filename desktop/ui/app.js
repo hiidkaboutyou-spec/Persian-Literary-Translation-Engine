@@ -40,6 +40,20 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function fitSecondaryNavigation() {
+  const tools = $("secondary-nav");
+  if (!tools || typeof window.matchMedia !== "function") return;
+  const narrow = window.matchMedia("(max-width: 720px)");
+  function syncToolNavigation() {
+    // Preserve the current tool and any keyboard focus when a window narrows.
+    tools.open = !narrow.matches || tools.contains(document.activeElement)
+      || Boolean(tools.querySelector('[aria-current="page"]'));
+  }
+  syncToolNavigation();
+  narrow.addEventListener("change", syncToolNavigation);
+}
+
+
 function showNotice(message, kind = "success") {
   const node = $("notice");
   node.textContent = message;
@@ -2684,3 +2698,5 @@ $("check-provider").addEventListener("click", async () => {
 
 setProjectEnabled(false);
 renderSnapshot(null);
+
+fitSecondaryNavigation();
