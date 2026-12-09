@@ -16,11 +16,15 @@ function workspace(titles) {
       return selector === "span" ? {textContent:`Chapter ${index+1}`} : {textContent:title};
     },
   }));
-  const search = { value:"", events:{}, addEventListener(name, callback) { this.events[name] = callback; } };
+  const search = { value:"", focused:false, events:{},
+    focus() { this.focused = true; },
+    addEventListener(name, callback) { this.events[name] = callback; },
+  };
+  const clear = {hidden:true, events:{}, addEventListener(name, callback) { this.events[name] = callback; } };
   const filter = {hidden:true};
   const status = {textContent:""};
   const elements = { "workspace-chapters-list":{children:rows}, "workspace-search":search,
-    "workspace-filter":filter, "workspace-search-result":status };
+    "workspace-filter":filter, "workspace-search-result":status, "workspace-clear-search":clear };
   vm.runInNewContext(script,{document:{getElementById:id=>elements[id]}});
   const input = value => { search.value=value; search.events.input(); };
   const key = (key, options = {}) => {
@@ -28,7 +32,7 @@ function workspace(titles) {
     search.events.keydown?.({key, preventDefault() { prevented = true; }, ...options});
     return prevented;
   };
-  return {rows,search,filter,status,input,opened,key};
+  return {rows,search,clear,filter,status,input,opened,key};
 }
 
 test("workspace long-book search filters case-insensitive titles and keeps Persian half-spaces", () => {
@@ -99,5 +103,20 @@ test("Enter ignores multiple, empty, missing, modified, repeated and composing s
   assert.equal(ui.key("Escape"), true);
   assert.equal(ui.rows.every(row => !row.hidden), true);
   assert.equal(ui.key("Enter"), false);
+  assert.deepEqual(ui.opened, []);
+});
+
+test("visible clear control restores the whole chapter list and returns focus to search", () => {
+  const ui = workspace(Array.from({length:8}, (_,i)=>`Chapter title ${i+1}`));
+  assert.equal(ui.clear.hidden, true);
+  ui.input("not present");
+  assert.equal(ui.clear.hidden, false);
+  assert.equal(ui.rows.every(row=>row.hidden), true);
+  ui.clear.events.click();
+  assert.equal(ui.search.value, "");
+  assert.equal(ui.search.focused, true);
+  assert.equal(ui.clear.hidden, true);
+  assert.equal(ui.rows.every(row=>!row.hidden), true);
+  assert.equal(ui.status.textContent, "");
   assert.deepEqual(ui.opened, []);
 });
