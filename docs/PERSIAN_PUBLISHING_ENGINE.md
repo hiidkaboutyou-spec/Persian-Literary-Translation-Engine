@@ -1,27 +1,27 @@
 # Persian Publishing Engine
 
-## Release-readiness checkpoint (2026-12-03)
+## Release-readiness checkpoint (2026-12-09)
 
-This is a checkpoint, not a release approval. The CLI and local preview
-are usable against a completed synthetic project. The full publishing
-studio and all-format launch contract below are not yet met.
+This is a checkpoint, not a release approval. Main supports a local desktop
+and offline-browser publishing workflow. The browser workspace is a private
+snapshot of a completed translation, not a hosted service or the saved
+project itself.
 
 | User workflow | Available on main | Still required for launch |
 | --- | --- | --- |
-| Review and edit the saved translation | The local editor rejects a stale paragraph save, including a change-and-revert. A local browser chapter page can download a paragraph edit; the CLI applies it through the checked project save. ([#184](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/184), [#188](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/188)) | Direct browser persistence and structural editing, not just downloading and applying an edit file. Keep human review separate from deterministic checks. |
-| Read and choose paper size | Standalone offline HTML from the saved project, with optional A5 or B5 print layout. ([#182](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/182)) | The interactive book-design surface and finalized layout/type profiles. Print preview alone is not certified PDF export. |
-| Continue editing in Word | Editable DOCX from the project with structural headings, section/page setup, scene markers and dynamic page numbers. A synthetic chapter was re-imported with the revision and structure intact. ([#187](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/187)) | Rerun the latest package in native Microsoft Word. LibreOffice render and an earlier Word sample are not evidence for the latest package. Check additional publication features below. |
-| Read and re-import EPUB | Source-aware EPUB round-trip for imported EPUB projects, including a regression for saved Persian revisions. EPUBCheck remains the conformance gate. ([#174](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/174)) | Do not imply general EPUB generation from Word/Markdown or waive verification of links, navigation, typography and source structure. |
-| Search, select and copy from PDF | There is a repeatable [synthetic PDF diagnostic](../tools/pdf-quality-gate/README.md), not a supported PDF writer. | Exact Persian copy and find still fail on canonical multi-page browser prints despite legible rendering and an outline. Reader disagreement on experimental text layers is documented in the [PDF evidence](research/cycle-14-pdf-vector-text-layer.md). |
+| Review and edit the translation | From the desktop, save a [private browser workspace](../desktop/README.md#edit-in-your-local-browser). Search the chapter list, draft Persian paragraphs and editable titles, and bring a downloaded draft back through **Review offline edit** and explicit apply. Stale edits are rejected as a unit. ([#334](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/334), [#337](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/337)) | In-browser canonical persistence and structural editing are not part of this local workflow. Independent literary review remains separate from deterministic checks. |
+| Preview and choose paper size | Standalone offline HTML from the saved project, with optional A5 or B5 print styling. ([#182](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/182)) | The interactive book-design surface and finalized layout/type profiles. Print preview is not certified PDF export. |
+| Continue in Word | Editable DOCX includes structural headings, a contents field, page setup and scene markers. Synthetic export and re-import exercise saved Persian revisions; the desktop distinguishes intact older copies from missing or changed copies. ([#187](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/187), [#338](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/338), [#340](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/340)) | On the release candidate, click TOC entries in native Microsoft Word, update the entire table, save a separate copy, reopen and retest navigation. OOXML checks and LibreOffice do not replace this review. |
+| Read and re-import EPUB | Source-aware round trip for imported EPUB. Plain TXT and the [verified prose Markdown profile](#epub-requirements) can author a new reflowable EPUB. An unsupported Markdown structure stops EPUB export without blocking Word output. ([#174](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/174), [#336](https://github.com/hiidkaboutyou-spec/Persian-Literary-Translation-Engine/pull/336)) | This does not reconstruct arbitrary Word, Markdown or PDF layouts as EPUB. Keep EPUBCheck and verify navigation, links and applicable source structure on the candidate. |
+| Search, select and copy from PDF | A repeatable [synthetic PDF diagnostic](../tools/pdf-quality-gate/README.md), not a supported PDF writer. | The [canonical Persian PDF gate](research/cycle-14-pdf-vector-text-layer.md) remains open. Legible rendering and a usable outline do not establish exact copy and search. |
 
-Do not treat the CLI's [tagged release workflow](../.github/workflows/release.yml)
-or the desktop research bundle as certification of the full product. Before
-a public launch, confirm the applicable publication and human review gates,
-required checks on the final source, and provenance of the artifacts meant
-for that release. A public macOS desktop claim also requires signing and
-notarization; an unsigned smoke build is not sufficient. Run samples against
-synthetic or explicitly authorized material locally and keep unpublished
-book text out of repository workflows and issue attachments.
+The CLI's [tagged release workflow](../.github/workflows/release.yml) and the
+ad-hoc-signed Apple Silicon CI bundle do not certify the full product or
+install it on a user's Mac. Public macOS distribution requires Developer ID
+signing and notarization. Verify applicable publication and human review
+gates on the exact release candidate. Run locally with synthetic or
+explicitly authorized material and keep unpublished manuscript text out of
+repository workflows and issue attachments.
 
 ## Product goal
 
@@ -32,7 +32,11 @@ If the new source has a different manuscript identity, the previous review is
 kept privately in the project's `review/archive` folder, and the new manuscript
 starts with independent review decisions. The project canon is not deleted.
 
-The web app is the canonical editing surface. A single structured **Book IR** is the source of truth for chapters, paragraphs, inline runs, scene breaks, notes, images, captions, headings, metadata, and approved typography decisions. DOCX, EPUB, and PDF are generated from that same model so they do not drift apart.
+A single structured **Book IR** in the saved local project is the source of
+truth for chapters, paragraphs, inline runs, scene breaks, notes, images,
+captions, headings, metadata, and approved typography decisions. The current
+HTML, DOCX and supported EPUB paths read from that same model. A future PDF
+writer and canonical browser editor must preserve that boundary.
 
 ## Editability contract
 
@@ -111,7 +115,10 @@ writing aids for unpublished text.
 
 ### Canonical editing
 
-All substantive editing happens against the persisted Book IR in the web app. Any edit to translated text, headings, notes, names, paragraph structure, or publication settings can regenerate every export format.
+The persisted project owns substantive edits. Browser drafts can only change
+the project after explicit checked apply by the desktop or CLI. Regenerate
+any affected supported export after saving; previous copies are not silently
+rewritten.
 
 When reopening a local project, carry the entire project folder. Its
 chapter and paragraph identities survive equivalent relative/absolute paths

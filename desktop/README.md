@@ -2,20 +2,31 @@
 
 Phase 22 exposes the existing Rust `ApplicationService` through a thin Tauri 2 desktop shell.
 
-## Edit a chapter in your local browser
+## Edit in your local browser
 
-In **Translation editor**, enter the chapter number and choose **Save offline
-editor**. Save the private HTML in a local folder and open it in a browser.
-Review and edit one or more paragraphs, then download the chapter's edit
-packet. Back in the same open project, use **Choose and apply edit** and
-select the downloaded JSON. Picking the file applies it; canceling does
-nothing. Use only a packet you created or reviewed.
+1. Finish and save the translation in the desktop project. In **Workflow →
+   Work in a browser**, choose **Save private browser workspace**. Open
+   `index.html` inside the resulting `literary-browser-workspace` folder.
+2. Find a chapter in the list, edit its Persian text or an editable title,
+   and download the chapter draft before leaving. The workspace supports up
+   to 100 chapters and 32 MiB of generated HTML. For a larger book, use
+   **Save offline editor** in **Translation editor** for an individual
+   chapter.
+3. Back in the same open project, choose **Review offline edit** in
+   **Translation editor** and select the downloaded JSON. Review the counts
+   and choose **Apply edits** to save. Picking a file alone writes nothing.
+   Stale or wrong-project edits are rejected together. If you already have
+   unsaved text in the desktop editor, keep it before reloading the chapter.
+4. After applying, create a fresh workspace if you want to keep working in
+   the browser. To publish the updated text, export again from desktop
+   **Workflow → Publication**. The old workspace and exported files do not
+   update in place.
 
-Both files may contain unpublished book text. Keep them private. This flow
-does not upload manuscripts, start a server, or give the browser direct disk
-access. The project still checks paragraph revisions and rejects a stale or
-wrong-project packet as a unit. Apply does not discard unsaved text currently
-typed into the desktop editor. Copy those drafts before reloading the chapter.
+The browser workspace and downloaded drafts contain unpublished book text.
+Keep both private. This local workflow does not upload the manuscript, start
+a server, or give the browser direct access to the saved project. A
+downloaded draft is not a saved project revision. For CLI commands, see the
+[publishing and editability guide](../docs/PERSIAN_PUBLISHING_ENGINE.md#editability-contract).
 
 ## Switch books during a workflow operation
 
