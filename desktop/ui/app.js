@@ -397,10 +397,12 @@ function updateEditorTransferButtons(enabled) {
   if (status.textContent !== message) status.textContent = message;
 }
 
-function snapshotItem(label, value) {
+function snapshotItem(label, value, { manuscriptTitle = false } = {}) {
   const item = document.createElement("div");
   item.className = "snapshot-item";
-  item.append(textNode("small", label), textNode("strong", value));
+  const valueNode = textNode("strong", value);
+  if (manuscriptTitle) valueNode.dir = "auto";
+  item.append(textNode("small", label), valueNode);
   return item;
 }
 
@@ -536,7 +538,7 @@ function renderSnapshot(snapshot) {
     snapshotItem("Status", statusText),
     snapshotItem("Next action", projectDisplayLabel(nextActionLabels, snapshot.next_action, "Check project status")),
     snapshotItem("Target language", snapshot.target_language),
-    snapshotItem("Source", snapshot.source ? snapshot.source.title : "Not imported"),
+    snapshotItem("Source", snapshot.source ? snapshot.source.title : "Not imported", { manuscriptTitle: true }),
     snapshotItem("Review", snapshot.review.total + " total · " + snapshot.review.pending + " pending"),
     snapshotItem("Canon", snapshot.canon.characters + " characters · " + snapshot.canon.glossary_entries + " terms"),
     snapshotItem(
