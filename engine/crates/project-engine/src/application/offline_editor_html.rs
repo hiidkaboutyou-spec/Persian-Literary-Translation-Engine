@@ -155,11 +155,8 @@ pub(super) fn render_workspace(
             "browser workspace supports up to 100 chapters; export chapters individually for larger books".into(),
         ));
     }
-    let too_large = || {
-        ApplicationError::OfflineEditorFile(
-            "browser workspace exceeds 32 MiB; export chapters individually".into(),
-        )
-    };
+    let too_large =
+        || ApplicationError::BrowserWorkspaceSizeLimit(MAX_WORKSPACE_BYTES / (1024 * 1024));
     let mut chapters = Vec::with_capacity(chapter_count);
     let mut links = String::new();
     let mut bytes = 0usize;

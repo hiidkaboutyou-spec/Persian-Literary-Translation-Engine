@@ -567,3 +567,38 @@ test("secondary navigation follows window width without hiding the keyboard focu
   resize();
   assert.equal(tools.open, false);
 });
+
+test("the browser workspace byte limit offers a local chapter editor only for the current book", async () => {
+  let failure = { code: "browser_workspace_size_limit", message: "workspace is too large" };
+  const calls = [];
+  const { ctx, element } = harness(async (command, args) => {
+    calls.push([command,args.projectRoot]);
+    throw failure;
+  });
+  const button = element("save-browser-workspace");
+  const fallback = element("browser-workspace-single-chapter");
+  const help = element("browser-workspace-help");
+  const status = element("browser-workspace-status");
+  const controls = element("chapter-offline-tools");
+  let focuses = 0;
+  element("editor-chapter-index").focus = () => { focuses++; };
+  vm.runInContext('state.snapshot={translation:{state:"completed",total_chapters:36,completed_chapters:36}}; updateBrowserWorkspaceControl();',ctx);
+  assert.equal(fallback.hidden,true);
+  await button.events.click();
+  assert.equal(fallback.hidden,false);
+  assert.match(status.textContent,/too large/i);
+  assert.match(help.textContent,/one translated chapter/i);
+  fallback.events.click();
+  assert.equal(focuses,1);
+  assert.equal(controls.open,true);
+  assert.deepEqual(calls,[["save_local_browser_workspace","/project/book"]]);
+  vm.runInContext('state.projectSelectionEpoch++; updateBrowserWorkspaceControl();',ctx);
+  assert.equal(fallback.hidden,true);
+  assert.equal(status.textContent,"");
+  fallback.events.click();
+  assert.equal(focuses,1);
+  failure = { code: "offline_editor_file", message: "workspace is too large" };
+  await button.events.click();
+  assert.equal(fallback.hidden,true,"message text alone does not trigger special recovery");
+  assert.match(status.textContent,/could not save/i);
+});
