@@ -2113,6 +2113,12 @@ $("create-project").addEventListener("click", () => withProjectEntry("Creating a
   setProjectEnabled(true);
   renderSelectedProject(snapshot);
   showNotice("Project created.");
+  // Continue at the empty project's next step, but never interrupt a user who moved away.
+  const sourcePicker = $("pick-import-source");
+  if (!snapshot.source && document.activeElement === $("create-project")
+      && !sourcePicker.disabled && sourcePicker.closest(".view.active")) {
+    sourcePicker.focus();
+  }
 }));
 
 $("refresh-project").addEventListener("click", () => refreshSnapshot());

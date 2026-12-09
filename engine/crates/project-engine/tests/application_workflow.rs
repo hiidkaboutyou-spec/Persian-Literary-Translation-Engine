@@ -747,21 +747,46 @@ fn snapshot_accuracy_across_stages() {
 
 #[test]
 fn review_lifecycle_reject_defer_approve() {
+    assert_review_lifecycle(false);
+}
+
+#[test]
+fn review_lifecycle_reject_defer_approve_with_character_ids_first() {
+    assert_review_lifecycle(true);
+}
+
+fn assert_review_lifecycle(characters_first: bool) {
     let service = ApplicationService;
     let (project, _) = fresh_project("review");
     import_manuscript(&project, 3);
     run_analysis(&project);
 
-    let items = service.list_review_items(&project, None, None).unwrap();
-    assert!(!items.is_empty());
-
-    // Reject the first item, defer the second, approve the rest.
-    let mut deferred_id = None;
+    let mut items = service.list_review_items(&project, None, None).unwrap();
+    if characters_first {
+        // This is a valid opaque-ID ordering, not a change to the review data.
+        assert_eq!(
+            items.iter().filter(|item| item.kind == "character").count(),
+            2
+        );
+        items.sort_by_key(|item| item.kind != "character");
+    }
+    // Keep an explicit character and term in the approved subset. Opaque IDs
+    // are not grouped by kind, so picking the first two may withhold every character.
+    let character = items.iter().find(|item| item.kind == "character").unwrap();
+    let term = items
+        .iter()
+        .find(|item| item.kind == "terminology")
+        .unwrap();
+    let mut lifecycle_items = items
+        .iter()
+        .filter(|item| item.id != character.id && item.id != term.id);
+    let rejected_item = lifecycle_items.next().unwrap();
+    let deferred_item = lifecycle_items.next().unwrap();
     let mut approved = Vec::new();
-    for (index, item) in items.iter().enumerate() {
+    for item in &items {
         let mut sink = silent_sink();
-        match index {
-            0 => {
+        match item.id.as_str() {
+            id if id == rejected_item.id => {
                 service
                     .decide_review_item(
                         &project,
@@ -774,7 +799,7 @@ fn review_lifecycle_reject_defer_approve() {
                     )
                     .unwrap();
             }
-            1 => {
+            id if id == deferred_item.id => {
                 service
                     .decide_review_item(
                         &project,
@@ -786,7 +811,6 @@ fn review_lifecycle_reject_defer_approve() {
                         &mut sink,
                     )
                     .unwrap();
-                deferred_id = Some(item.id.clone());
             }
             _ => {
                 // Phase 14: terminology approvals must carry an explicit
@@ -832,6 +856,8 @@ fn review_lifecycle_reject_defer_approve() {
 
     // Promotion of the approved subset works; the deferred item stays out.
     let plan = service.preview_promotion(&project, &approved, &[]).unwrap();
+    assert!(plan.promoted_item_ids.contains(&character.id));
+    assert!(plan.promoted_item_ids.contains(&term.id));
     assert!(plan
         .promoted_item_ids
         .iter()
@@ -843,12 +869,11 @@ fn review_lifecycle_reject_defer_approve() {
 
     // Reopen the *rejected* item (Phase 14: Reopen is valid from Rejected,
     // while Deferred items are acted on directly).
-    let rejected_id = items[0].id.clone();
     let mut sink = silent_sink();
     service
         .decide_review_item(
             &project,
-            &rejected_id,
+            &rejected_item.id,
             DecisionAction::Reopen,
             None,
             "tester",
@@ -862,16 +887,15 @@ fn review_lifecycle_reject_defer_approve() {
 
     // The deferred item can be approved directly (Deferred -> Approved);
     // terminology still needs an explicit preferred translation.
-    let deferred_id = deferred_id.unwrap();
     let mut sink = silent_sink();
-    let (action, replacement) = if items[1].kind == "terminology" {
+    let (action, replacement) = if deferred_item.kind == "terminology" {
         use human_review_workflow::ReviewedTerminology;
         use project_engine::application::ReviewedValue;
         (
             DecisionAction::Edit,
             Some(ReviewedValue::Terminology(ReviewedTerminology {
-                source_term: items[1].subject.clone(),
-                preferred_translation: format!("{} (translated)", items[1].subject),
+                source_term: deferred_item.subject.clone(),
+                preferred_translation: format!("{} (translated)", deferred_item.subject),
                 context: String::new(),
             })),
         )
@@ -881,7 +905,7 @@ fn review_lifecycle_reject_defer_approve() {
     service
         .decide_review_item(
             &project,
-            &deferred_id,
+            &deferred_item.id,
             action,
             replacement,
             "tester",
