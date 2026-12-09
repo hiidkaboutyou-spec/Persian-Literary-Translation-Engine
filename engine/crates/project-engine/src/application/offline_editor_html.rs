@@ -16,7 +16,7 @@ const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the checked-in assets with LF newlines.
 const SCRIPT_SHA: &str = "sha256-uU9zd1GITZnFQdoDvlVYS9ILGsd7LrQ5GG8EtVelxrA=";
-const STYLE_SHA: &str = "sha256-61ZJLEGnWn2xORaTqFFTU+QGIMLI//XZnTyInIZhAn8=";
+const STYLE_SHA: &str = "sha256-/eUUWWUF+CUkx7gSyI81Dlm4GnVrmemklDdHzmqT/KU=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 const MIN_WORKSPACE_SEARCH_CHAPTERS: usize = 8;
@@ -24,7 +24,7 @@ const MAX_WORKSPACE_CHAPTERS: usize = 100;
 const MAX_WORKSPACE_BYTES: usize = 32 * 1024 * 1024;
 const WORKSPACE_TEMPLATE: &str = include_str!("offline_editor_html/workspace.html");
 const WORKSPACE_SCRIPT: &str = include_str!("offline_editor_html/workspace.js");
-const WORKSPACE_SCRIPT_SHA: &str = "sha256-NwzfrmnLVLfPEXCv+a7iEMzD2F2vVM1XKBqYvpZsV/k=";
+const WORKSPACE_SCRIPT_SHA: &str = "sha256-4XMhU4+xwzg/fyTvLvRGOf+jixSRTovRW/tA0XoT8ME=";
 const WORKSPACE_RETURN: &str = r#"<p><a id="workspace-return" class="workspace-return" href="index.html#__CHAPTER_ANCHOR__">All chapters</a></p>
 <dialog id="workspace-leave-dialog" aria-labelledby="workspace-leave-title" aria-describedby="workspace-leave-help workspace-download-status">
   <h2 id="workspace-leave-title">Leave this chapter?</h2>

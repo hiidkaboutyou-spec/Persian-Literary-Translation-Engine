@@ -43,7 +43,10 @@
 <h2 id="workspace-chapters">Chapters</h2>
 <div id="workspace-filter" class="workspace-filter" hidden>
 <label for="workspace-search">Find a chapter by title or number</label>
+<div class="workspace-filter-controls">
 <input id="workspace-search" type="search" dir="auto" maxlength="160" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" aria-controls="workspace-chapters-list" aria-describedby="workspace-search-result">
+<button id="workspace-clear-search" type="button" hidden>Clear search</button>
+</div>
 <p id="workspace-search-result" role="status" aria-atomic="true"></p>
 </div>
 <ol id="workspace-chapters-list" class="workspace-chapters" aria-label="__CHAPTER_COUNT__ chapters">__CHAPTER_LINKS__</ol>

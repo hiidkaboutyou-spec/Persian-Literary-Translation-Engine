@@ -2,6 +2,7 @@
 
 const chapterList = document.getElementById("workspace-chapters-list");
 const chapterSearch = document.getElementById("workspace-search");
+const clearSearch = document.getElementById("workspace-clear-search");
 const chapterFilter = document.getElementById("workspace-filter");
 const chapterResult = document.getElementById("workspace-search-result");
 // Comparison only; never change the displayed title, selected chapter, or saved text.
@@ -22,6 +23,7 @@ const indexedChapters = Array.from(chapterList.children, (row, index) => {
 let singleMatch = null;
 
 function filterWorkspaceChapters() {
+  clearSearch.hidden = !chapterSearch.value;
   const query = normalizeChapterQuery(chapterSearch.value);
   const compact = compactPersian(query);
   const explicitNumber = /^(?:chapter|فصل)\s+(\d{1,3})$/u.exec(query)?.[1];
@@ -44,7 +46,15 @@ function filterWorkspaceChapters() {
   if (chapterResult.textContent !== message) chapterResult.textContent = message;
 }
 
+function clearWorkspaceSearch() {
+  chapterSearch.value = "";
+  // Move focus before hiding a focused Clear search button.
+  chapterSearch.focus();
+  filterWorkspaceChapters();
+}
+
 if (indexedChapters.length >= 8) {
+  clearSearch.addEventListener("click", clearWorkspaceSearch);
   chapterSearch.addEventListener("input", filterWorkspaceChapters);
   chapterSearch.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -56,8 +66,7 @@ if (indexedChapters.length >= 8) {
     }
     if (event.key !== "Escape" || !chapterSearch.value) return;
     event.preventDefault();
-    chapterSearch.value = "";
-    filterWorkspaceChapters();
+    clearWorkspaceSearch();
   });
   chapterFilter.hidden = false;
   filterWorkspaceChapters();

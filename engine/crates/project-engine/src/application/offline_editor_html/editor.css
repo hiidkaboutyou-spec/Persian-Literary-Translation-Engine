@@ -197,12 +197,16 @@ textarea { resize: vertical; }
 }
 
 .workspace-filter { margin-block-end: .85rem; }
+.workspace-filter-controls { display: flex; flex-wrap: wrap; align-items: start; gap: .45rem; }
 :root[lang=en] #workspace-search {
   box-sizing: border-box;
-  inline-size: min(100%, 28rem);
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  max-inline-size: 28rem;
   min-block-size: 44px;
   padding: .5rem .65rem;
   font: inherit;
   font-size: 1rem;
 }
+#workspace-clear-search { margin: 0; min-block-size: 44px; }
 #workspace-search-result { margin-block: .35rem 0; }
