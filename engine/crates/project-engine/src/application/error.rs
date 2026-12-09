@@ -66,6 +66,8 @@ pub enum ApplicationError {
     PublicationMetadataUnavailable(String),
     #[error("{0}")]
     OfflineEditorFile(String),
+    #[error("browser workspace exceeds {0} MiB; export chapters individually")]
+    BrowserWorkspaceSizeLimit(usize),
     #[error("review conflict: {0}")]
     ReviewConflict(String),
     #[error("review revision unavailable: {0}")]
@@ -112,6 +114,7 @@ impl ApplicationError {
             Self::PublicationMetadataUnavailable(_) => "publication_metadata_unavailable",
             Self::ReviewConflict(_) => "review_conflict",
             Self::OfflineEditorFile(_) => "offline_editor_file",
+            Self::BrowserWorkspaceSizeLimit(_) => "browser_workspace_size_limit",
             Self::ReviewRevisionUnavailable(_) => "review_revision_unavailable",
             Self::PilotReviewUnavailable(_) => "pilot_review_unavailable",
             Self::PromotionBlocked(_) => "promotion_blocked",
@@ -154,7 +157,9 @@ impl ApplicationError {
             | Self::PublicationMetadataConflict
             | Self::PublicationMetadataUnavailable(_) => RecoveryHint::None,
             Self::PersistenceFailure(_) => RecoveryHint::None,
-            Self::Internal(_) | Self::OfflineEditorFile(_) => RecoveryHint::None,
+            Self::Internal(_) | Self::OfflineEditorFile(_) | Self::BrowserWorkspaceSizeLimit(_) => {
+                RecoveryHint::None
+            }
         }
     }
 

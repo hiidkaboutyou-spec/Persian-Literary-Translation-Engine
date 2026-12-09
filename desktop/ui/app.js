@@ -313,15 +313,22 @@ function browserWorkspaceReady() {
     translation.total_chapters > 0 && translation.completed_chapters === translation.total_chapters);
 }
 
+function browserWorkspaceHitSizeLimit() {
+  const operation = state.browserWorkspaceStatus;
+  return Boolean(operation?.sizeLimit && operation.selection.current());
+}
+
 function updateBrowserWorkspaceControl() {
   const ready = browserWorkspaceReady();
   $("save-browser-workspace").disabled = !ready || state.previewSaving || state.publicationMetadataBusy;
   const exceedsLimit = browserWorkspaceExceedsChapterLimit();
-  $("browser-workspace-single-chapter").hidden = !exceedsLimit;
+  const exceedsSizeLimit = browserWorkspaceHitSizeLimit();
+  $("browser-workspace-single-chapter").hidden = !exceedsLimit && !exceedsSizeLimit;
   $("browser-workspace-help").textContent = exceedsLimit
     ? "A browser workspace can hold up to " + browserWorkspaceMaxChapters + " chapters. You can still save a translated chapter as a private offline editor."
-    : ready ? "Choose a folder for the private copy. The app creates a new literary-browser-workspace folder there."
-      : "Finish or refresh the saved translation before saving a browser workspace.";
+    : exceedsSizeLimit ? "Save one translated chapter as a private offline editor instead."
+      : ready ? "Choose a folder for the private copy. The app creates a new literary-browser-workspace folder there."
+        : "Finish or refresh the saved translation before saving a browser workspace.";
   const status = $("browser-workspace-status");
   const operation = state.browserWorkspaceStatus;
   const message = operation?.selection.current() ? operation.message : "";
@@ -2221,7 +2228,7 @@ $("save-book-preview").addEventListener("click", async () => {
 });
 
 $("browser-workspace-single-chapter").addEventListener("click", () => {
-  if (!browserWorkspaceExceedsChapterLimit()) return;
+  if (!browserWorkspaceExceedsChapterLimit() && !browserWorkspaceHitSizeLimit()) return;
   setView("editor");
   $("chapter-offline-tools").open = true;
   $("editor-chapter-index").focus();
@@ -2245,7 +2252,11 @@ $("save-browser-workspace").addEventListener("click", async () => {
     }
   } catch (error) {
     if (selection.current()) {
-      state.browserWorkspaceStatus = { selection, message: "Could not save the private workspace. " + errorMessage(error) };
+      const sizeLimit = error?.code === "browser_workspace_size_limit";
+      const message = sizeLimit
+        ? "This book is too large for a single browser workspace. Nothing was saved."
+        : "Could not save the private workspace. " + errorMessage(error);
+      state.browserWorkspaceStatus = { selection, message, sizeLimit };
     }
   } finally {
     state.previewSaving = false;
