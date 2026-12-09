@@ -122,7 +122,7 @@ textarea { resize: vertical; }
 }
 :root[lang=en] .library-banner {
   display: flex; justify-content: space-between; align-items: center; gap: .75rem;
-  border: 0; border-radius: 25px; padding: clamp(17px, 3vw, 34px); background: var(--lilac); color: var(--soft-ink);
+  border: 0; border-radius: .9rem; padding: clamp(16px, 2.4vw, 26px); background: var(--lilac); color: var(--soft-ink);
 }
 :root[lang=en] .library-banner .document-help { color: inherit; }
 :root[lang=en] .library-banner h1 { font-size: .79rem; font-weight: 650; }
@@ -131,24 +131,30 @@ textarea { resize: vertical; }
 .library-note { color: var(--quiet); font-size: .81rem; }
 .library-list h2 { margin-block: 1.12rem .6rem; }
 .document-library h2 { font-size: 1.07rem; }
-.stack-illustration { inline-size: clamp(100px, 31vw, 212px); block-size: auto; flex: none; }
+.stack-illustration { inline-size: clamp(72px, 17vw, 146px); block-size: auto; flex: none; }
+@media (max-width: 30rem) {
+  .stack-illustration { inline-size: clamp(66px, 22vw, 95px); }
+}
 .workspace-chapters {
-  display: grid; gap: .65rem; list-style: none; padding: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  display: grid; gap: .45rem .9rem; list-style: none; padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
 }
 .workspace-chapters a {
+  box-sizing: border-box;
   scroll-margin-block-start: 0.75rem;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .12rem .65rem;
-  min-block-size: 80px; padding: .8rem 1rem; border-radius: 20px; background: var(--mint); color: var(--soft-ink);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .03rem .5rem;
+  min-block-size: 58px; padding: .48rem .7rem;
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--card); color: var(--ink);
   overflow-wrap: anywhere; text-decoration: none;
 }
-.workspace-chapters li:nth-child(even) a { background: var(--lilac); }
+.workspace-chapters a:hover { background: var(--secondary); }
+.workspace-chapters a:target { background: var(--mint); border-color: var(--accent); }
 .workspace-chapters a::after {
   content: "→" / ""; grid-column: 2; grid-row: 1 / span 2;
-  background: var(--card); border-radius: 50%; display: grid; place-items: center; inline-size: 35px; block-size: 35px;
+  color: var(--accent); display: grid; place-items: center; inline-size: 1.65rem; block-size: 1.65rem;
 }
-.workspace-chapters a span { font-size: .77rem; opacity: .9; grid-column: 1; align-self: end; }
-.workspace-chapters a bdi { font-weight: 690; grid-column: 1; }
+.workspace-chapters a span { font-size: .77rem; color: var(--quiet); grid-column: 1; align-self: end; }
+.workspace-chapters a bdi { font-weight: 690; grid-column: 1; justify-self: start; max-inline-size: 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace-chapters a::after { transition: transform 120ms ease-out; }
   .workspace-chapters a:hover::after { transform: translateX(2px); }
@@ -171,9 +177,11 @@ textarea { resize: vertical; }
   :root[lang=en] .document-editor button { min-block-size: 32px; padding-block: .3rem; }
 }
 
-/* The chapter links remain identifiable when the system removes card fills. */
+/* Keep chapter links and the return target identifiable without card fills. */
 @media (forced-colors: active) {
-  .workspace-chapters a { border: 1px solid LinkText; }
+  .workspace-chapters a { border-color: LinkText; }
+  .workspace-chapters a:target { outline: 1px solid Highlight; }
+  :root[lang=en] .workspace-chapters a:target:focus-visible { outline: 2px solid currentColor; }
   .workspace-chapters a bdi { text-decoration: underline; text-underline-offset: .15em; }
   :root[lang=en] button:disabled { opacity: 1; }
 }
