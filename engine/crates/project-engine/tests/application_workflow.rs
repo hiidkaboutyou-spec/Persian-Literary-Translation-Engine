@@ -6086,8 +6086,7 @@ fn desktop_create_refuses_nonempty_folder_without_writing() {
     let mut sink = silent_sink();
     let err =
         ApplicationService::create_project_in_selected_folder(folder, "New book", None, &mut sink)
-            .err()
-            .expect("desktop creation must refuse a nonempty destination");
+            .expect_err("desktop creation must refuse a nonempty destination");
     let payload = ApplicationService::error_payload(&err);
     assert_eq!(payload.code, "project_create_folder_not_empty");
     assert_eq!(
@@ -6123,8 +6122,7 @@ fn desktop_create_uses_an_empty_selected_folder_and_never_replaces_books() {
         None,
         &mut sink,
     )
-    .err()
-    .expect("do not replace an already saved book");
+    .expect_err("do not replace an already saved book");
     assert_eq!(
         ApplicationService::error_payload(&err).code,
         "project_create_folder_not_empty"
