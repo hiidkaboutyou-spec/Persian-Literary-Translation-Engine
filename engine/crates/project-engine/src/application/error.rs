@@ -37,6 +37,8 @@ pub enum ApplicationError {
     ProjectNotFound(PathBuf),
     #[error("invalid project: {0}")]
     InvalidProject(String),
+    #[error("The selected folder is not empty. Choose or make an empty project folder.")]
+    ProjectCreateFolderNotEmpty,
     #[error("unsupported project schema version {0}; expected {1}")]
     UnsupportedProjectVersion(u32, u32),
     #[error("unsupported input format for {0}")]
@@ -101,6 +103,7 @@ impl ApplicationError {
         match self {
             Self::ProjectNotFound(_) => "project_not_found",
             Self::InvalidProject(_) => "invalid_project",
+            Self::ProjectCreateFolderNotEmpty => "project_create_folder_not_empty",
             Self::UnsupportedProjectVersion(_, _) => "unsupported_project_version",
             Self::UnsupportedInputFormat(_) => "unsupported_input_format",
             Self::ImportFailed(_, _) => "import_failed",
@@ -152,7 +155,7 @@ impl ApplicationError {
             | Self::PilotReviewUnavailable(_) => RecoveryHint::None,
             Self::NoCheckpoint | Self::ResumeIncompatible(_) => RecoveryHint::ResumeExistingRun,
             Self::ProjectLocked => RecoveryHint::UnlockProject,
-            Self::ProjectNotFound(_) => RecoveryHint::None,
+            Self::ProjectNotFound(_) | Self::ProjectCreateFolderNotEmpty => RecoveryHint::None,
             Self::UnsupportedInputFormat(_) => RecoveryHint::ReimportSource,
             Self::InvalidTranslationConfig(_) => RecoveryHint::None,
             Self::TranslationAlreadyRunning => RecoveryHint::ResumeExistingRun,

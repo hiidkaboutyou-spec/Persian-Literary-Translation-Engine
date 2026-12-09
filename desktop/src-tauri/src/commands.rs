@@ -526,9 +526,13 @@ pub fn create_project(
 ) -> CommandResult<ProjectSnapshot> {
     let source = source_path.as_deref().map(Path::new);
     let mut sink = VecEventSink::new();
-    let project =
-        ApplicationService::create_project(PathBuf::from(&project_root), name, source, &mut sink)
-            .map_err(payload)?;
+    let project = ApplicationService::create_project_in_selected_folder(
+        PathBuf::from(&project_root),
+        name,
+        source,
+        &mut sink,
+    )
+    .map_err(payload)?;
     ApplicationService.snapshot(&project).map_err(payload)
 }
 
