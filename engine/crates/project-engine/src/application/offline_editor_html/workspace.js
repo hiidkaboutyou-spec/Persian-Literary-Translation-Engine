@@ -19,6 +19,8 @@ const indexedChapters = Array.from(chapterList.children, (row, index) => {
   return {row, number: index + 1, label, compactLabel: compactPersian(label)};
 });
 
+let singleMatch = null;
+
 function filterWorkspaceChapters() {
   const query = normalizeChapterQuery(chapterSearch.value);
   const compact = compactPersian(query);
@@ -26,20 +28,33 @@ function filterWorkspaceChapters() {
   const bareNumber = /^\d{1,3}$/u.test(query) && Number(query) >= 1 && Number(query) <= indexedChapters.length;
   const numberQuery = explicitNumber !== undefined ? Number(explicitNumber) : bareNumber ? Number(query) : null;
   let count = 0;
+  let first = null;
   for (const {row, number, label, compactLabel} of indexedChapters) {
     row.hidden = numberQuery === null
       ? !label.includes(query) && !compactLabel.includes(compact)
       : number !== numberQuery;
-    if (!row.hidden) count++;
+    if (!row.hidden) {
+      count++;
+      if (count === 1) first = row;
+    }
   }
-  const message = query ? (count ? count + " of " + indexedChapters.length + " chapters" : "No matching chapters.") : "";
+  singleMatch = query && count === 1 ? first.querySelector("a") : null;
+  let message = query ? (count ? count + " of " + indexedChapters.length + " chapters" : "No matching chapters.") : "";
+  if (singleMatch) message += ". Press Enter to open.";
   if (chapterResult.textContent !== message) chapterResult.textContent = message;
 }
 
 if (indexedChapters.length >= 8) {
   chapterSearch.addEventListener("input", filterWorkspaceChapters);
   chapterSearch.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.isComposing || !chapterSearch.value) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && singleMatch && !event.repeat &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      singleMatch.click();
+      return;
+    }
+    if (event.key !== "Escape" || !chapterSearch.value) return;
     event.preventDefault();
     chapterSearch.value = "";
     filterWorkspaceChapters();

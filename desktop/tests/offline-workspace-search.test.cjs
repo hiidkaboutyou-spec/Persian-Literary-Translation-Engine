@@ -9,8 +9,10 @@ const vm = require("node:vm");
 const dir = path.join(__dirname, "../../engine/crates/project-engine/src/application/offline_editor_html");
 function workspace(titles) {
   const script = fs.readFileSync(path.join(dir, "workspace.js"), "utf8");
+  const opened = [];
   const rows = titles.map((title, index) => ({ hidden: false,
     querySelector(selector) {
+      if (selector === "a") return {click: () => opened.push(index + 1)};
       return selector === "span" ? {textContent:`Chapter ${index+1}`} : {textContent:title};
     },
   }));
@@ -21,7 +23,12 @@ function workspace(titles) {
     "workspace-filter":filter, "workspace-search-result":status };
   vm.runInNewContext(script,{document:{getElementById:id=>elements[id]}});
   const input = value => { search.value=value; search.events.input(); };
-  return {rows,search,filter,status,input};
+  const key = (key, options = {}) => {
+    let prevented = false;
+    search.events.keydown?.({key, preventDefault() { prevented = true; }, ...options});
+    return prevented;
+  };
+  return {rows,search,filter,status,input,opened,key};
 }
 
 test("workspace long-book search filters case-insensitive titles and keeps Persian half-spaces", () => {
@@ -67,4 +74,30 @@ test("chapter search tolerates Persian keyboard variants and matches an exact ch
   assert.deepEqual(hits("1405"),[17]);
   assert.deepEqual(hits("BlueCup"),[]); // Joining Persian words must not join Latin words.
   assert.equal(titles[6],"کتاب نیمه‌شب (Blue Cup)");
+});
+
+test("Enter opens the only visible chapter after a normalized Persian search", () => {
+  const ui = workspace(["A blue cup", "A blue sky", "نیمه‌شب", "The winter garden", "فنجان", "آینه", "سایه", "بهار"]);
+  ui.input("نيمه شب");
+  assert.deepEqual(ui.rows.flatMap((row, i) => row.hidden ? [] : [i + 1]), [3]);
+  assert.equal(ui.key("Enter"), true);
+  assert.deepEqual(ui.opened, [3]);
+  assert.match(ui.status.textContent, /Press Enter to open/);
+});
+
+test("Enter ignores multiple, empty, missing, modified, repeated and composing searches", () => {
+  const ui = workspace(["A blue cup", "A blue sky", "نیمه‌شب", "The winter garden", "فنجان", "آینه", "سایه", "بهار"]);
+  for (const q of ["", "blue", "missing"]) {
+    ui.input(q);
+    assert.equal(ui.key("Enter"), false);
+  }
+  ui.input("فصل ۳");
+  for (const key of ["isComposing", "ctrlKey", "metaKey", "altKey", "shiftKey", "repeat", "defaultPrevented"]) {
+    assert.equal(ui.key("Enter", { [key]: true }), false);
+  }
+  assert.equal(ui.key("Enter", { keyCode: 229 }), false);
+  assert.equal(ui.key("Escape"), true);
+  assert.equal(ui.rows.every(row => !row.hidden), true);
+  assert.equal(ui.key("Enter"), false);
+  assert.deepEqual(ui.opened, []);
 });

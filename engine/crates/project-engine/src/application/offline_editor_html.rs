@@ -24,7 +24,7 @@ const MAX_WORKSPACE_CHAPTERS: usize = 100;
 const MAX_WORKSPACE_BYTES: usize = 32 * 1024 * 1024;
 const WORKSPACE_TEMPLATE: &str = include_str!("offline_editor_html/workspace.html");
 const WORKSPACE_SCRIPT: &str = include_str!("offline_editor_html/workspace.js");
-const WORKSPACE_SCRIPT_SHA: &str = "sha256-292uyoOiPaKpFzmjVco9AmFNSzo/bRvWtrzPfNCWDkA=";
+const WORKSPACE_SCRIPT_SHA: &str = "sha256-NwzfrmnLVLfPEXCv+a7iEMzD2F2vVM1XKBqYvpZsV/k=";
 const WORKSPACE_RETURN: &str = r#"<p><a id="workspace-return" class="workspace-return" href="index.html">All chapters</a></p>
 <dialog id="workspace-leave-dialog" aria-labelledby="workspace-leave-title" aria-describedby="workspace-leave-help workspace-download-status">
   <h2 id="workspace-leave-title">Leave this chapter?</h2>
