@@ -527,3 +527,43 @@ test("single-chapter save and review announce the chooser and restore lost focus
     }
   }
 });
+
+test("secondary navigation follows window width without hiding the keyboard focus or active tool", () => {
+  const { ctx, element } = harness(() => assert.fail("layout must not invoke a native command"));
+  const tools = element("secondary-nav");
+  tools.open = true;
+  let activeTool = false;
+  const focused = {};
+  tools.querySelector = (selector) => {
+    assert.equal(selector, '[aria-current="page"]');
+    return activeTool ? {} : null;
+  };
+  tools.contains = (el) => el === focused;
+  let resize;
+  const media = { matches: true, addEventListener(event, callback) {
+    assert.equal(event, "change");
+    resize = callback;
+  } };
+  ctx.window.matchMedia = (query) => {
+    assert.equal(query, "(max-width: 720px)");
+    return media;
+  };
+  vm.runInContext("fitSecondaryNavigation();", ctx);
+  assert.equal(tools.open, false, "start with only book navigation in narrow windows");
+  assert.equal(typeof resize, "function");
+
+  media.matches = false;
+  resize();
+  assert.equal(tools.open, true, "wide windows have all sections immediately available");
+  activeTool = true;
+  media.matches = true;
+  resize();
+  assert.equal(tools.open, true, "do not hide the selected tool on resize");
+  activeTool = false;
+  ctx.document.activeElement = focused;
+  resize();
+  assert.equal(tools.open, true, "do not hide the focused tool on resize");
+  ctx.document.activeElement = null;
+  resize();
+  assert.equal(tools.open, false);
+});

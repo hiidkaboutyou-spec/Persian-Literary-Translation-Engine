@@ -45,6 +45,17 @@ code { background: var(--panel-2); padding: 2px 5px; border-radius: 5px; }
 #nav { display: grid; gap: 14px; }
 .nav-links { display: grid; gap: 3px; }
 .nav-label { display: block; color: var(--muted); font-size: .75rem; font-weight: 650; margin: 0 8px 4px; }
+.secondary-nav > summary {
+  display: list-item; padding: 7px 8px; min-block-size: 36px;
+  color: var(--muted); font-size: .87rem; font-weight: 650; cursor: pointer;
+  border-block-start: 1px solid var(--border);
+}
+.secondary-nav-groups { display: grid; gap: 14px; }
+@media (min-width: 721px) {
+  /* Do not hide a focused summary during resize, or the only way to reopen a closed group. */
+  .secondary-nav[open] > summary:not(:focus) { display: none; }
+}
+
 .nav-item { text-align: start; border: 1px solid transparent; background: transparent; line-height: 1.25; }
 .nav-item.active { background: var(--panel); border-color: var(--border); box-shadow: inset 2px 0 var(--accent); font-weight: 700; }
 .skip-link { position: fixed; inset-block-start: 10px; inset-inline-start: 10px; z-index: 4; padding: 10px 14px; background: var(--accent); color: var(--accent-ink); border-radius: 8px; }
@@ -169,6 +180,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
   }
   .brand { padding: 0; }
   #nav { gap: 9px; }
+  .secondary-nav > summary { padding-block-start: 10px; min-block-size: 44px; }
+  .secondary-nav-groups { gap: 9px; }
   .nav-label { margin-inline: 3px; }
   .nav-links { display: flex; flex-wrap: wrap; gap: 4px; }
   .nav-item { padding-inline: 8px; font-size: .87rem; background: var(--panel-2); }
