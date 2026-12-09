@@ -189,7 +189,8 @@ test("in-flight copy check neither duplicates nor displays results after switchi
   vm.runInContext('state.snapshot = { exports: [{ relative_path: "manuscript.docx" }] };', ctx);
   const button = element("verify-export-copies");
   const first = button.events.click();
-  assert.equal(button.disabled, true);
+  assert.equal(button.disabled, false, "pending check keeps the button focusable");
+  assert.equal(button.attrs["aria-disabled"], "true");
   await button.events.click();
   vm.runInContext('state.projectSelectionEpoch += 1; state.snapshot = null;', ctx);
   finish([{ relative_path: "manuscript.docx", state: "verified" }]);
@@ -222,10 +223,12 @@ test("an old project's copy check never blocks or clears the active project's ch
   select("/project/b", "b.docx");
   assert.equal(button.disabled, false);
   const newResult = button.events.click();
-  assert.equal(button.disabled, true);
+  assert.equal(button.disabled, false);
+  assert.equal(button.attrs["aria-disabled"], "true");
   pending.get("/project/a")([{ relative_path: "a.docx", state: "verified" }]);
   await oldResult;
-  assert.equal(button.disabled, true);
+  assert.equal(button.disabled, false);
+  assert.equal(button.attrs["aria-disabled"], "true");
   assert.match(element("export-copy-status").textContent, /Checking exported copies/);
   assert.deepEqual(results, []);
   await button.events.click();
@@ -233,6 +236,7 @@ test("an old project's copy check never blocks or clears the active project's ch
   pending.get("/project/b")([{ relative_path: "b.docx", state: "verified" }]);
   await newResult;
   assert.equal(button.disabled, false);
+  assert.equal(button.attrs["aria-disabled"], "false");
   assert.deepEqual(results, ["b.docx · Matches the generated file"]);
 });
 

@@ -414,8 +414,10 @@ function clearExportCopyCheck() {
 }
 
 function updateExportCopyCheck() {
-  $("verify-export-copies").disabled = !state.projectRoot || state.exportCopyChecks.has(state.projectRoot)
-    || state.publicationBusy || !publicationRecords(state.snapshot).length;
+  const button = $("verify-export-copies");
+  button.disabled = !state.projectRoot || state.publicationBusy || !publicationRecords(state.snapshot).length;
+  // A read already in flight must not move keyboard focus away from the check.
+  button.setAttribute("aria-disabled", String(button.disabled || state.exportCopyChecks.has(state.projectRoot)));
 }
 
 function markPublicationOlder(projectRoot, publicationMetadata = null) {
