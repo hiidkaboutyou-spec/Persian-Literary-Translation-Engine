@@ -137,6 +137,7 @@ textarea { resize: vertical; }
   grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
 }
 .workspace-chapters a {
+  scroll-margin-block-start: 0.75rem;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .12rem .65rem;
   min-block-size: 80px; padding: .8rem 1rem; border-radius: 20px; background: var(--mint); color: var(--soft-ink);
   overflow-wrap: anywhere; text-decoration: none;
