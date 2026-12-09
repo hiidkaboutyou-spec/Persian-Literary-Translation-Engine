@@ -308,3 +308,25 @@ test("overview uses clear workflow language while retaining the engine state", (
   ui.select("/book", {...state,status:"exported",next_action:"none"});
   assert.equal(ui.element("status-pill").textContent, "Exported");
 });
+
+test("choosing a nonempty create destination leaves the book selected and gives inline recovery", async () => {
+  const calls = [];
+  let pick = "/documents";
+  const h = setup((command, data) => {
+    calls.push([command, data?.projectRoot ?? null]);
+    if (command === "pick_project_folder") return pick;
+    if (command === "create_project") throw { code: "project_create_folder_not_empty" };
+    assert.fail(command);
+  });
+  h.select("/book-a", snapshot("Book A"));
+  await h.click("create-project");
+  assert.deepEqual(calls, [["pick_project_folder", null], ["create_project", "/documents"]]);
+  assert.equal(h.element("current-project").textContent, "Book A");
+  assert.match(h.element("project-entry-status").textContent, /Choose or make an empty folder/);
+  assert.match(h.element("project-entry-status").textContent, /Open project/);
+  assert.doesNotMatch(h.element("notice").textContent, /project_create_folder_not_empty/);
+  pick = null;
+  await h.click("create-project");
+  assert.equal(h.element("project-entry-status").textContent, "");
+  assert.equal(calls.length, 3);
+});

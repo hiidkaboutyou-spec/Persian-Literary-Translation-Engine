@@ -6077,3 +6077,62 @@ fn overlong_markdown_epub_chapter_offers_typed_recovery_without_replacing_editio
     assert_eq!(std::fs::read(&src).unwrap(), source);
     assert_eq!(std::fs::read(&earlier).unwrap(), earlier_bytes);
 }
+#[test]
+fn desktop_create_refuses_nonempty_folder_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let note = folder.join("notes.txt");
+    std::fs::write(&note, "Keep this unrelated text.").unwrap();
+    let mut sink = silent_sink();
+    let err =
+        ApplicationService::create_project_in_selected_folder(folder, "New book", None, &mut sink)
+            .expect_err("desktop creation must refuse a nonempty destination");
+    let payload = ApplicationService::error_payload(&err);
+    assert_eq!(payload.code, "project_create_folder_not_empty");
+    assert_eq!(
+        std::fs::read_to_string(&note).unwrap(),
+        "Keep this unrelated text."
+    );
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+    // CLI/internal callers use the general API, retaining their current contract.
+    let compatible =
+        ApplicationService::create_project(folder, "CLI book", None, &mut sink).unwrap();
+    assert_eq!(
+        ApplicationService.snapshot(&compatible).unwrap().name,
+        "CLI book"
+    );
+}
+
+#[test]
+fn desktop_create_uses_an_empty_selected_folder_and_never_replaces_books() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sink = silent_sink();
+    let folder = dir.path();
+    let project = ApplicationService::create_project_in_selected_folder(
+        folder,
+        "First book",
+        None,
+        &mut sink,
+    )
+    .unwrap();
+    let manifest = std::fs::read(folder.join("project.json")).unwrap();
+    let err = ApplicationService::create_project_in_selected_folder(
+        folder,
+        "Another book",
+        None,
+        &mut sink,
+    )
+    .expect_err("do not replace an already saved book");
+    assert_eq!(
+        ApplicationService::error_payload(&err).code,
+        "project_create_folder_not_empty"
+    );
+    assert_eq!(
+        std::fs::read(folder.join("project.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        ApplicationService.snapshot(&project).unwrap().name,
+        "First book"
+    );
+}

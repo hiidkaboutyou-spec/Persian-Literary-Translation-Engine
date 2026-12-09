@@ -274,6 +274,21 @@ impl ApplicationService {
         Ok(Project { layout })
     }
 
+    /// Desktop folder pickers select an existing destination. Validate it
+    /// before writing project files, without changing CLI create behavior.
+    pub fn create_project_in_selected_folder(
+        root: impl Into<std::path::PathBuf>,
+        name: impl Into<String>,
+        source: Option<&Path>,
+        sink: &mut dyn ProjectEventSink,
+    ) -> Result<Project, ApplicationError> {
+        let root = root.into();
+        if std::fs::read_dir(&root)?.next().transpose()?.is_some() {
+            return Err(ApplicationError::ProjectCreateFolderNotEmpty);
+        }
+        Self::create_project(root, name, source, sink)
+    }
+
     pub fn open_project(root: impl Into<std::path::PathBuf>) -> Result<Project, ApplicationError> {
         let (layout, _manifest) = open_project(root)?;
         Ok(Project { layout })

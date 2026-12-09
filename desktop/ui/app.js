@@ -2064,14 +2064,18 @@ document.querySelectorAll(".nav-item").forEach((button) => {
 function withProjectEntry(action, chooseMessage, workMessage, activate) {
   return withProjectNavigation(action, async () => {
     const status = $("project-entry-status");
+    let guidance = "";
     status.textContent = chooseMessage;
     try {
       const root = await invoke("pick_project_folder");
       if (!root) return;
       status.textContent = workMessage;
       await activate(root);
+    } catch (error) {
+      if (error?.code !== "project_create_folder_not_empty") throw error;
+      guidance = "That folder isn't empty. No project was created. Choose or make an empty folder, or use Open project for a saved book.";
     } finally {
-      status.textContent = "";
+      status.textContent = guidance;
     }
   }, true);
 }
