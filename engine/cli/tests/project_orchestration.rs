@@ -768,12 +768,19 @@ fn private_browser_workspace_captures_the_book_read_only_and_refuses_existing_pa
     assert!(index.contains("connect-src 'none'"));
     assert!(!index.contains("<script"));
     for chapter in 1..=3 {
-        let file = format!("chapter-{chapter:03}.html");
-        assert!(index.contains(&format!(
-            r#"href="{file}"><bdi dir="auto">Chapter {chapter}</bdi></a>"#
-        )));
+        let anchor = format!("chapter-{chapter:03}");
+        let file = format!("{anchor}.html");
+        assert!(
+            index.contains(&format!(
+                r#"id="{anchor}" href="{file}"><bdi dir="auto">Chapter {chapter}</bdi></a>"#
+            )),
+            "chapter {chapter} must be a focusable return target in the index"
+        );
         let page = std::fs::read_to_string(output.join(file)).unwrap();
-        assert!(page.contains(r#"href="index.html">All chapters"#));
+        assert!(
+            page.contains(&format!(r#"href="index.html#{anchor}">All chapters"#)),
+            "chapter {chapter} must return to its own index entry"
+        );
         assert!(page.contains(r#"<html lang="en" dir="ltr""#));
         assert_eq!(editor_snapshot(&page)["chapter_index"], chapter - 1);
     }

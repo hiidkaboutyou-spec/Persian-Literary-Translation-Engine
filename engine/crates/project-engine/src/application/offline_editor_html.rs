@@ -16,7 +16,7 @@ const SCRIPT: &str = include_str!("offline_editor_html/editor.js");
 const STYLE: &str = include_str!("offline_editor_html/editor.css");
 // CSP hashes over the checked-in assets with LF newlines.
 const SCRIPT_SHA: &str = "sha256-uU9zd1GITZnFQdoDvlVYS9ILGsd7LrQ5GG8EtVelxrA=";
-const STYLE_SHA: &str = "sha256-pKC151QetUGTxg14h8b+ndvBzMUEk9wQBg5+NwJf2Xc=";
+const STYLE_SHA: &str = "sha256-eQQPMS9hCVpqMTcX8uzNfzu4UTjTo3+n9LEIBY4DHUw=";
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 const MIN_WORKSPACE_SEARCH_CHAPTERS: usize = 8;
@@ -25,7 +25,7 @@ const MAX_WORKSPACE_BYTES: usize = 32 * 1024 * 1024;
 const WORKSPACE_TEMPLATE: &str = include_str!("offline_editor_html/workspace.html");
 const WORKSPACE_SCRIPT: &str = include_str!("offline_editor_html/workspace.js");
 const WORKSPACE_SCRIPT_SHA: &str = "sha256-NwzfrmnLVLfPEXCv+a7iEMzD2F2vVM1XKBqYvpZsV/k=";
-const WORKSPACE_RETURN: &str = r#"<p><a id="workspace-return" class="workspace-return" href="index.html">All chapters</a></p>
+const WORKSPACE_RETURN: &str = r#"<p><a id="workspace-return" class="workspace-return" href="index.html#__CHAPTER_ANCHOR__">All chapters</a></p>
 <dialog id="workspace-leave-dialog" aria-labelledby="workspace-leave-title" aria-describedby="workspace-leave-help workspace-download-status">
   <h2 id="workspace-leave-title">Leave this chapter?</h2>
   <p id="workspace-leave-help">Your edits aren’t saved in the project. Download a draft to keep a copy before leaving.</p>
@@ -166,11 +166,15 @@ pub(super) fn render_workspace(
     for (index, source) in manuscript.chapters.iter().enumerate() {
         let saved = super::book_editor::read_chapter_for_source(layout, source, index)?;
         let snapshot = super::book_editor::snapshot(manifest, source, saved)?;
-        let file_name = format!("chapter-{:03}.html", index + 1);
-        let html = render_editor(&snapshot, OfflineEditorLanguage::English, WORKSPACE_RETURN)?;
+        // The fixed numeric anchor returns both the view and keyboard focus
+        // to the corresponding index link, without script or stored history.
+        let anchor = format!("chapter-{:03}", index + 1);
+        let file_name = format!("{anchor}.html");
+        let return_link = WORKSPACE_RETURN.replacen("__CHAPTER_ANCHOR__", &anchor, 1);
+        let html = render_editor(&snapshot, OfflineEditorLanguage::English, &return_link)?;
         let title = escape_text(&snapshot.title);
         let ordinal = format!("Chapter {}", index + 1);
-        write!(links, r#"<li><a href="{file_name}">"#)
+        write!(links, r#"<li><a id="{anchor}" href="{file_name}">"#)
             .expect("formatting into a string cannot fail");
         if snapshot.title != ordinal {
             write!(links, "<span>{ordinal}</span>").expect("formatting into a string cannot fail");
