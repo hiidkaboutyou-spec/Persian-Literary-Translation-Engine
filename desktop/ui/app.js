@@ -2325,6 +2325,9 @@ $("reload-publication-metadata").addEventListener("click", async () => {
   const epoch = state.projectSelectionEpoch;
   if (!projectRoot || state.publicationMetadataBusy || state.publicationBusy || state.previewSaving
     || state.chapterNavigationPending) return;
+  const button = $("reload-publication-metadata");
+  const hadFocus = document.activeElement === button;
+  const panel = hadFocus ? button.closest("[data-view-panel]") : null;
   state.publicationMetadataBusy = true;
   updatePublicationControls(Boolean(state.projectRoot));
   updateBookPreviewControls(Boolean(state.projectRoot));
@@ -2343,6 +2346,14 @@ $("reload-publication-metadata").addEventListener("click", async () => {
     state.publicationMetadataBusy = false;
     updatePublicationControls(Boolean(state.projectRoot));
     updateBookPreviewControls(Boolean(state.projectRoot));
+    // Chrome can still report the closed dialog's button until its next focus update.
+    const active = document.activeElement;
+    const dialog = $("discard-editor-drafts");
+    const lostFocus = active === document.body || (dialog.open === false && dialog.contains(active));
+    if (hadFocus && state.projectRoot === projectRoot && state.projectSelectionEpoch === epoch
+        && panel?.classList.contains("active") && !button.disabled && lostFocus) {
+      button.focus({ preventScroll: true });
+    }
   }
 });
 

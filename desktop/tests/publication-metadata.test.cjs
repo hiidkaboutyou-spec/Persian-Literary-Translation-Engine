@@ -18,13 +18,14 @@ function setup(invoke) {
     });
     return nodes.get(id);
   };
+  const document = { getElementById: element, createElement: element, querySelectorAll: () => [], body: {} };
   const ctx = vm.createContext({
-    document: { getElementById: element, createElement: element, querySelectorAll: () => [] },
+    document,
     window: { __TAURI__: { core: { invoke } }, clearTimeout() {}, setTimeout() {} },
   });
   vm.runInContext(fs.readFileSync(path.join(ui, "app.js"), "utf8"), ctx);
   vm.runInContext('state.projectRoot = "/project/book";', ctx);
-  return { ctx, element, render: (view) => vm.runInContext(`renderPublicationMetadata(${JSON.stringify(view)});`, ctx) };
+  return { ctx, document, element, render: (view) => vm.runInContext(`renderPublicationMetadata(${JSON.stringify(view)});`, ctx) };
 }
 
 const view = (revision, title = null, author = null) => ({
@@ -136,4 +137,42 @@ test("publication warns about open unsaved chapter and publication details witho
   assert.doesNotMatch(warn.textContent,/title and author/);
   vm.runInContext('state.chapterEditor = null; refreshChapterDraftControl();',ctx);
   assert.equal(warn.textContent,"");
+});
+
+test("cancelling reload keeps the draft and returns keyboard focus to the visible Reload control", async () => {
+  const { document, element, render } = setup(() => assert.fail("cancel must not read saved details"));
+  render(view(1, "Saved", "Writer"));
+  element("publication-title").value = "عنوان تازه";
+  const trigger = element("reload-publication-metadata");
+  trigger.closest = () => ({ classList: { contains: name => name === "active" } });
+  trigger.focus = () => { document.activeElement = trigger; };
+  const dialog = element("discard-editor-drafts");
+  const dialogButton = element("keep-editing");
+  dialog.contains = target => target === dialogButton;
+  dialog.showModal = () => { dialog.open = true; document.activeElement = dialogButton; };
+  document.activeElement = trigger;
+  const waiting = trigger.events.click();
+  dialog.open = false;
+  dialog.events.close();
+  await waiting;
+  assert.equal(trigger.disabled, false);
+  assert.equal(element("publication-title").value, "عنوان تازه");
+  assert.equal(document.activeElement, trigger);
+});
+
+test("reloading publication details does not steal focus moved while waiting", async () => {
+  let finish;
+  const { document, element, render } = setup(() => new Promise(resolve => { finish = resolve; }));
+  render(view(1, "Saved", "Writer"));
+  const trigger = element("reload-publication-metadata");
+  trigger.closest = () => ({ classList: { contains: name => name === "active" } });
+  trigger.focus = () => assert.fail("must not move focus");
+  document.activeElement = trigger;
+  const waiting = trigger.events.click();
+  const next = element("export-format");
+  document.activeElement = next;
+  finish({ publication_metadata: view(2, "New saved title", "Writer") });
+  await waiting;
+  assert.equal(element("publication-title").value, "New saved title");
+  assert.equal(document.activeElement, next);
 });
