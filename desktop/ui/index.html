@@ -314,7 +314,7 @@ A letter waited beneath a blue cup.</code></pre>
       </section>
 
       <section class="view" data-view-panel="editor">
-        <article class="card">
+        <article class="card chapter-editor-card">
           <div class="card-heading">
             <div><h2>Translation editor</h2><p>Manual edits are persisted as revisions and mark quality evidence stale.</p></div>
             <div class="button-row">
@@ -322,11 +322,16 @@ A letter waited beneath a blue cup.</code></pre>
               <button id="load-chapter" disabled>Load</button>
               <button id="save-chapter-revisions" disabled>Save all edits</button>
               <button type="button" id="view-chapter-drafts" disabled>Review unsaved edits</button>
+            </div>
+          </div>
+          <details id="chapter-offline-tools" class="chapter-offline-tools">
+            <summary>Offline chapter tools</summary>
+            <div class="button-row">
               <button id="save-editor-file" aria-describedby="editor-transfer-help" disabled>Save offline editor</button>
               <button id="apply-editor-packet" aria-describedby="editor-transfer-help" disabled>Review offline edit</button>
             </div>
-          </div>
-          <p id="editor-transfer-help" class="meta">Save a private editor for the chosen chapter and open it locally in a browser. Choose the downloaded JSON here to check the chapter and number of changes before saving.</p>
+            <p id="editor-transfer-help" class="meta">Save a private editor for the chosen chapter and open it locally in a browser. Choose the downloaded JSON here to check the chapter and number of changes before saving.</p>
+          </details>
           <div id="editor-transfer-status" class="meta" role="status" aria-atomic="true"></div>
           <div class="button-row">
             <button type="button" id="chapter-previous" disabled>Previous chapter</button>
@@ -334,7 +339,7 @@ A letter waited beneath a blue cup.</code></pre>
             <span id="chapter-position" class="meta" role="status"></span>
           </div>
           <div id="chapter-meta"></div>
-          <div class="inline-fields">
+          <div class="inline-fields chapter-title-fields">
             <label>Published chapter title<input id="editor-chapter-title" dir="auto" translate="no" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" writingsuggestions="false" disabled></label>
             <button id="save-chapter-title" disabled>Save title</button>
           </div>

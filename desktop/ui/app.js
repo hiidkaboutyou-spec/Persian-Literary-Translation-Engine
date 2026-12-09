@@ -2209,6 +2209,7 @@ $("save-book-preview").addEventListener("click", async () => {
 $("browser-workspace-single-chapter").addEventListener("click", () => {
   if (!browserWorkspaceExceedsChapterLimit()) return;
   setView("editor");
+  $("chapter-offline-tools").open = true;
   $("editor-chapter-index").focus();
 });
 

@@ -461,6 +461,8 @@ test("a book over the workspace chapter limit can go directly to the single-chap
   const button = element("save-browser-workspace");
   const fallback = element("browser-workspace-single-chapter");
   const help = element("browser-workspace-help");
+  const offlineTools = element("chapter-offline-tools");
+  offlineTools.open = false;
   let focused = false;
   element("editor-chapter-index").focus = () => { focused = true; };
   const setCount = (n) => vm.runInContext(`state.snapshot = {translation:{
@@ -474,11 +476,16 @@ test("a book over the workspace chapter limit can go directly to the single-chap
   assert.deepEqual(calls,[]);
   fallback.events.click();
   assert.equal(focused,true);
+  assert.equal(offlineTools.open,true, "large-book fallback reveals single-chapter offline actions");
+  assert.deepEqual(calls,[], "navigating alone does not open a picker or write files");
   assert.equal(element("view-title").textContent,"Translation Editor");
   setCount(limit);
   assert.equal(button.disabled,false);
   assert.equal(fallback.hidden,true);
   assert.match(help.textContent,/Choose a folder/);
+  offlineTools.open = false;
+  fallback.events.click();
+  assert.equal(offlineTools.open,false, "within the limit, no fallback opens");
   await button.events.click();
   assert.deepEqual(calls.map(([cmd])=>cmd),["save_local_browser_workspace"]);
 });
